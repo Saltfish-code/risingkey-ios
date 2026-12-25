@@ -13,10 +13,10 @@ final class BlePresenceScanner: NSObject, CBCentralManagerDelegate {
     private var scanning = false
 
     var onLog: (String) -> Void
-    var onTargetSeen: (String, Int) -> Void
+    var onTargetSeen: (CBPeripheral, String, Int) -> Void
 
     init(onLog: @escaping (String) -> Void,
-         onTargetSeen: @escaping (String, Int) -> Void) {
+         onTargetSeen: @escaping (CBPeripheral, String, Int) -> Void) {
         self.onLog = onLog
         self.onTargetSeen = onTargetSeen
         super.init()
@@ -80,7 +80,7 @@ final class BlePresenceScanner: NSObject, CBCentralManagerDelegate {
 
         if matched {
             onLog("命中车辆广播: name=\(name) rssi=\(RSSI) 时间=\(Date())")
-            onTargetSeen(name, RSSI.intValue)
+            onTargetSeen(peripheral, name, RSSI.intValue)
         } else if targetSuffix == nil {
             onLog("广播: name=\(name) rssi=\(RSSI)")
         }
