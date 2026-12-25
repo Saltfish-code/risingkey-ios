@@ -190,7 +190,7 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
             guard let k2 = keyProvider?.k2, let iv = keyProvider?.iv else {
                 throw IccdError.noSessionKey
             }
-            body = try CryptoUtils.aesCBCCrypt(body, key: k2, iv: iv, encrypt: true)
+            body = try CryptoUtils.aesCBCCryptICCE(body, key: k2, iv: iv, encrypt: true)
         }
         let frames = IccdFramer.frames(msgId: msgId, cmdId: cmdId, payload: body,
                                        encrypted: encrypted, isRequest: isRequest, isAsync: isAsync)
