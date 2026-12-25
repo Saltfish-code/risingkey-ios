@@ -49,6 +49,36 @@ enum CryptoUtils {
             .union(CharacterSet(charactersIn: "-_.~")))
     }
 
+    /// 通用 AES-128-CBC（ICCE 命令体加解密，key=k2，iv=iv/vrnd/prnd）
+    static func aesCBCCrypt(_ data: Data, key: Data, iv: Data, encrypt: Bool) throws -> Data {
+        guard key.count == 16, iv.count == 16 else { throw IccdError.noSessionKey }
+        let op = encrypt ? CCOperation(kCCEncrypt) : CCOperation(kCCDecrypt)
+        var outLen = 0
+        let status = data.withUnsafeBytes { inBuf in
+            key.withUnsafeBytes { keyBuf in
+                iv.withUnsafeBytes { ivBuf in
+                    CCCrypt(op, CCAlgorithm(kCCAlgorithmAES), CCOptions(kCCOptionPKCS7Padding),
+                            keyBuf.baseAddress, key.count, ivBuf.baseAddress,
+                            inBuf.baseAddress, data.count, nil, 0, &outLen)
+                }
+            }
+        }
+        guard status == kCCSuccess else { throw IccdError.noSessionKey }
+        let out = NSMutableData(length: outLen)
+        guard let outData = out else { throw IccdError.noSessionKey }
+        let status2 = data.withUnsafeBytes { inBuf in
+            key.withUnsafeBytes { keyBuf in
+                iv.withUnsafeBytes { ivBuf in
+                    CCCrypt(op, CCAlgorithm(kCCAlgorithmAES), CCOptions(kCCOptionPKCS7Padding),
+                            keyBuf.baseAddress, key.count, ivBuf.baseAddress,
+                            inBuf.baseAddress, data.count, outData.mutableBytes, outLen, &outLen)
+                }
+            }
+        }
+        guard status2 == kCCSuccess else { throw IccdError.noSessionKey }
+        return Data(bytes: outData.bytes, count: outLen)
+    }
+
     private static func aesCBCEncrypt(_ data: Data, key: Data, iv: Data) -> Data? {
         var outLen = 0
         let status = data.withUnsafeBytes { inBuf in
