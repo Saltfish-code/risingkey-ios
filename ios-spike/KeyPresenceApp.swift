@@ -243,7 +243,7 @@ final class PresenceModel: ObservableObject {
     func toggle() {
         if running {
             scanner?.stop()
-            activity?.stop()
+            if let a = activity { Task { await a.stop() } }
             activity = nil
             running = false
             stateText = "已停止"
