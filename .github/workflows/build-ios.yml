@@ -9,6 +9,10 @@ concurrency:
   group: ios-build
   cancel-in-progress: true
 
+permissions:
+  contents: read
+  issues: write
+
 jobs:
   build:
     runs-on: macos-latest
@@ -26,7 +30,9 @@ jobs:
         run: xcodegen generate
 
       - name: Build unsigned IPA for iPhone
+        id: build
         run: |
+          set -o pipefail
           xcodebuild build \
             -project KeyPresence.xcodeproj \
             -scheme KeyPresence \
@@ -36,7 +42,20 @@ jobs:
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY=""
+            CODE_SIGN_IDENTITY="" 2>&1 | tee build.log
+
+      - name: Report build errors
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo "## iOS build failed (run $GITHUB_RUN_ID)"
+            echo '```'
+            grep -n -E "error:|❌|FAILED|BUILD FAILED|does not|Cannot|missing" build.log | tail -n 60
+            echo '```'
+          } > report.md
+          gh issue create --title "iOS build errors (run $GITHUB_RUN_ID)" --body-file report.md || true
 
       - name: Package IPA
         run: |
