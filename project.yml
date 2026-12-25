@@ -1,0 +1,28 @@
+name: KeyPresence
+options:
+  bundleIdPrefix: com.risingkey
+  deploymentTarget:
+    iOS: "16.1"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    CODE_SIGNING_ALLOWED: NO
+    CODE_SIGNING_REQUIRED: NO
+    CODE_SIGN_IDENTITY: ""
+targets:
+  KeyPresence:
+    type: application
+    platform: iOS
+    sources:
+      - path: ios-spike
+    info:
+      path: ios-spike/Info.plist
+      properties:
+        CFBundleName: KeyPresence
+        CFBundleDisplayName: 无感验证
+        CFBundleIdentifier: com.risingkey.presence
+        CFBundleShortVersionString: "0.1"
+        CFBundleVersion: "1"
+        LSRequiresIPhoneOS: true
+        UILaunchScreen: {}
