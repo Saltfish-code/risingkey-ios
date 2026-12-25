@@ -2,6 +2,11 @@ import Foundation
 import CommonCrypto
 import Security
 
+enum CryptoError: LocalizedError {
+    case invalidKeyOrIV
+    var errorDescription: String? { "AES 密钥或 IV 必须是 16 字节，或加密失败" }
+}
+
 enum CryptoUtils {
 
     // MARK: - 基础摘要与 HMAC
@@ -51,7 +56,7 @@ enum CryptoUtils {
 
     /// ICCE 专用 AES-128-CBC/NoPadding + 80 00 填充（com.uaes.key.utils.AESUtils）
     static func aesCBCCryptICCE(_ data: Data, key: Data, iv: Data, encrypt: Bool) throws -> Data {
-        guard key.count == 16, iv.count == 16 else { throw IccdError.noSessionKey }
+        guard key.count == 16, iv.count == 16 else { throw CryptoError.invalidKeyOrIV }
         if encrypt {
             var padded = data
             padded.append(0x80)
@@ -76,9 +81,9 @@ enum CryptoUtils {
                 }
             }
         }
-        guard status == kCCSuccess else { throw IccdError.noSessionKey }
+        guard status == kCCSuccess else { throw CryptoError.invalidKeyOrIV }
         let out = NSMutableData(length: outLen)
-        guard let outData = out else { throw IccdError.noSessionKey }
+        guard let outData = out else { throw CryptoError.invalidKeyOrIV }
         let status2 = data.withUnsafeBytes { inBuf in
             key.withUnsafeBytes { keyBuf in
                 iv.withUnsafeBytes { ivBuf in
@@ -88,13 +93,13 @@ enum CryptoUtils {
                 }
             }
         }
-        guard status2 == kCCSuccess else { throw IccdError.noSessionKey }
+        guard status2 == kCCSuccess else { throw CryptoError.invalidKeyOrIV }
         return Data(bytes: outData.bytes, count: outLen)
     }
 
     /// 通用 AES-128-CBC（ICCE 命令体加解密，key=k2，iv=iv/vrnd/prnd）
     static func aesCBCCrypt(_ data: Data, key: Data, iv: Data, encrypt: Bool) throws -> Data {
-        guard key.count == 16, iv.count == 16 else { throw IccdError.noSessionKey }
+        guard key.count == 16, iv.count == 16 else { throw CryptoError.invalidKeyOrIV }
         let op = encrypt ? CCOperation(kCCEncrypt) : CCOperation(kCCDecrypt)
         var outLen = 0
         let status = data.withUnsafeBytes { inBuf in
@@ -106,9 +111,9 @@ enum CryptoUtils {
                 }
             }
         }
-        guard status == kCCSuccess else { throw IccdError.noSessionKey }
+        guard status == kCCSuccess else { throw CryptoError.invalidKeyOrIV }
         let out = NSMutableData(length: outLen)
-        guard let outData = out else { throw IccdError.noSessionKey }
+        guard let outData = out else { throw CryptoError.invalidKeyOrIV }
         let status2 = data.withUnsafeBytes { inBuf in
             key.withUnsafeBytes { keyBuf in
                 iv.withUnsafeBytes { ivBuf in
@@ -118,7 +123,7 @@ enum CryptoUtils {
                 }
             }
         }
-        guard status2 == kCCSuccess else { throw IccdError.noSessionKey }
+        guard status2 == kCCSuccess else { throw CryptoError.invalidKeyOrIV }
         return Data(bytes: outData.bytes, count: outLen)
     }
 
