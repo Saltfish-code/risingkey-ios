@@ -1,0 +1,68 @@
+import Foundation
+
+/// 按 com.uaes.key.core.CommandCenter / Constants 复刻的 ICCE 命令构造器。
+enum IccdCommands {
+
+    enum RKEAction {
+        case unlock, lock, trunkUnlock, trunkLock, search
+    }
+
+    /// RKE Step 1：向车请求挑战随机数
+    static func rkeChallenge(challengeType: UInt8 = 1) -> (msgId: UInt8, cmdId: UInt8, tlv: Data, encrypted: Bool, isRequest: Bool) {
+        let tlv = IccdFramer.tlv(tag: 0x01, hex: String(format: "%02x", challengeType))
+        return (0x02, 0x04, tlv, true, true)
+    }
+
+    /// RKE Step 2：带挑战随机数执行解锁/上锁/寻车
+    static func rke(action: RKEAction, rnd: Data) -> (msgId: UInt8, cmdId: UInt8, tlv: Data, encrypted: Bool, isRequest: Bool) {
+        let hexRnd = rnd.hexString
+        let tag: UInt8
+        let value: String
+        switch action {
+        case .unlock:      tag = 0x01; value = "00" + hexRnd
+        case .lock:        tag = 0x01; value = "01" + hexRnd
+        case .trunkUnlock: tag = 0x02; value = "00" + hexRnd
+        case .trunkLock:   tag = 0x02; value = "01" + hexRnd
+        case .search:      tag = 0x03; value = hexRnd
+        }
+        let tlv = IccdFramer.tlv(tag: tag, hex: value)
+        return (0x02, 0x03, tlv, true, true)
+    }
+
+    /// 车辆信息查询：0=上次命令状态，1=门锁状态，2=发动机状态，3=车窗状态
+    static func carInfo(kind: UInt8) -> (msgId: UInt8, cmdId: UInt8, tlv: Data, encrypted: Bool, isRequest: Bool) {
+        let tlv = IccdFramer.tlv(tag: 0x01 + kind, hex: "00")
+        return (0x02, 0x05, tlv, true, true)
+    }
+
+    /// 移动终端状态通知（01~07）
+    static func appStatusNotify(_ status: UInt8) -> (msgId: UInt8, cmdId: UInt8, tlv: Data, encrypted: Bool, isRequest: Bool) {
+        let tlv = IccdFramer.tlv(tag: 0x01, hex: String(format: "%02x", status))
+        return (0x03, 0x01, tlv, true, false)
+    }
+
+    /// 车主钥匙 K1 下发 Step 2：获取车辆激活状态
+    static func obtainActiveStatus() -> (msgId: UInt8, cmdId: UInt8, tlv: Data, encrypted: Bool, isRequest: Bool) {
+        let tlv = IccdFramer.tlv(tag: 0x02, hex: "F3")
+        return (0x80, 0x01, tlv, true, false)
+    }
+
+    /// 车主钥匙 K1 下发 Step 3：写入 s1 参数
+    static func ownerK1(s1: String) -> (msgId: UInt8, cmdId: UInt8, tlv: Data, encrypted: Bool, isRequest: Bool) {
+        let tlv = IccdFramer.tlv(tag: 0x03, hex: s1)
+        return (0x80, 0x01, tlv, true, false)
+    }
+
+    /// 认证响应（tag 77 + 数据 + 000100 + 9000）
+    static func authResponse(data: Data) -> (msgId: UInt8, cmdId: UInt8, tlv: Data, encrypted: Bool, isRequest: Bool) {
+        let inner = IccdFramer.tlv(tag: 0x77, value: data) + Data(hexStr: "000100")! + Data(hexStr: "9000")!
+        let tlv = Data([0x01, UInt8(inner.count)]) + inner
+        return (0x01, 0x01, tlv, false, false)
+    }
+
+    /// 离线次数查询
+    static func offlineCountQuery() -> (msgId: UInt8, cmdId: UInt8, tlv: Data, encrypted: Bool, isRequest: Bool) {
+        let tlv = IccdFramer.tlv(tag: 0x01, hex: "00")
+        return (0x02, 0x0A, tlv, true, true)
+    }
+}
