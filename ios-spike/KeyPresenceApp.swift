@@ -225,16 +225,16 @@ final class PresenceModel: ObservableObject {
     func sendAppStatus() {
         let c = IccdCommands.appStatusNotify(0x07)
         run {
-            try self.iccd?.send(msgId: c.msgId, cmdId: c.cmdId, tlv: c.tlv,
-                                encrypted: c.encrypted, isRequest: c.isRequest)
+            _ = try self.iccd?.send(msgId: c.msgId, cmdId: c.cmdId, tlv: c.tlv,
+                                    encrypted: c.encrypted, isRequest: c.isRequest)
         }
     }
 
     func sendRkeChallenge() {
         let c = IccdCommands.rkeChallenge()
         run {
-            try self.iccd?.send(msgId: c.msgId, cmdId: c.cmdId, tlv: c.tlv,
-                                encrypted: c.encrypted, isRequest: c.isRequest)
+            _ = try self.iccd?.send(msgId: c.msgId, cmdId: c.cmdId, tlv: c.tlv,
+                                    encrypted: c.encrypted, isRequest: c.isRequest)
         }
     }
 
