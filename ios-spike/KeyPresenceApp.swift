@@ -1,5 +1,11 @@
 import SwiftUI
 import ActivityKit
+import CoreBluetooth
+
+final class KeySession: IccdSessionKeyProvider {
+    var k2: Data?
+    var iv: Data?
+}
 
 struct KeyPresenceAttributes: ActivityAttributes {
     struct ContentState: Codable, Hashable {
@@ -61,12 +67,20 @@ struct KeyPresenceApp: App {
                     }
 
                     GroupBox("后台蓝牙") {
-                        HStack {
-                            Button(model.running ? "停止扫描" : "开始验证") { model.toggle() }
-                                .buttonStyle(.borderedProminent)
-                            Text(model.stateText)
-                                .foregroundStyle(.secondary)
-                                .font(.footnote)
+                        VStack(spacing: 8) {
+                            HStack {
+                                Button(model.running ? "停止扫描" : "开始验证") { model.toggle() }
+                                    .buttonStyle(.borderedProminent)
+                                Text(model.stateText)
+                                    .foregroundStyle(.secondary)
+                                    .font(.footnote)
+                            }
+                            HStack(spacing: 8) {
+                                Button("连接 ICCE") { model.connectIccd() }
+                                Button("发状态通知") { model.sendAppStatus() }
+                                Button("RKE 挑战") { model.sendRkeChallenge() }
+                            }
+                            .buttonStyle(.bordered)
                         }
                         .padding(.vertical, 4)
                     }
@@ -99,7 +113,10 @@ final class PresenceModel: ObservableObject {
 
     var api = RisingKeyAPI()
     private let whitebox = PlaceholderWhitebox()
+    private let keySession = KeySession()
     private var scanner: BlePresenceScanner?
+    private var iccd: IccdBleClient?
+    private var targetPeripheral: CBPeripheral?
     private var activity: Activity<KeyPresenceAttributes>?
 
     func append(_ line: String) {
@@ -195,6 +212,32 @@ final class PresenceModel: ObservableObject {
         append("timeSync HTTP \(r.status): \(r.body)")
     }
 
+    // MARK: - ICCE 蓝牙握手
+
+    func connectIccd() {
+        guard let p = targetPeripheral else {
+            append("先开始扫描并靠近车辆，等发现车广播后再连接")
+            return
+        }
+        iccd?.connect(to: p)
+    }
+
+    func sendAppStatus() {
+        let c = IccdCommands.appStatusNotify(0x07)
+        run {
+            try self.iccd?.send(msgId: c.msgId, cmdId: c.cmdId, tlv: c.tlv,
+                                encrypted: c.encrypted, isRequest: c.isRequest)
+        }
+    }
+
+    func sendRkeChallenge() {
+        let c = IccdCommands.rkeChallenge()
+        run {
+            try self.iccd?.send(msgId: c.msgId, cmdId: c.cmdId, tlv: c.tlv,
+                                encrypted: c.encrypted, isRequest: c.isRequest)
+        }
+    }
+
     // MARK: - 后台蓝牙扫描 + Live Activity
 
     func toggle() {
@@ -209,10 +252,18 @@ final class PresenceModel: ObservableObject {
             if scanner == nil {
                 scanner = BlePresenceScanner(
                     onLog: { [weak self] line in self?.append(line) },
-                    onTargetSeen: { [weak self] name, rssi in
+                    onTargetSeen: { [weak self] peripheral, name, rssi in
+                        self?.targetPeripheral = peripheral
                         self?.updateLiveActivity("发现车辆 \(name) · \(rssi) dBm")
                     }
                 )
+            }
+            if iccd == nil {
+                iccd = IccdBleClient(onLog: { [weak self] line in self?.append(line) })
+                iccd?.keyProvider = keySession
+                iccd?.onFrame = { [weak self] flags, seq, payload in
+                    self?.append("收到 ICCE 帧 flags=0x\(String(flags, radix: 16)) seq=\(seq) payload=\(payload.hexString.prefix(120))")
+                }
             }
             scanner?.start(suffix: suffix)
             running = true
