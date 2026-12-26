@@ -255,3 +255,24 @@ route.interrupted = true
 precondition(!roadReference.verdict(route).contains("候选"))
 print("R7 automatic road trial checks passed")
 }
+
+do {
+    var test = RoadTrial(target: testID, band: RoadTrial.garageBand(), calibrated: false)
+    test.context = "另一车库 · 口袋"
+    var sample = Capture(mode: .unknown, trial: .screen)
+    sample.seconds = 145
+    for (start, readings) in [(0, [-59,-77,-71,-69,-74,-82,-79,-86,-82,-82]),
+                              (131, [-83,-94,-81,-78,-82,-84,-75,-68,-68,-72,-83,-63,-57,-58,-64])] {
+        for (offset, rssi) in readings.enumerated() {
+            sample.add(testID, name: nil, rssi: rssi, elapsed: Double(start + offset) + 0.2)
+        }
+    }
+    precondition(test.verdict(sample).contains("+145s 模拟解锁候选"))
+    precondition(!test.verdict(sample).contains("模拟落锁候选"))
+    precondition(test.report(sample).contains("未核实"))
+    test.doors = .touch
+    precondition(test.report(sample).contains("另一车库 · 口袋"))
+    precondition(test.report(sample).contains("靠近未弹出，触碰可解锁"))
+    precondition(!test.report(sample).contains(testID.uuidString))
+    print("Garage return and independent door outcome checks passed")
+}

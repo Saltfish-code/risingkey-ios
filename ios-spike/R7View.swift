@@ -4,6 +4,7 @@ import UIKit
 struct R7View: View {
     @Environment(\.scenePhase) private var phase
     @StateObject private var session = R7Session()
+    @Environment(\.openURL) private var openURL
     @State private var clear = false
     @State private var showNames = false
     @Binding var advanced: Bool
@@ -11,13 +12,15 @@ struct R7View: View {
     var body: some View {
         NavigationStack {
             Form {
+                if session.watch == nil { roadPanel }
+                if !session.preparing && session.active == nil && session.visit.rows.last?.road != nil { results }
                 Section {
-                    Text("2024 款飞凡 R7 · 无感验证 0.12").font(.headline)
+                    Text("手动观察与标定").font(.headline)
                     Text("只观察广播，不登录、不连接车辆。官方钥匙状态无法核实时保留「状态不明」。").font(.subheadline)
                     Button(session.running ? "停止观察" : "开始观察") {
                         if session.running { session.stop() } else { session.scan() }
                     }.buttonStyle(.borderedProminent)
-                    .disabled(session.autoRunning)
+                    .disabled(session.autoRunning || session.preparing)
                     Text(session.status).font(.subheadline)
                     if session.running {
                         Text(session.activityStatus).font(.caption)
@@ -26,15 +29,16 @@ struct R7View: View {
                         }
                     }
                 }
-                if session.running && session.watch == nil { roadPanel }
+                if !session.preparing && !session.autoRunning {
                 ParkingPanel(session: session, parking: session.parking)
-                if session.running && session.watch == nil && !session.autoRunning {
+                if session.running && session.watch == nil {
                     options
                     capture
                     names
                 }
                 if session.running || session.hasProfile { WatchPanel(session: session) }
-                results
+                }
+                if session.visit.rows.last?.road == nil { results }
                 if !session.running {
                     Section {
                         Button("高级验证（单独使用）") { advanced = true }
@@ -53,30 +57,51 @@ struct R7View: View {
     }
 
     private var roadPanel: some View {
-        Section("一键实测 · 只模拟，不开关车门") {
+        Section("飞凡 R7 · 自动实测 0.13") {
             if session.autoRunning {
                 Text(session.lockHint).font(.headline)
+                Text(session.motionHint)
                 Button("中断并保存") { session.finish(interrupted: true) }
+            } else if session.preparing {
+                Text(session.status)
+                Text(session.motionHint).font(.footnote)
+                if session.needsTarget {
+                    Text("首次只选自己确认的广播名。选中后自动开始，不上传名称。").font(.caption)
+                    if session.candidates.isEmpty { ProgressView("正在寻找附近有名称的设备") }
+                    ForEach(session.candidates.keys.sorted(by: { $0.uuidString < $1.uuidString }), id: \.self) { id in
+                        Button(session.candidates[id] ?? "无名称") { session.chooseForTrial(id) }
+                    }
+                } else { ProgressView("准备中，请保持亮屏") }
+                Button("取消准备") { session.cancelPreparation(); session.stop() }
             } else if session.active == nil {
-                if session.visit.target == nil {
-                    Text("首次请到下方第 3 项，按你认识的广播名确认车辆。")
-                } else {
-                    Text("目标 · " + session.label)
-                    if session.remembered {
-                        Button("忘记已存目标并取消选择") { session.forgetTarget() }
-                    }
-                    Button("记住当前目标（仅存本机蓝牙标识）") { session.rememberTarget() }
-                    if session.movement {
-                        Button("关闭本次运动记录") { session.movement = false; session.motionHint = "运动记录已关闭" }
-                    } else {
-                        Button("允许本次记录步数和运动状态") { session.allowMotion() }
-                    }
-                    Text(session.motionHint).font(.caption)
-                    Text(session.serviceCount > 0 ? "将优先用目标服务扫描" : "近期未见目标服务，将用全量扫描")
-                    Button("开始自动实测") { session.runRoad() }
-                        .buttonStyle(.borderedProminent).disabled(!session.ready)
-                    Text("从车旁开始。提示后锁屏，走远再返回，回到本页等 6 秒。最多记录后台前 5 分钟。").font(.footnote)
+                Button { session.quickStart() } label: {
+                    Label("一键开始实测", systemImage: "figure.walk").frame(maxWidth: .infinity)
+                }.buttonStyle(.borderedProminent).controlSize(.large)
+                Text("只模拟，不发车控请求。以下是本轮预设，可按实际情况改动。").font(.caption)
+                Picker("环境", selection: $session.environment) {
+                    ForEach(["地库", "另一车库", "室外", "室内自检", "未记录"], id: \.self) { Text($0).tag($0) }
                 }
+                Picker("携带方式", selection: $session.pocket) {
+                    Text("口袋").tag(true)
+                    Text("手持").tag(false)
+                }.pickerStyle(.segmented)
+                Toggle("自动记录步数和运动状态", isOn: $session.wantSteps)
+                if session.wantSteps {
+                    if session.motionBlocked {
+                        Text("运动权限受限，仍可测蓝牙。可在系统设置的隐私与安全性 → 运动与健身中检查。").font(.footnote)
+                        Button("打开本 App 设置") {
+                            if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                        }
+                    } else { Text(session.motionHint).font(.footnote) }
+                }
+                if session.visit.target != nil {
+                    Text("目标 · " + session.label)
+                    Button("记住当前目标（仅存本机标识）") { session.rememberTarget() }
+                }
+                if session.remembered {
+                    Button("忘记已存目标并取消选择") { session.forgetTarget() }
+                }
+                Text("从车旁开始，按提示锁屏。回到本页后等 6 秒，后台最多记录 5 分钟。").font(.caption)
             }
         }
     }
@@ -86,10 +111,7 @@ struct R7View: View {
             Picker("状态", selection: $session.mode) {
                 ForEach(KeyMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }.pickerStyle(.segmented)
-            Picker("环境", selection: $session.environment) {
-                ForEach(["未记录", "地库", "室外", "室内自检"], id: \.self) { Text($0).tag($0) }
-            }
-            Toggle("手机放口袋（关闭表示手持）", isOn: $session.pocket)
+            Text("环境和携带方式在首页顶部设置").font(.caption)
             Text("B 组仅在官方 App 可临时断开时测。不要解绑、删钥匙或关闭手机蓝牙。").font(.caption)
             if !session.visit.skipped { Button("无法临时断开，跳过 B") { session.skipB() } }
         }.disabled(session.active != nil)
@@ -149,9 +171,14 @@ struct R7View: View {
         Section("4 · 现场核对与导出") {
             if let row = session.visit.rows.last, let road = row.road {
                 Text("自动实测 · 单独统计").font(.headline)
-                Text(road.report(row)).font(.footnote)
+                Picker("实际车门表现（选填）", selection: Binding(get: { road.doors }, set: { session.recordDoors($0) })) {
+                    ForEach(DoorObservation.allCases, id: \.self) { item in Text(item.rawValue).tag(item) }
+                }.disabled(session.active != nil || session.preparing)
+                Text(road.verdict(row)).font(.footnote)
+                Text(road.steps).font(.footnote)
+                DisclosureGroup("时间线详情") { Text(road.report(row)).font(.footnote) }
             }
-            Text(session.visit.comparison)
+            if session.visit.rows.contains(where: { $0.road == nil }) { Text(session.visit.comparison) }
             ForEach(KeyMode.allCases, id: \.self) { mode in
                 if session.visit.rows.contains(where: { $0.mode == mode && $0.road == nil }) {
                     Text("普通采样 · " + mode.rawValue + " · " + session.visit.quality(mode)).font(.footnote)

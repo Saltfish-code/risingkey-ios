@@ -106,8 +106,8 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
     @Published var candidates: [UUID: String] = [:]
     @Published var saved = UserDefaults.standard.string(forKey: "r7LastReport") ?? ""
     @Published var label = "未选目标"
-    @Published var environment = "未记录"
-    @Published var pocket = false
+    @Published var environment = "地库"
+    @Published var pocket = true
     private var manager: CBCentralManager?
     private var activity: Activity<KeyPresenceAttributes>?
     private var current: Capture?
@@ -126,8 +126,15 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
 
     private let steps = CMPedometer()
     private let activityHistory = CMMotionActivityManager()
-    @Published var movement = false
-    @Published var motionHint = "可选。步行路程不等于离车距离"
+    @Published private(set) var preparing = false
+    @Published private(set) var needsTarget = false
+    @Published var wantSteps = true
+    @Published var motionHint = "首次开始时自动申请运动与健身权限"
+    private var movement = false
+    private var preparation: Task<Void, Never>?
+    var motionBlocked: Bool {
+        CMPedometer.authorizationStatus() == .denied || CMPedometer.authorizationStatus() == .restricted
+    }
     @Published var remembered = UserDefaults.standard.string(forKey: "road.target") != nil
     private var lastConnected: Bool?
     var autoRunning: Bool { current?.road != nil }
@@ -144,19 +151,84 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
         select(nil)
     }
 
-    func allowMotion() {
-        guard CMPedometer.isStepCountingAvailable() else { motionHint = "本机不支持计步"; return }
-        let end = Date()
-        steps.queryPedometerData(from: end.addingTimeInterval(-1), to: end) { [weak self] _, _ in
-            Task { @MainActor in
-                guard let self else { return }
-                self.movement = CMPedometer.authorizationStatus() == .authorized
-                self.motionHint = self.movement ? "本次将查询步数和运动状态" : "运动未授权，仍可测蓝牙"
+    func cancelPreparation() {
+        preparation?.cancel()
+        preparation = nil
+        preparing = false
+        needsTarget = false
+    }
+
+    func quickStart() {
+        guard !preparing, active == nil, engine == nil, !background else { return }
+        preparing = true
+        needsTarget = false
+        movement = false
+        if !running { scan() }
+        preparation = Task { [weak self] in
+            guard let self else { return }
+            // Avoid stacking two system permission prompts on a fresh install.
+            for _ in 0..<100 {
+                if self.manager?.state != .unknown && self.manager?.state != .resetting { break }
+                do { try await Task.sleep(nanoseconds: 200_000_000) } catch { return }
             }
+            guard self.ready else { self.cancelPreparation(); return }
+            if self.wantSteps && CMPedometer.isStepCountingAvailable() {
+                if CMPedometer.authorizationStatus() == .notDetermined {
+                    self.motionHint = "请允许运动与健身。拒绝后仍可测蓝牙"
+                    let end = Date()
+                    self.steps.queryPedometerData(from: end.addingTimeInterval(-5), to: end) { _, _ in }
+                    for _ in 0..<150 {
+                        if CMPedometer.authorizationStatus() != .notDetermined { break }
+                        do { try await Task.sleep(nanoseconds: 200_000_000) } catch { return }
+                    }
+                }
+                self.movement = CMPedometer.authorizationStatus() == .authorized
+                self.motionHint = self.movement ? "运动已授权，返回时读取步数" : "运动未授权，本轮只测蓝牙"
+            } else {
+                self.motionHint = self.wantSteps ? "设备不支持计步" : "本轮已关闭计步"
+            }
+            for _ in 0..<100 {
+                if self.ready && UIApplication.shared.applicationState == .active { break }
+                do { try await Task.sleep(nanoseconds: 200_000_000) } catch { return }
+            }
+            guard !Task.isCancelled, self.running, self.ready, !self.background,
+                  UIApplication.shared.applicationState == .active else {
+                self.cancelPreparation()
+                self.status = "未开始，请检查蓝牙权限并保持本页亮屏后重试"
+                return
+            }
+            if self.visit.target == nil {
+                self.needsTarget = true
+                self.status = "请按车架号尾号选择车辆，选中后自动继续"
+                return
+            }
+            await self.prepareServices()
         }
     }
 
-    func runRoad() {
+    func chooseForTrial(_ id: UUID) {
+        guard needsTarget, preparing, ready, !background else { return }
+        select(id)
+        needsTarget = false
+        preparation = Task { [weak self] in await self?.prepareServices() }
+    }
+
+    private func prepareServices() async {
+        status = "正在检查目标服务，请保持亮屏"
+        for _ in 0..<25 {
+            if !recentServices().isEmpty { break }
+            do { try await Task.sleep(nanoseconds: 200_000_000) } catch { return }
+        }
+        guard !Task.isCancelled else { return }
+        preparing = false
+        guard ready, !background, UIApplication.shared.applicationState == .active else {
+            status = "未能开始，请回到本页重试"
+            return
+        }
+        runRoad()
+    }
+
+    private func runRoad() {
         guard ready, active == nil, engine == nil, !background, let id = visit.target else { return }
         let local = visit.thresholds(mode)
         let filter = !recentServices().isEmpty
@@ -164,7 +236,9 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
         begin(.screen, filtered: filter)
         guard active == .screen else { return }
         current?.road = RoadTrial(target: id, band: local ?? RoadTrial.garageBand(), calibrated: local != nil)
-        if movement { current?.road?.steps = "计步等待返回" }
+        current?.road?.steps = movement ? "计步等待返回" : motionHint
+        current?.road?.context = environment + " · " + (pocket ? "口袋" : "手持")
+        note(motionHint)
         note(filter ? "自动实测 · 目标广播服务过滤" : "自动实测 · 目标近期无服务，使用全量")
         checkConnection("锁前")
     }
@@ -396,9 +470,10 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
 
     @Published private(set) var monitored = false
     var report: String {
-        var output = ["飞凡 R7 2024 · 0.12 · iOS " + UIDevice.current.systemVersion,
+        var output = ["飞凡 R7 2024 · 0.13 · iOS " + UIDevice.current.systemVersion,
                       began.formatted() + " · 官方状态由用户标记",
-                      visit.comparison, "逐秒首个有效 RSSI，– 为缺失"]
+                      "逐秒首个有效 RSSI，– 为缺失"]
+        if visit.rows.contains(where: { $0.road == nil }) { output.append(visit.comparison) }
         let sdk = Bundle.main.object(forInfoDictionaryKey: "DTSDKName") as? String ?? "未提供"
         output.append("SDK " + sdk + " · 低电量模式 " + (ProcessInfo.processInfo.isLowPowerModeEnabled ? "开" : "关"))
         for mode in KeyMode.allCases where visit.rows.contains(where: { $0.mode == mode }) {
@@ -457,6 +532,12 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
         persist()
     }
 
+    func recordDoors(_ outcome: DoorObservation) {
+        guard active == nil, !preparing, let i = visit.rows.indices.last, visit.rows[i].road != nil else { return }
+        visit.rows[i].road?.doors = outcome
+        persist()
+    }
+
     func skipB() {
         visit.skipped = true
         note("没有安全的临时断开选项，跳过 B")
@@ -497,6 +578,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
     }
 
     func stop() {
+        cancelPreparation()
         running = false
         closeBurst()
         parking.stopAll()
@@ -606,7 +688,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
                 self.status = "锁前 6 秒收到 \(count) 次"
                 self.lockHint = count == 0 ? "前台无回调，请检查蓝牙后重试" : "现在锁屏。室内等 2 分钟，车旁往返约 45 秒。"
                 if let road = self.current?.road {
-                    self.lockHint = road.baseline == 0 ? "锁前未见目标，建议靠近核对或中断重试" : "现在锁屏，正常走远再返回。无需计时"
+                    self.lockHint = road.baseline == 0 ? "锁前未见目标，建议靠近核对或中断重试" : "现在锁屏，走远再返回。到车旁稍候再拿手机，回本页等 6 秒"
                 }
                 self.showActivity("待锁屏 · 若询问请允许", validFor: 240)
             }
@@ -667,8 +749,12 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
     }
 
     func phase(_ phase: ScenePhase) {
-        if phase == .active { parking.refresh() }
+        if phase == .active {
+            parking.refresh()
+            if !preparing && active == nil && CMPedometer.authorizationStatus() == .authorized { motionHint = "运动已授权" }
+        }
         if phase == .background && !background {
+            if preparing { cancelPreparation(); status = "准备时进入后台，请重新开始" }
             background = true
             guard running else { return }
             if engine != nil { note("持续观察进入后台"); persist(); return }
