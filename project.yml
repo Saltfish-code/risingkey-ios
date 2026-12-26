@@ -22,8 +22,10 @@ targets:
         script: |
           set -eu
           cd "$SRCROOT"
-          cat ios-spike/ScanPolicy.swift Tests/ScanPolicyChecks.swift > "$DERIVED_FILE_DIR/ScanChecks.swift"
-          SDKROOT="$(xcrun --sdk macosx --show-sdk-path)" xcrun --sdk macosx swift "$DERIVED_FILE_DIR/ScanChecks.swift"
+          export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+          test -s ios-spike/ScanPolicy.swift
+          test -s Tests/ScanPolicyChecks.swift
+          cat ios-spike/ScanPolicy.swift Tests/ScanPolicyChecks.swift | xcrun --sdk macosx swift -
         basedOnDependencyAnalysis: false
     dependencies:
       - target: PresenceWidget
