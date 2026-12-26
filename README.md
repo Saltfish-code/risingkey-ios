@@ -1,26 +1,35 @@
-# iOS 验证版（无 Mac 构建）
+# RisingKey iOS · 无感验证 0.4
 
-本目录是完整 Swift 源码，通过 `project.yml` + `.github/workflows/build-ios.yml` 在 GitHub 的 macOS runner 上编译出未签名 IPA，再用 Windows 上的 Sideloadly 装到 iPhone 17。详细步骤见 `docs/02-无Mac构建与安装.md`。
+面向 Windows + iPhone 的个人蓝牙验证项目。首轮测试可离线扫描，不用填账号或 VIN。带好实体钥匙，车辆停稳后测试。
 
-## 文件
+**[下载构建](https://github.com/Saltfish-code/risingkey-ios/actions/workflows/build-ios.yml) · [Windows 安装与排错](docs/02-无Mac构建与安装.md) · [现场操作与反馈清单](docs/03-真机测试与反馈.md)**
 
-| 文件 | 作用 |
-| --- | --- |
-| `KeyPresenceApp.swift` | 界面、登录/查询/白盒初始化流程、Live Activity |
-| `RisingKeyAPI.swift` | CAPI 请求头/签名、短信登录、白盒初始化、queryKey/downloadKey/timeSync、作者后台签名请求 |
-| `CryptoUtils.swift` | AES-128-CBC、HMAC-SHA256、MD5、rk-enc-v1 加密与签名 |
-| `NativeConfig.swift` | 从 `libnkcore.so` 静态解出的 9 个客户端凭据 |
-| `BlePresenceScanner.swift` | 后台 BLE 扫描，按车广播 Complete Local Name 后 12 位识别车辆 |
-| `WhiteboxBridge.swift` | 白盒引擎协议与占位实现 |
+在 Actions 选择 main 最新成功构建，下载 KeyPresence-ipa。解压外层 ZIP，用 Sideloadly 签名安装，保留扩展。打开后应显示「无感验证 0.4」。
 
-## 首次在 iPhone 上的验证顺序
+## 首轮操作
 
-1. 点「开始验证」，锁屏走近车，看 Live Activity / 日志能否扫到车广播；记下广播名后 12 位填进「车广播名后 12 位」
-2. 填手机号和短信验证码，点「短信登录」，再点「token 交换」；日志里看 CAPI 是否接受这套请求头和签名
-3. 填 VIN，点「查询钥匙」——这是判断能不能复用你已有激活的关键一步
-4. 点「白盒初始化」，看 `car/btk/whiteBoxInitalize` 是否给 iOS 返回 `WhiteResponse`
-5. 若 `queryKey` 返回了 `keyId`，再试「下载钥匙」「时间同步」
+1. 留空后缀，点「开始验证」。确认目标广播确属自己的车再点选，App 停止浏览并填入后缀。
+2. 再点「开始验证」，在 0.5、3、10 米处分别按对应按钮，亮屏静止 20 秒。
+3. 标定完回到车旁，确认有新广播。锁屏走远再走近，回到 App 查看后台回调次数。
+4. 按需测试「连接 ICCE」，结束后点「断开」「停止扫描」「分享脱敏日志」。不需要发送测试报文。
+
+## 功能状态
+
+| 模块 | 代码现状 | 仍需确认 |
+| --- | --- | --- |
+| 扫描 | 浏览、12 位后缀筛选、过期处理、后台统计 | 真车广播名和锁屏回调 |
+| 实时活动 | App + WidgetKit 扩展 | 重签后锁屏与灵动岛显示 |
+| RSSI | 三档定点采样、逐秒序列、中位数、本机报告 | 各环境的重复性，不能直接换算米数 |
+| BLE 连接 | 手动连接、服务发现、订阅、超时和断开 | 真车兼容性，订阅成功不代表认证成功 |
+| 网络 | 有登录、设备初始化和钥匙相关接口入口 | 账号授权、服务端兼容性和业务结果均未实测 |
 
 ## 还没完成的部分
 
-`WhiteboxBridge.swift` 是占位实现。要真正完成 ICCE 蓝牙握手并解锁车门，还需把三个原生白盒库（bangcle wbsk / 鼎翔 DXWhiteBox / LibTomCrypt RSA 白盒变换）用 Swift/C 复刻，再实现 `BleAuthManager` 的 TLV 认证报文。在此之前本 App 只做网络协议验证和后台蓝牙扫描，不会连车、不会下发车控指令。
+- 没有短信发送入口，不假设其他客户端的验证码可复用。登录按钮收到凭证后会自动尝试交换。设备号保存在本机，重置会清除本次登录状态。
+- WhiteboxBridge 是未就绪的占位实现。完整车辆认证、车锁状态读取和车控需要厂商允许的 iOS SDK、接口和授权测试环境。
+- 没有自动解锁、自动落锁或可用的远程控制。后缀与 RSSI 不能证明身份。当前不会依据距离自动发送报文。
+- 未验证被系统终止后的恢复、长期后台稳定性或免费签名兼容性。历史分析见 docs/01，不能当作真机结果。
+
+## 开发
+
+[源码索引](ios-spike/README.md) · [工程定义](project.yml) · [工作流](.github/workflows/build-ios.yml)。提交到 main 后由 macOS runner 编译、打包未签名 IPA。不要向公开仓库或 Issue 上传个人日志、账号凭证或车辆资料。

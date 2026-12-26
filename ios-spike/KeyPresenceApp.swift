@@ -17,7 +17,7 @@ struct KeyPresenceApp: App {
         WindowGroup {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("无感验证 0.3")
+                    Text("无感验证 0.4")
                         .font(.title2.bold())
 
                     DisclosureGroup("账号与接口（扫描无需登录）") {
@@ -95,15 +95,13 @@ struct KeyPresenceApp: App {
                             } label: {
                                 Text("\(name) · \(ScanPolicy.signal(model.candidates[name] ?? 127))")
                             }
-                            .disabled(name.count < 12)
+                            .disabled(name.count < 12 || ScanPolicy.suffix(String(name.suffix(12))) == nil)
                         }
                         Text("点选已确认的车辆会停止浏览并填入后缀，再点开始验证。").font(.caption)
                     }
-                    HStack {
-                        Text("日志").font(.headline)
-                        Spacer()
-                        ShareLink(item: model.report) { Label("分享脱敏日志", systemImage: "square.and.arrow.up") }
-                    }
+                    FieldTestView(model: model)
+                    ReportView(model: model)
+                    Text("日志").font(.headline)
                     VStack(alignment: .leading, spacing: 4) {
                         ForEach(Array(model.logs.enumerated()), id: \.offset) { entry in
                             Text(entry.element)
@@ -140,19 +138,90 @@ final class PresenceModel: ObservableObject {
     private var backgroundHits = 0
     private var inBackground = false
     private var lastCandidateLog = Date.distantPast
+    @Published private(set) var sample: SignalSample?
+    @Published private(set) var elapsed = 0
+    @Published private(set) var results: [String: SignalSample] = [:]
+    @Published private(set) var history = UserDefaults.standard.stringArray(forKey: "fieldReports") ?? []
+    private var sampling: Task<Void, Never>?
+    private var started = Date()
+    private var hasSnapshot = false
+    private var backgroundTotal = 0
+    private var backgroundStart: TimeInterval?
+    private var backgroundSeconds = 0
+
     var report: String {
-        (["无感验证 0.3 · iOS " + UIDevice.current.systemVersion] + Array(logs.reversed())).joined(separator: "\n")
+        let date = started.formatted(date: .numeric, time: .standard)
+        var lines = ["\(date) · 无感验证 0.4 · iOS " + UIDevice.current.systemVersion,
+                     "目标回调 \(hits) 次，后台 \(backgroundTotal) 次，已结束的后台时段合计 \(backgroundSeconds) 秒"]
+        for key in SignalSample.positions {
+            guard let result = results[key] else { continue }
+            lines.append(result.summary)
+            lines.append("逐秒 dBm（– 表示无读数） " + result.series)
+        }
+        return (lines + Array(logs.reversed())).joined(separator: "\n")
+    }
+
+    private func archive() {
+        guard !suffix.isEmpty else { return }
+        var list = history
+        if hasSnapshot && !list.isEmpty { list.removeFirst() }
+        list.insert(report, at: 0)
+        history = Array(list.prefix(3))
+        hasSnapshot = true
+        UserDefaults.standard.set(history, forKey: "fieldReports")
+    }
+
+    func clearHistory() {
+        hasSnapshot = false
+        history = []
+        UserDefaults.standard.removeObject(forKey: "fieldReports")
+    }
+
+    func beginSample(_ position: String) {
+        guard running, !suffix.isEmpty, sample == nil else { return }
+        elapsed = 0
+        sample = SignalSample(position: position, start: ProcessInfo.processInfo.systemUptime)
+        append("开始标定 " + position)
+        sampling = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds: 250_000_000) } catch { return }
+                guard let self, let current = self.sample else { return }
+                let age = Int(ProcessInfo.processInfo.systemUptime - current.start)
+                if age >= SignalSample.duration {
+                    self.results[position] = current
+                    self.sample = nil
+                    self.append(current.summary)
+                    self.archive()
+                    return
+                }
+                if self.elapsed != age { self.elapsed = age }
+            }
+        }
+    }
+
+    func cancelSample() {
+        guard sample != nil else { return }
+        sampling?.cancel()
+        sample = nil
+        append("本档标定取消，保留已完成的结果")
     }
 
     func recordPhase(_ phase: ScenePhase) {
         guard running else { return }
-        if phase == .background {
+        if phase == .background && !inBackground {
+            cancelSample()
+            backgroundStart = ProcessInfo.processInfo.systemUptime
             inBackground = true
             backgroundHits = 0
             append("进入后台")
+            archive()
         } else if phase == .active && inBackground {
             inBackground = false
-            append("回到前台，后台目标广播 \(backgroundHits) 次")
+            let now = ProcessInfo.processInfo.systemUptime
+            let seconds = Int(now - (backgroundStart ?? now))
+            backgroundSeconds += seconds
+            append("回到前台，后台 \(seconds) 秒，目标广播 \(backgroundHits) 次")
+            archive()
         }
     }
 
@@ -325,6 +394,7 @@ final class PresenceModel: ObservableObject {
     func toggle() {
         if running {
             append("本轮目标广播 \(hits) 次，附近名称 \(candidates.count) 个")
+            cancelSample()
             expiry?.cancel()
             iccd?.disconnect()
             scanner?.stop()
@@ -334,10 +404,20 @@ final class PresenceModel: ObservableObject {
             activity = nil
             running = false
             stateText = "已停止"
+            archive()
         } else {
             guard let value = ScanPolicy.suffix(suffix) else {
                 return append("请输入 12 位英文、数字或可见 ASCII 字符，或留空浏览")
             }
+            if hasSnapshot || !results.isEmpty {
+                logs.removeAll()
+                results.removeAll()
+            }
+            hasSnapshot = false
+            started = Date()
+            backgroundStart = nil
+            backgroundTotal = 0
+            backgroundSeconds = 0
             suffix = value
             hits = 0
             inBackground = false
@@ -363,6 +443,7 @@ final class PresenceModel: ObservableObject {
             scanner?.onStatus = { [weak self] status, active in
                 guard let self, self.running else { return }
                 if !active {
+                    self.cancelSample()
                     self.expiry?.cancel()
                     self.targetPeripheral = nil
                     self.candidates.removeAll()
@@ -389,7 +470,12 @@ final class PresenceModel: ObservableObject {
         guard running else { return }
         lastSeen = Date()
         hits += 1
-        if inBackground { backgroundHits += 1 }
+        if inBackground {
+            backgroundHits += 1
+            backgroundTotal += 1
+        } else if sample != nil {
+            sample?.add(rssi, at: ProcessInfo.processInfo.systemUptime)
+        }
         let first = targetPeripheral == nil
         targetPeripheral = peripheral
         updateLiveActivity("命中车辆广播 · " + ScanPolicy.signal(rssi), force: first)
