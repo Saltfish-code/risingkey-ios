@@ -72,3 +72,33 @@ jobs:
           name: KeyPresence-ipa
           path: KeyPresence.ipa
           retention-days: 30
+
+      - name: Report build success
+        continue-on-error: true
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          body="Commit $GITHUB_SHA built and packaged successfully. Run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
+          echo "$body" >> "$GITHUB_STEP_SUMMARY"
+          if ! url=$(gh issue create --title "iOS build succeeded (run $GITHUB_RUN_ID)" --body "$body"); then
+            echo "::warning::Could not publish iOS build success Issue. $body"
+            exit 0
+          fi
+          current=${url##*/}
+          if [[ ! $current =~ ^[1-9][0-9]*$ ]]; then
+            echo "::warning::Unexpected success Issue URL. Skipping cleanup. $body"
+            exit 0
+          fi
+
+          # Only retire older bot reports, even when builds finish concurrently.
+          if ! previous=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" \
+            --jq '.[] | select(.pull_request == null and .user.login == "github-actions[bot]" and (.title | test("^iOS build succeeded [(]run [0-9]+[)]$"))) | .number'); then
+            echo "::warning::Published success Issue #$current but could not list older reports."
+            exit 0
+          fi
+          for number in $previous; do
+            if [[ $number =~ ^[1-9][0-9]*$ && $number -lt $current ]]; then
+              gh issue close "$number" || echo "::warning::Could not close previous iOS success Issue #$number."
+            fi
+          done
