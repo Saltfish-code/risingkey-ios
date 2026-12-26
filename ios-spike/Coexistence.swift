@@ -52,6 +52,11 @@ struct Capture {
         if paired { return "步行定位 + 蓝牙" }
         return filtered ? "指定服务（\(filterCount) 个）" : "全量扫描"
     }
+    // Keep duration rounded down for eligibility, but include the last partial second in reports.
+    private var reportSlots: Int {
+        let last = lastCallback.map { Int($0) + 1 } ?? 0
+        return min(Self.lockLimit, max(seconds, last))
+    }
     var seconds = 0
     var wallSeconds = 0
     var firstCallback: TimeInterval?
@@ -83,7 +88,7 @@ struct Capture {
 
     var diagnostic: String {
         guard trial == .screen else { return "" }
-        let range = 0..<min(Self.lockLimit, seconds)
+        let range = 0..<reportSlots
         let bins = stride(from: 0, to: range.count, by: 15).map { i in
             String(perSecond[i..<min(i+15,range.count)].reduce(0,+))
         }
@@ -92,7 +97,7 @@ struct Capture {
         let samples = pulse.prefix((range.count + 14)/15).map(String.init).joined(separator: ",")
         let exec = lastPulse.map { "\($0)s" } ?? "无"
         let main = "主线程定时采样（每 15 秒）[" + samples + "]，最后执行 " + exec
-        let received = "每 15 秒回调（末段可能不足）[" + bins.joined(separator: ",") + "]，有回调 \(n)/\(range.count) 秒"
+        let received = "每 15 秒回调（末段可能不足）[" + bins.joined(separator: ",") + "]，有回调 \(n)/\(range.count) 个秒格（含有回调的末尾不足一秒）"
         return ([strategy, control, timing, received, main] + (paired ? [positioning.summary(seconds)] : [])).joined(separator: "\n")
     }
     var total = 0
@@ -129,6 +134,17 @@ struct Capture {
         guard let value = buckets[target] else { return s + " · 未观测到同一设备标识" }
         s += " · 同标识 \(value.callbacks) 次，带名称 \(value.named) 次"
         s += value.serviceSeen ? " · 目标含服务列表" : " · 目标未见服务列表"
+        if trial == .screen, let first = value.samples.keys.min(), let last = value.samples.keys.max() {
+            let ordered = value.samples.keys.sorted()
+            var previous = first
+            var events = ["首次 +\(first)s"]
+            for t in ordered.dropFirst() {
+                if t - previous > 15 { events.append("恢复 +\(t)s（缺 \(t - previous - 1) 秒）") }
+                previous = t
+            }
+            events.append("末次 +\(last)s")
+            s += "\n目标有效信号（从进入后台起）" + events.joined(separator: "，")
+        }
         if let median = value.median { s += " · 中位 \(median) dBm" }
         else { s += " · 有效读数不足 5 秒" }
         return s
@@ -136,7 +152,7 @@ struct Capture {
 
     func series(_ target: UUID?) -> String {
         guard let target, let value = buckets[target] else { return "" }
-        return (0..<seconds).map { value.samples[$0].map(String.init) ?? "–" }.joined(separator: ",")
+        return (0..<reportSlots).map { value.samples[$0].map(String.init) ?? "–" }.joined(separator: ",")
     }
 }
 
@@ -152,8 +168,8 @@ struct Visit {
     }
 
     func quality(_ mode: KeyMode) -> String {
-        let missing = Trial.allCases.filter { usable(mode, $0) == nil }.map { $0.rawValue }
-        if !missing.isEmpty { return "未录完：" + missing.joined(separator: "、") }
+        let missing = Trial.allCases.filter { usable(mode, $0) == nil }.map { $0 == .screen ? "普通锁屏往返（步行联测单列）" : $0.rawValue }
+        if !missing.isEmpty { return "缺有效记录：" + missing.joined(separator: "、") }
         guard let target else { return "时段已录，仍需确认目标" }
         let weak = [Trial.near, .middle, .far].filter {
             usable(mode, $0)?.buckets[target]?.median == nil
@@ -177,7 +193,7 @@ struct Visit {
     func replay(_ mode: KeyMode) -> String {
         guard let target else { return "未选目标，未回放" }
         guard let band = thresholds(mode) else { return "无法区分远近，请检查近、中档样本和信号趋势" }
-        guard let row = usable(mode, .screen) else { return band.summary + " · 缺锁屏记录" }
+        guard let row = usable(mode, .screen) else { return band.summary + " · 缺有效普通锁屏记录" }
         guard let obs = row.buckets[target] else { return band.summary + " · 后台无同标识回调" }
         var route = Approach()
         var changes: [String] = []

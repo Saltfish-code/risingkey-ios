@@ -220,3 +220,14 @@ for second in 0..<45 { pairedTrial.add(testID, name: nil, rssi: -61, elapsed: Do
 precondition(pairedTrial.usable && Visit(rows: [pairedTrial]).usable(.unknown, .screen) == nil)
 precondition(pairedTrial.diagnostic.contains("定位更新"))
 print("Location comparison checks passed")
+
+var garageTail = Capture(mode: .unknown, trial: .screen)
+garageTail.seconds = 166
+garageTail.add(testID, name: nil, rssi: -69, elapsed: 0.2)
+garageTail.add(testID, name: nil, rssi: -85, elapsed: 152.4)
+for _ in 0..<55 { garageTail.add(testID, name: nil, rssi: -62, elapsed: 166.4) }
+precondition(garageTail.diagnostic.contains("[1,0,0,0,0,0,0,0,0,0,1,55]"))
+precondition(garageTail.series(testID).hasSuffix(",-62"))
+precondition(garageTail.summary(testID).contains("恢复 +152s（缺 151 秒）"))
+precondition(!garageTail.usable)
+print("Garage timeline checks passed")
