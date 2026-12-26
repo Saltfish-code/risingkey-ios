@@ -649,7 +649,11 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
             }
         }
         guard let start, let active, background == (active == .screen) else { return }
-        current?.add(id, name: name, rssi: RSSI.intValue, elapsed: now.timeIntervalSince(start), hasService: !services.isEmpty)
+        let elapsed = now.timeIntervalSince(start)
+        current?.add(id, name: name, rssi: RSSI.intValue, elapsed: elapsed, hasService: !services.isEmpty)
+        if background && returnTime == nil {
+            current?.road?.receive(id, rssi: RSSI.intValue, elapsed: elapsed)
+        }
     }
 
     func begin(_ trial: Trial, filtered: Bool = false, paired: Bool = false) {
@@ -733,7 +737,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
         visit.rows.append(row)
         if visit.rows.count > 32 { visit.rows.removeFirst() }
         candidates = seen
-        status = row.road?.verdict(row) ?? row.summary(visit.target)
+        status = row.road?.liveSummary(row) ?? row.summary(visit.target)
         showActivity("已记录 · " + row.trial.rawValue)
         persist()
     }
@@ -741,6 +745,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
     func comingBack() {
         guard running, active == .screen, start != nil, returnTime == nil else { return }
         returnTime = Date()
+        if let start, let returnTime { current?.road?.foregroundAt = returnTime.timeIntervalSince(start) }
         checkConnection("返回")
         motionSummary()
         if current?.paired == true { parking.stopWalk() }

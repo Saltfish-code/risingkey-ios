@@ -265,8 +265,12 @@ do {
                               (131, [-83,-94,-81,-78,-82,-84,-75,-68,-68,-72,-83,-63,-57,-58,-64])] {
         for (offset, rssi) in readings.enumerated() {
             sample.add(testID, name: nil, rssi: rssi, elapsed: Double(start + offset) + 0.2)
+            test.receive(testID, rssi: rssi, elapsed: Double(start + offset) + 0.2)
         }
     }
+    precondition(test.live.events.count == 1 && test.live.events.first?.time == 145.2)
+    test.foregroundAt = 145.4
+    precondition(test.liveSummary(sample).contains("临近切换"))
     precondition(test.verdict(sample).contains("+145s 模拟解锁候选"))
     precondition(!test.verdict(sample).contains("模拟落锁候选"))
     precondition(test.report(sample).contains("未核实"))
@@ -278,15 +282,16 @@ do {
 }
 
 do {
-    let sample = #"{"isOnLine":0,"isConnected":1,"lock":{"vehLockingState":2,"eventTime":1798000000000},"submission":{"eventId":"hidden"},"result":{"eventId":"other","status":{"controlResult":{"state":1}}}}"#
-    let snapshot = try VehicleSnapshot.read(Data(sample.utf8))
-    let summary = snapshot.summary(now: Date(timeIntervalSince1970: 1798000960))
-    precondition(snapshot.online == false && snapshot.lock?.locked == true)
-    precondition(summary.contains("16 分钟前") && summary.contains("不匹配") && !summary.contains("hidden"))
-    let matched = try VehicleSnapshot.read(Data(sample.replacingOccurrences(of: "other", with: "hidden").utf8))
-    precondition(matched.receipt.contains("含义待验证"))
-    precondition(VehicleSnapshot.Lock(vehLockingState: 99, eventTime: nil).locked == nil)
-    precondition(VehicleSnapshot.Lock(vehLockingState: 0, eventTime: nil).locked == false)
-    precondition((try? VehicleSnapshot.read(Data("{}".utf8))) == nil)
-    print("Read-only vehicle and receipt checks passed")
+    let band = RoadTrial.garageBand()
+    var live = RoadTrial(target: testID, band: band, calibrated: false)
+    for i in 0..<10 { live.receive(testID, rssi: -86, elapsed: Double(i)) }
+    for i in 10..<20 { live.receive(UUID(), rssi: -51, elapsed: Double(i)) }
+    for i in 30..<40 { live.receive(testID, rssi: -55, elapsed: Double(i)) }
+    precondition(live.live.events.isEmpty)
+    for i in 40..<55 { live.receive(testID, rssi: -85, elapsed: Double(i)) }
+    precondition(live.live.events.count == 1 && live.live.events[0].title == "模拟落锁候选")
+    live.foregroundAt = 55
+    for i in 80..<100 { live.receive(testID, rssi: -53, elapsed: Double(i)) }
+    precondition(live.live.events.count == 1)
+    print("Background signal isolation checks passed")
 }

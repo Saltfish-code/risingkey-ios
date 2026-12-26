@@ -30,7 +30,6 @@ struct R7View: View {
                     }
                 }
                 if !session.preparing && !session.autoRunning {
-                if session.active == nil { SnapshotPanel() }
                 ParkingPanel(session: session, parking: session.parking)
                 if session.running && session.watch == nil {
                     options
@@ -175,7 +174,8 @@ struct R7View: View {
                 Picker("实际车门表现（选填）", selection: Binding(get: { road.doors }, set: { session.recordDoors($0) })) {
                     ForEach(DoorObservation.allCases, id: \.self) { item in Text(item.rawValue).tag(item) }
                 }.disabled(session.active != nil || session.preparing)
-                Text(road.verdict(row)).font(.footnote)
+                Text(road.liveSummary(row)).font(.footnote)
+                Text("事后回放 · " + road.verdict(row)).font(.caption)
                 Text(road.steps).font(.footnote)
                 DisclosureGroup("时间线详情") { Text(road.report(row)).font(.footnote) }
             }
