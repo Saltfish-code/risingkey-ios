@@ -35,7 +35,7 @@ struct VehicleHero: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(name).font(.subheadline)
                         Text("未知").font(.title3.bold())
-                    }.panel()
+                    }.panel().accessibilityElement(children: .combine)
                 }
             }
             HStack(spacing: 56) {
@@ -46,7 +46,7 @@ struct VehicleHero: View {
                                 .font(.title).frame(width: 68, height: 68).background(Design.panel, in: Circle())
                             Text(action)
                         }
-                    }
+                    }.accessibilityLabel(Text(action + "，车控未接通"))
                 }
             }
             Text("车控未接通 · 未读取实时车况").font(.subheadline)

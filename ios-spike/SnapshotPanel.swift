@@ -38,7 +38,9 @@ struct GarageRoot: View {
                     Section("高级") {
                         Button("接口与蓝牙诊断 · 手动报文") { advanced = true }
                             .disabled(session.running || session.preparing)
-                        if session.running { Text("请先在实测中停止观察。") }
+                        if session.preparing {
+                            Text("请先在实测的蓝牙工具中取消准备并停止观察。")
+                        } else if session.running { Text("请先在实测中停止观察。") }
                     }
                 }.scrollContentBackground(.hidden).background(Design.background)
                 .navigationTitle("我的")
@@ -71,14 +73,12 @@ struct GarageRoot: View {
 
     private var statusPage: some View {
         List {
-            Section {
+            if let snapshot, let details {
                 Picker("内容", selection: $section) {
                     Text("概览").tag(0)
                     Text("门窗与座椅").tag(1)
                     Text("轮胎与电池").tag(2)
-                }.pickerStyle(.segmented)
-            }
-            if let snapshot, let details {
+                }.pickerStyle(.menu)
                 if section == 0 {
                     Section {
                         Text(snapshot.summary(now: Date())).lineSpacing(6)
@@ -97,6 +97,8 @@ struct GarageRoot: View {
                         LabeledContent("百公里电耗", value: metric(details.period?.energy,"kWh"))
                     }
                 }
+            } else {
+                Text("尚未载入车况。请查看虚构示例或导入单车脱敏 JSON。")
             }
             source
         }.navigationTitle("车辆状态")

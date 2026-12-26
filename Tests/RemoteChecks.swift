@@ -37,7 +37,7 @@ struct RemoteChecks {
             let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(body)) as? NSDictionary
             check(json == ["application": fields, "clientId": "test", "needSendMsg": 0, "timestamp": 1700000000000] as NSDictionary)
         }
-        for command in [RemoteCommand.seatVent(.off, []), .seek(start: true, seconds: -1)] {
+        for command in [RemoteCommand.seatVent(.off, []), .seatHeating(.first, []), .seek(start: true, seconds: -1)] {
             check(command.candidateBody(clientId: "test", needSendMsg: 0, timestamp: 1) == nil)
         }
 
@@ -61,9 +61,32 @@ struct RemoteChecks {
             check(result(#"{"eventId":"e","clientId":"c","status":{"controlResult":\#(value)}}"#) == nil)
         }
 
-        let target = UUID()
-        let lock = RemoteGate.Request(id: UUID(), target: target, action: .lock)
-        let next = RemoteGate.Request(id: UUID(), target: target, action: .unlock)
+        for id in ["", "a b", "c\n", "c\u{0}"] {
+            check(RemoteCommand.lock.candidateBody(clientId: id, needSendMsg: 0, timestamp: 1) == nil)
+            check(RemoteResponse.Receipt(eventId: "e").resultQuery(clientId: id) == nil)
+        }
+        for timestamp: Int64 in [0, -1] {
+            check(RemoteCommand.lock.candidateBody(clientId: "c", needSendMsg: 0, timestamp: timestamp) == nil)
+        }
+        for malformed in ["{", #"{"data":[]}"#, #"{"eventId":"a\tb"}"#] {
+            check(receipt(malformed) == nil)
+            check(result(malformed) == nil)
+        }
+        for field in [#""data":null"#, #""data":[]"#] {
+            check(result("{" + field + "," + String(valid.dropFirst())) == nil)
+        }
+        for value in ["null", "1.5", "[]", "{}"] {
+            check(result(valid.replacingOccurrences(of: "99", with: value)) == nil)
+        }
+        check(RemoteResponse.result(Data(valid.utf8), clientId: "other", eventId: "e") == nil)
+        check(RemoteResponse.result(Data(valid.utf8), clientId: "c", eventId: "other") == nil)
+
+        let target = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
+        let otherTarget = UUID(uuidString: "00000000-0000-0000-0000-000000000002")!
+        let lock = RemoteGate.Request(id: UUID(uuidString: "00000000-0000-0000-0000-000000000003")!,
+                                      target: target, action: .lock)
+        let next = RemoteGate.Request(id: UUID(uuidString: "00000000-0000-0000-0000-000000000004")!,
+                                      target: target, action: .unlock)
         var gate = RemoteGate()
         for occupied: Bool? in [nil, true] {
             check(gate.begin(lock, trigger: .manual, occupied: occupied, now: 0) == .blocked)
@@ -78,8 +101,8 @@ struct RemoteChecks {
         check(gate.checkTimeout(now: 40.01) == .needsReview)
         check(gate.feedback(next, at: 39, now: 41) == .needsReview)
         for wrong: RemoteGate.Request? in [
-            nil, .init(id: UUID(), target: target, action: .lock),
-            .init(id: lock.id, target: UUID(), action: .lock),
+            nil, .init(id: next.id, target: target, action: .lock),
+            .init(id: lock.id, target: otherTarget, action: .lock),
             .init(id: lock.id, target: target, action: .unlock)
         ] {
             gate = waiting
@@ -92,6 +115,42 @@ struct RemoteChecks {
             gate = waiting
             check(gate.feedback(lock, at: time, now: 2) == .needsReview)
         }
+        // 未知动作不能作为匹配的车辆回读，响应中的 application 仅为原始字符串。
+        check(RemoteCommand.Window(rawValue: 99) == nil)
+        let unknown = valid.replacingOccurrences(of: #""extra":1"#, with: #""application":"unknownCommand""#)
+        check(result(unknown)?.application == "unknownCommand")
+        gate = waiting
+        check(gate.checkTimeout(now: 1) == .awaitingFeedback)
+        check(gate.feedback(nil, at: 1, now: 2) == .needsReview)
+
+        for occupied: Bool? in [nil, true] {
+            gate = RemoteGate()
+            check(gate.begin(lock, trigger: .confirmedDeparture, occupied: occupied, now: 0) == .blocked)
+        }
+        for (action, _, _) in samples where action != .lock {
+            gate = RemoteGate()
+            let request = RemoteGate.Request(id: next.id, target: target, action: action)
+            check(gate.begin(request, trigger: .signalLost, occupied: false, now: 0) == .blocked)
+            check(gate.begin(request, trigger: .confirmedDeparture, occupied: false, now: 0) == .blocked)
+            check(gate.begin(request, trigger: .manual, occupied: false, now: 0) == .awaitingFeedback)
+        }
+
+        gate = waiting
+        check(gate.checkTimeout(now: 10) == .awaitingFeedback)
+        check(gate.feedback(lock, at: 10, now: 10) == .matched)
+        check(gate.feedback(lock, at: 10, now: 11) == .idle)
+        check(gate.begin(lock, trigger: .manual, occupied: false, now: 30) == .blocked)
+        let replay = RemoteGate.Request(id: lock.id, target: otherTarget, action: .unlock)
+        check(gate.begin(replay, trigger: .manual, occupied: false, now: 31) == .blocked)
+
+        gate = waiting
+        check(gate.feedback(lock, at: 9, now: 10.01) == .needsReview)
+        check(gate.begin(next, trigger: .manual, occupied: false, now: 11) == .needsReview)
+        gate.acknowledgeReview()
+        check(gate.begin(next, trigger: .manual, occupied: false, now: 29) == .cooldown)
+        check(gate.begin(lock, trigger: .manual, occupied: false, now: 30) == .blocked)
+        check(gate.begin(next, trigger: .manual, occupied: false, now: 30) == .awaitingFeedback)
+        check(gate.feedback(lock, at: 31, now: 31) == .needsReview)
         print("远程车控通过 \(count) 项检查")
     }
 }

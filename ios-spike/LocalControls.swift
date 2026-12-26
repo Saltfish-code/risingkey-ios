@@ -2,6 +2,7 @@ import SwiftUI
 
 /// Isolated preview. It has no network, login, Bluetooth or vehicle-control dependencies.
 struct LocalControls: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var locked = true
     @State private var finding = false
     @State private var trunk = false
@@ -37,7 +38,8 @@ struct LocalControls: View {
                     seat("副驾", $passenger)
                 }
                 Section("车窗") {
-                    HStack {
+                    let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout())
+                    layout {
                         ForEach(positions.indices, id: \.self) { index in
                             Button { windows = Array(repeating: index, count: 4) } label: {
                                 Text("全部" + positions[index]).frame(maxWidth: .infinity, minHeight: 44)
@@ -76,7 +78,8 @@ struct LocalControls: View {
                 .foregroundStyle(selected ? Design.background : Design.accent)
                 .background(selected ? Design.accent : Design.panel,
                             in: RoundedRectangle(cornerRadius: Design.radius))
-        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+        }.buttonStyle(.plain).accessibilityLabel(Text(title + "，本地预览，未接通"))
+            .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func seat(_ title: String, _ value: Binding<Int>) -> some View {

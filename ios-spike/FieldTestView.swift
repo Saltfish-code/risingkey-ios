@@ -17,6 +17,7 @@ struct FieldTestView: View {
                 .disabled(!model.running || model.suffix.isEmpty || model.sample != nil || model.armed || model.probing || model.conflict)
                 if let sample = model.sample {
                     ProgressView(value: Double(model.elapsed), total: Double(SignalSample.duration))
+                        .accessibilityHidden(true)
                     HStack {
                         Text("\(sample.position) · 还剩 \(SignalSample.duration - model.elapsed) 秒 · \(sample.points.count) 个读数")
                             .font(.footnote.monospacedDigit())

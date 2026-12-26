@@ -59,6 +59,7 @@ private struct GuidedRound: View {
                     } else {
                         Text("第 \(guide.number) / 8 步 · \(guide.carry)").font(.headline)
                         ProgressView(value: Double(guide.number), total: 8)
+                            .accessibilityHidden(true)
                         Text(guide.leg.rawValue).font(.largeTitle.bold())
                         switch guide.stage {
                         case .ready: ready
@@ -176,7 +177,9 @@ private struct GuidedRound: View {
             let seconds = guide.remaining(tick.date)
             VStack(alignment: .leading, spacing: Design.gap) {
                 Text("\(seconds) 秒").font(.largeTitle.bold()).monospacedDigit()
+                    .accessibilityLabel("还剩 \(seconds) 秒")
                 ProgressView(value: Double(seconds), total: guide.leg == .near ? 20 : (guide.background != nil && guide.returned == nil ? 45 : 6))
+                    .accessibilityHidden(true)
                 Text(guide.leg == .near ? "保持亮屏，原地不动" :
                         guide.returned != nil ? "保持亮屏，正在复核" :
                         seconds == 0 ? "现在按侧键锁屏" : "保持亮屏，先别锁屏").font(.title.bold())

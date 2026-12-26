@@ -99,7 +99,7 @@ struct R7View: View {
         Section("1 · 官方钥匙状态（手动标记）") {
             Picker("状态", selection: $session.mode) {
                 ForEach(KeyMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }.pickerStyle(.segmented)
+            }.pickerStyle(.menu)
             Text("环境和携带方式在本页顶部设置").font(.caption)
             Text("B 组仅在官方 App 可临时断开时测。不要解绑、删钥匙或关闭手机蓝牙。").font(.caption)
             if !session.visit.skipped { Button("无法临时断开，跳过 B") { session.skipB() } }
@@ -113,6 +113,7 @@ struct R7View: View {
                     Text(session.lockHint).font(.headline)
                 } else {
                     ProgressView(value: Double(20 - session.remaining), total: 20)
+                        .accessibilityHidden(true)
                     Text("\(trial.rawValue) · 保持亮屏，还剩 \(session.remaining) 秒").monospacedDigit()
                 }
                 Button("中断并留存记录") { session.finish(interrupted: true) }
@@ -140,8 +141,9 @@ struct R7View: View {
 
     private var names: some View {
         Section("3 · 确认车辆，可在 B 组补选") {
-            Text("本机目标：" + session.label).lineLimit(2)
+            Text("本机目标：" + session.label)
             DisclosureGroup("附近有名称的设备（\(session.candidates.count)）", isExpanded: $showNames) {
+                if session.candidates.isEmpty { Text("暂未发现有名称的设备。") }
                 ForEach(session.candidates.keys.sorted(by: { $0.uuidString < $1.uuidString }), id: \.self) { id in
                     Button {
                         session.select(id)
