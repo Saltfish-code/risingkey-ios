@@ -330,7 +330,7 @@ final class PresenceModel: ObservableObject {
             scanner?.stop()
             targetPeripheral = nil
             candidates.removeAll()
-            if let a = activity { Task { await a.end(dismissalPolicy: .immediate) } }
+            if let a = activity { Task { await a.end(nil, dismissalPolicy: .immediate) } }
             activity = nil
             running = false
             stateText = "已停止"
@@ -409,7 +409,7 @@ final class PresenceModel: ObservableObject {
 
     private func startLiveActivity() {
         for old in Activity<KeyPresenceAttributes>.activities {
-            Task { await old.end(dismissalPolicy: .immediate) }
+            Task { await old.end(nil, dismissalPolicy: .immediate) }
         }
         guard ActivityAuthorizationInfo().areActivitiesEnabled else {
             append("Live Activity 未启用，后台扫描可能受限")
@@ -418,7 +418,7 @@ final class PresenceModel: ObservableObject {
         do {
             activity = try Activity.request(
                 attributes: KeyPresenceAttributes(mode: "BLE 后台验证"),
-                contentState: KeyPresenceAttributes.ContentState(status: suffix.isEmpty ? "浏览附近广播" : "等待车辆广播"),
+                content: ActivityContent(state: KeyPresenceAttributes.ContentState(status: "等待蓝牙就绪"), staleDate: nil),
                 pushType: nil
             )
             append("Live Activity 已启动")
@@ -433,7 +433,11 @@ final class PresenceModel: ObservableObject {
         guard force || Date().timeIntervalSince(lastUpdate) >= 3 else { return }
         lastUpdate = Date()
         stateText = status
-        Task { [activity] in await activity?.update(using: KeyPresenceAttributes.ContentState(status: status)) }
+        let content = ActivityContent(
+            state: KeyPresenceAttributes.ContentState(status: status),
+            staleDate: targetPeripheral == nil ? nil : lastSeen.addingTimeInterval(15)
+        )
+        Task { [activity] in await activity?.update(content) }
         append(status)
     }
 }

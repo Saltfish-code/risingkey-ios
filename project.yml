@@ -38,9 +38,14 @@ targets:
         CFBundleDisplayName: 无感验证
         CFBundleIdentifier: com.risingkey.presence
         CFBundleShortVersionString: "0.3"
-        CFBundleVersion: "3"
+        CFBundleVersion: "4"
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         UIBackgroundModes: [bluetooth-central]
         NSBluetoothAlwaysUsageDescription: 用于发现车辆蓝牙信号并验证后台连接
         NSSupportsLiveActivities: true
@@ -60,6 +65,6 @@ targets:
       properties:
         CFBundleDisplayName: 无感验证
         CFBundleShortVersionString: "0.3"
-        CFBundleVersion: "3"
+        CFBundleVersion: "4"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
