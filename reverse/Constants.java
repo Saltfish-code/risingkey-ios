@@ -1,0 +1,128 @@
+package com.uaes.key.constant;
+
+import com.uaes.key.core.StatusCenter;
+import com.uaes.key.utils.HexUtils;
+import com.uaes.z_one.utils.MyLog;
+
+/* JADX INFO: loaded from: C:\Users\Admin\AppData\Local\Temp\opencode\risingkey-re\apk\assets\uaes_sdk\classes38.dex */
+public class Constants {
+    public static final String BASE_URL = "BASE_URL";
+    public static final String BRAND_CODE = "BRAND_CODE";
+    public static String CMD_CC_CARINFO_REQUEST = "00";
+    public static String CMD_CC_OFFLINE_QUERY_REQUEST = "00";
+    public static String CMD_CC_RKE_CLOSE = "01";
+    public static String CMD_CC_RKE_OPEN = "00";
+    public static byte CMD_COMMAND_ID_01 = 1;
+    public static byte CMD_COMMAND_ID_02 = 2;
+    public static byte CMD_COMMAND_ID_03 = 3;
+    public static byte CMD_COMMAND_ID_04 = 4;
+    public static byte CMD_COMMAND_ID_05 = 5;
+    public static byte CMD_COMMAND_ID_06 = 6;
+    public static byte CMD_COMMAND_ID_07 = 7;
+    public static byte CMD_COMMAND_ID_08 = 8;
+    public static byte CMD_COMMAND_ID_0A = 10;
+    public static byte CMD_COMMAND_ID_10 = 16;
+    public static byte CMD_COMMAND_ID_80 = -128;
+    public static byte CMD_COMMAND_ID_81 = -127;
+    public static String CMD_FORWARD_TVL_IDENTITY_RESPONSE = "0103020100";
+    public static String CMD_FORWARD_TVL_RTC_RESPONSE = "0103010100";
+    public static String CMD_K1_ACTIVE_REQUEST = "F3";
+    public static byte CMD_MSG_ID_01 = 1;
+    public static byte CMD_MSG_ID_02 = 2;
+    public static byte CMD_MSG_ID_03 = 3;
+    public static byte CMD_MSG_ID_04 = 4;
+    public static byte CMD_MSG_ID_80 = -128;
+    public static String CMD_NOTIFY_APP_STATUS_0X01 = "01";
+    public static String CMD_NOTIFY_APP_STATUS_0X02 = "02";
+    public static String CMD_NOTIFY_APP_STATUS_0X03 = "03";
+    public static String CMD_NOTIFY_APP_STATUS_0X04 = "04";
+    public static String CMD_NOTIFY_APP_STATUS_0X05 = "05";
+    public static String CMD_NOTIFY_APP_STATUS_0X06 = "06";
+    public static String CMD_NOTIFY_APP_STATUS_0X07 = "07";
+    public static byte[] LABEL_5A = null;
+    public static byte[] LABEL_73 = null;
+    public static byte[] LABEL_77 = null;
+    public static byte[] LABEL_81 = null;
+    public static byte[] LABEL_82 = null;
+    public static byte[] LABEL_9F05 = null;
+    public static byte[] LABEL_9F0A = null;
+    public static byte[] LABEL_9F0C = null;
+    public static byte[] LABEL_9F1E = null;
+    public static byte[] LABEL_9F31 = null;
+    public static byte[] LABEL_9F35 = null;
+    public static byte[] LABEL_9F36 = null;
+    public static byte[] LABEL_9F37 = null;
+    public static byte[] LABEL_9F3B = null;
+    public static byte[] LABEL_9F3E = null;
+    public static byte[] LABEL_SW_9000 = null;
+    public static byte[] LABEL_TLV_TYPE_00 = null;
+    public static byte[] LABEL_TLV_TYPE_01 = null;
+    public static byte[] LABEL_TLV_TYPE_02 = null;
+    public static byte[] LABEL_TLV_TYPE_03 = null;
+    public static byte[] LABEL_TLV_TYPE_04 = null;
+    public static final int LEN_CHECKSUM_LENGTH_HEADER = 5;
+    public static final int LEN_CHECK_SUM = 2;
+    public static final int LEN_CONTROL_FSN = 2;
+    public static int MTU_SIZE = 160;
+    public static float MTU_SIZE_RATIO = 0.9f;
+    public static long PERIODIC_REPORTING_APP_STATUS_DURATION = 5000;
+    public static final String REQUEST_SIGN_RND = "REQUEST_SIGN_RND";
+    public static final String REQUEST_SIGN_TYPE = "REQUEST_SIGN_TYPE";
+    public static final String RTC_ENCRYPTEDTIME = "RTC_ENCRYPTEDTIME";
+    public static String SAIC_COMPANY_ID = "200026";
+    public static final String SDK_ICCE_VERSION = "0100";
+    public static final String SDK_VERSION = "digitalKey_v0.6.0_2024-07-10 17:04:59";
+    public static final String SOCKET_TIME_OUT = "failed to connect";
+    public static String SP_APP_LOGIN_TOKEN = "SP_APP_LOGIN_TOKEN";
+    public static String SP_AUXILIARY = "SP_AUXILIARY";
+    public static final String SP_BLE_MAC_ADDRESS = "SP_BLE_MAC_ADDRESS";
+    public static String SP_BONDED_DEVICE_MAC = "SP_BONDED_DEVICE_MAC";
+    public static String SP_CAR_KEY_ID = "SP_CAR_KEY_ID";
+    public static String SP_CAR_VIN = "SP_CAR_VIN";
+    public static String SP_DEVICE_ID = "SP_DEVICE_ID";
+    public static final String SP_DIGITAL_KEY_CONFIG = "SP_DIGITAL_KEY_CONFIG";
+    public static final String SP_NAME = "uaes_sp_zero_one";
+    public static String SP_PHONE_TYPE = "SP_PHONE_TYPE";
+    public static String SP_RTC_RND = "SP_RTC_RND";
+    public static String SP_VIN = "SP_VIN";
+    public static byte STATUS_SUCCESS = 0;
+    public static final String STATUS_SUCCESS_HEX = "00";
+    public static final String TLV_STATUS_SUCCESS = "00";
+    public static final int WHAT_BLE_STABILITY_COUNT_DOWN = 3;
+    public static final int WHAT_BLUETOOTH_STABILITY_TEST = 2;
+    public static final int WHAT_HEART_BEAT = 0;
+    public static final int WHAT_RKE_DELAY = 1;
+    public static final int WHAT_STATE_OFF = 4;
+    public static final String WHITE_DE_TEXT = "WHITE_DE_TEXT";
+    public static final String WHITE_EN_TEXT = "WHITE_EN_TEXT";
+    public static final String WHITE_INIT_SUCCESS = "WHITE_INIT_SUCCESS";
+    public static final String WHITE_UUID = "WHITE_UUID";
+
+    static {
+        try {
+            LABEL_9F35 = HexUtils.hexStringToBytes("9F35");
+            LABEL_9F1E = HexUtils.hexStringToBytes("9F1E");
+            LABEL_9F37 = HexUtils.hexStringToBytes("9F37");
+            LABEL_9F0C = HexUtils.hexStringToBytes("9F0C");
+            LABEL_77 = HexUtils.hexStringToBytes("77");
+            LABEL_5A = HexUtils.hexStringToBytes("5A");
+            LABEL_9F3B = HexUtils.hexStringToBytes("9F3B");
+            LABEL_9F3E = HexUtils.hexStringToBytes("9F3E");
+            LABEL_9F05 = HexUtils.hexStringToBytes("9F05");
+            LABEL_73 = HexUtils.hexStringToBytes("73");
+            LABEL_9F36 = HexUtils.hexStringToBytes("9F36");
+            LABEL_9F0A = HexUtils.hexStringToBytes("9F0A");
+            LABEL_9F31 = HexUtils.hexStringToBytes("9F31");
+            LABEL_81 = HexUtils.hexStringToBytes("81");
+            LABEL_SW_9000 = HexUtils.hexStringToBytes("9000");
+            LABEL_82 = HexUtils.hexStringToBytes("82");
+            LABEL_TLV_TYPE_00 = HexUtils.hexStringToBytes("00");
+            LABEL_TLV_TYPE_01 = HexUtils.hexStringToBytes(StatusCenter.STATUS_CAR_CODE_6_0x01_RET_CMD_FAIL);
+            LABEL_TLV_TYPE_02 = HexUtils.hexStringToBytes(StatusCenter.STATUS_CAR_CODE_6_0x02_RET_REQ_MESSAGE);
+            LABEL_TLV_TYPE_03 = HexUtils.hexStringToBytes(StatusCenter.STATUS_CAR_CODE_6_0x03_RET_REQ_COMMAND);
+            LABEL_TLV_TYPE_04 = HexUtils.hexStringToBytes(StatusCenter.STATUS_CAR_CODE_6_0x04_RET_KPRE);
+        } catch (Exception e) {
+            MyLog.e(e.getMessage());
+        }
+    }
+}
