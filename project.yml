@@ -16,13 +16,42 @@ targets:
     platform: iOS
     sources:
       - path: ios-spike
+      - path: Shared
+    dependencies:
+      - target: PresenceWidget
+        embed: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.risingkey.presence
     info:
       path: ios-spike/Info.plist
       properties:
         CFBundleName: KeyPresence
         CFBundleDisplayName: 无感验证
         CFBundleIdentifier: com.risingkey.presence
-        CFBundleShortVersionString: "0.1"
-        CFBundleVersion: "1"
+        CFBundleShortVersionString: "0.2"
+        CFBundleVersion: "2"
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
+        UIBackgroundModes: [bluetooth-central]
+        NSBluetoothAlwaysUsageDescription: 用于发现车辆蓝牙信号并验证后台连接
+        NSSupportsLiveActivities: true
+  PresenceWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: PresenceWidget
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.risingkey.presence.widget
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+    info:
+      path: PresenceWidget/Info.plist
+      properties:
+        CFBundleDisplayName: 无感验证
+        CFBundleShortVersionString: "0.2"
+        CFBundleVersion: "2"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension

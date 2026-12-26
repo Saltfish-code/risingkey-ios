@@ -211,12 +211,12 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
-        onLog("已连接 \(peripheral.name ?? "车辆")，开始发现服务")
+        onLog("已连接，开始发现服务")
         peripheral.discoverServices([Self.serviceUUID])
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
-        onLog("连接失败: \(error?.localizedDescription ?? "未知")")
+        onLog("连接失败，错误码 \((error as NSError?)?.code ?? -1)")
     }
 
     // MARK: - CBPeripheralDelegate

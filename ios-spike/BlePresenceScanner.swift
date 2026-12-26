@@ -11,6 +11,8 @@ final class BlePresenceScanner: NSObject, CBCentralManagerDelegate {
     private var central: CBCentralManager!
     private var targetSuffix: String?
     private var scanning = false
+    private var requested = false
+    var onCandidate: ((String, Int) -> Void)?
 
     var onLog: (String) -> Void
     var onTargetSeen: (CBPeripheral, String, Int) -> Void
@@ -28,7 +30,14 @@ final class BlePresenceScanner: NSObject, CBCentralManagerDelegate {
     }
 
     func start(suffix: String?) {
-        targetSuffix = suffix.map { String($0.suffix(12)).uppercased() }
+        let value = (suffix ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard value.isEmpty || value.count == 12 else {
+            stop()
+            onLog("后缀必须是 12 位")
+            return
+        }
+        targetSuffix = value.isEmpty ? nil : value.uppercased()
+        requested = true
         if central.state == .poweredOn {
             startScan()
         } else {
@@ -37,6 +46,8 @@ final class BlePresenceScanner: NSObject, CBCentralManagerDelegate {
     }
 
     func stop() {
+        requested = false
+        targetSuffix = nil
         scanning = false
         if central.isScanning {
             central.stopScan()
@@ -45,7 +56,7 @@ final class BlePresenceScanner: NSObject, CBCentralManagerDelegate {
     }
 
     private func startScan() {
-        guard !scanning else { return }
+        guard requested, !scanning else { return }
         // 车广播不带已知 service UUID，所以 withServices 必须传 nil。
         // iOS 26 + Live Activity 允许后台这样扫描并关闭去重过滤。
         central.scanForPeripherals(
@@ -53,7 +64,7 @@ final class BlePresenceScanner: NSObject, CBCentralManagerDelegate {
             options: [CBCentralManagerScanOptionAllowDuplicatesKey: true]
         )
         scanning = true
-        onLog("开始扫描，目标后缀: \(targetSuffix ?? "任意（记录全部）")")
+        onLog(targetSuffix == nil ? "开始扫描，仅浏览广播" : "开始扫描，已指定目标")
     }
 
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
@@ -66,23 +77,28 @@ final class BlePresenceScanner: NSObject, CBCentralManagerDelegate {
     }
 
     func centralManager(_ central: CBCentralManager, willRestoreState dict: [String : Any]) {
-        onLog("系统恢复了蓝牙扫描会话")
-        scanning = true
+        if !requested {
+            central.stopScan()
+            scanning = false
+        } else {
+            scanning = central.isScanning
+            if central.state == .poweredOn { startScan() }
+        }
     }
 
     func centralManager(_ central: CBCentralManager,
                         didDiscover peripheral: CBPeripheral,
                         advertisementData: [String : Any],
                         rssi RSSI: NSNumber) {
-        guard let name = advertisementData[CBAdvertisementDataLocalNameKey] as? String else { return }
+        guard requested, scanning, let name = advertisementData[CBAdvertisementDataLocalNameKey] as? String else { return }
         let upper = name.uppercased()
         let matched = targetSuffix.map { upper.hasSuffix($0) } ?? false
 
         if matched {
-            onLog("命中车辆广播: name=\(name) rssi=\(RSSI) 时间=\(Date())")
+            onLog("命中车辆广播 rssi=\(RSSI)")
             onTargetSeen(peripheral, name, RSSI.intValue)
         } else if targetSuffix == nil {
-            onLog("广播: name=\(name) rssi=\(RSSI)")
+            onCandidate?(name, RSSI.intValue)
         }
     }
 }
