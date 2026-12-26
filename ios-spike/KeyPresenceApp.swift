@@ -18,7 +18,7 @@ struct KeyPresenceApp: App {
         WindowGroup {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("无感验证 0.4")
+                    Text("无感验证 0.5")
                         .font(.title2.bold())
 
                     DisclosureGroup("账号与接口（扫描无需登录）") {
@@ -74,17 +74,18 @@ struct KeyPresenceApp: App {
                                     .font(.footnote)
                             }
                             HStack(spacing: 8) {
-                                Button("连接 ICCE") { model.connectIccd() }
+                                Button("连接 ICCE") { model.connectIccd() }.disabled(model.armed || model.probing)
                                 Button("断开") { model.disconnect() }
                             }
                             .buttonStyle(.bordered)
-                            DisclosureGroup("报文测试（首次验证无需操作）") {
+                            DisclosureGroup("手动车控实验（未经实车验证）") {
                                 Button("发状态通知") { model.sendAppStatus() }
                                 Button("RKE 挑战") { model.sendRkeChallenge() }
                                 Button("解锁") { model.sendRKE(.unlock) }
                                 Button("上锁") { model.sendRKE(.lock) }
                             }
                             .buttonStyle(.bordered)
+                            .disabled(model.armed || model.probing)
                         }
                         .padding(.vertical, 4)
                     }
@@ -103,6 +104,7 @@ struct KeyPresenceApp: App {
                         Text("点选已确认的车辆会停止浏览并填入后缀，再点开始验证。").font(.caption)
                     }
                     FieldTestView(model: model)
+                    ApproachView(model: model)
                     ReportView(model: model)
                     Text("日志").font(.headline)
                     VStack(alignment: .leading, spacing: 4) {
@@ -117,6 +119,7 @@ struct KeyPresenceApp: App {
                 .padding()
             }
             .scrollDismissesKeyboard(.immediately)
+            .onAppear { model.restoreOnce() }
             .onChange(of: phase) { _, value in model.recordPhase(value) }
         }
     }
@@ -152,15 +155,167 @@ final class PresenceModel: ObservableObject {
     private var backgroundStart: TimeInterval?
     private var backgroundSeconds = 0
 
+    @Published private(set) var band: SignalBand?
+    @Published private(set) var zoneText = Approach.Zone.unknown.rawValue
+    @Published private(set) var link = "自动连接关闭"
+    @Published private(set) var probing = false
+    @Published private(set) var armed = false
+    @Published private(set) var conflict = false
+    @Published var resumeScan = false {
+        didSet { remember() }
+    }
+    private var route = Approach()
+    private var gate = ProbeGate()
+    private var observed: UUID?
+    private var restored = false
+    @Published private var manual = false
+    private var events: [String] = []
+    private var track: [String] = []
+    private var lastTrack = Date.distantPast
+    private var armTimeout: Task<Void, Never>?
+    private var armDate: Date?
+
+    private struct Profile: Codable {
+        var suffix: String
+        var device: UUID?
+        var band: SignalBand?
+    }
+    private static let profileKey = "resumeScan05"
+    private var saved: Profile? {
+        guard let data = UserDefaults.standard.data(forKey: Self.profileKey) else { return nil }
+        return try? JSONDecoder().decode(Profile.self, from: data)
+    }
+
+    func restoreOnce() {
+        guard !restored else { return }
+        restored = true
+        guard !running, let profile = saved, !profile.suffix.isEmpty,
+              ScanPolicy.suffix(profile.suffix) == profile.suffix else { return }
+        suffix = profile.suffix
+        toggle()
+        observed = profile.device
+        band = profile.band
+        resumeScan = true
+        append("已恢复目标扫描，单次连接未启用")
+    }
+
+    private func remember() {
+        guard resumeScan, running, !suffix.isEmpty, !conflict else {
+            UserDefaults.standard.removeObject(forKey: Self.profileKey)
+            return
+        }
+        let profile = Profile(suffix: suffix, device: observed, band: band)
+        if let data = try? JSONEncoder().encode(profile) {
+            UserDefaults.standard.set(data, forKey: Self.profileKey)
+        }
+    }
+
+    func forgetProfile() {
+        guard !running else { return }
+        resumeScan = false
+        observed = nil
+        suffix = ""
+        band = nil
+        results.removeAll()
+        append("已清除扫描目标与标定偏好，历史报告可单独清空")
+    }
+
+    var step: String {
+        if !running { return "留空浏览或填写已确认的后缀" }
+        if armed || probing { return "单次连通测试" }
+        if suffix.isEmpty { return "点选已核实的车辆广播" }
+        if conflict { return "设备标识变化或后缀重复，请停止并核实" }
+        if sample != nil { return "保持亮屏静止，等倒计时结束" }
+        if results.isEmpty && band != nil { return "已恢复上次标定" }
+        for name in SignalSample.positions.prefix(2) where results[name]?.median == nil {
+            return "请在 " + name + " 处采样"
+        }
+        if band == nil { return "信号区分不足，请复测近、中、远档" }
+        if results[SignalSample.positions[2]] == nil { return "有安全空间时补测 10 米" }
+        return "在 3 米处等确认远处，再走回车旁"
+    }
+
+    var canArm: Bool {
+        running && !suffix.isEmpty && !conflict && !manual && !probing &&
+        sample == nil && band != nil && observed != nil
+    }
+
+    private func event(_ text: String) {
+        events.append("+\(Int(Date().timeIntervalSince(started)))s " + text)
+        if events.count > 60 { events.removeFirst() }
+        append(text)
+        archive()
+    }
+
+    private func clearRoute() {
+        route = Approach()
+        zoneText = route.zone.rawValue
+    }
+
+    func arm() {
+        guard canArm else { return }
+        clearRoute()
+        gate.set(true)
+        armed = true
+        armDate = Date()
+        link = "已启用 3 分钟，先在 3 米处等远处确认"
+        event(link)
+        armTimeout?.cancel()
+        armTimeout = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: 180_000_000_000) } catch { return }
+            guard let self, self.armed else { return }
+            self.cancelProbe()
+            self.event("单次连接等待超时")
+        }
+    }
+
+    func cancelProbe() {
+        armTimeout?.cancel()
+        gate.set(false)
+        if armed { link = "单次连接已取消" }
+        armed = false
+        scanner?.endProbe()
+        probing = false
+    }
+
+    private func processSignal(_ p: CBPeripheral, _ rssi: Int) {
+        let now = Date()
+        if now.timeIntervalSince(lastTrack) >= 1 {
+            lastTrack = now
+            let second = Int(now.timeIntervalSince(started))
+            track.append("\(second)/\(inBackground ? "后" : "前")/\(ScanPolicy.signal(rssi))")
+            if track.count > 360 { track.removeFirst() }
+        }
+        if armed, let armDate, now.timeIntervalSince(armDate) >= 180 { cancelProbe() }
+        guard let band, sample == nil, !conflict,
+              let change = route.observe(rssi, at: now.timeIntervalSinceReferenceDate, band: band) else {
+            if zoneText != route.zone.rawValue { zoneText = route.zone.rawValue }
+            return
+        }
+        zoneText = route.zone.rawValue
+        event(change.rawValue + (inBackground ? "（后台）" : "（前台）"))
+        if armed && route.zone == .far { link = "已确认远处，可锁屏走近" }
+        guard canArm, armed, gate.consume(change) else { return }
+        armTimeout?.cancel()
+        armed = false
+        probing = true
+        link = "仅测试蓝牙连通性…"
+        event(link)
+        scanner?.testLink(p)
+    }
+
     var report: String {
         let date = started.formatted(date: .numeric, time: .standard)
-        var lines = ["\(date) · 无感验证 0.4 · iOS " + UIDevice.current.systemVersion,
+        var lines = ["\(date) · 无感验证 0.5 · iOS " + UIDevice.current.systemVersion,
                      "目标回调 \(hits) 次，后台 \(backgroundTotal) 次，已结束的后台时段合计 \(backgroundSeconds) 秒"]
         for key in SignalSample.positions {
             guard let result = results[key] else { continue }
             lines.append(result.summary)
             lines.append("逐秒 dBm（– 表示无读数） " + result.series)
         }
+        if let band { lines.append(band.summary) }
+        lines += events
+        if !track.isEmpty { lines.append("秒/前后台/信号 " + track.joined(separator: " ")) }
         return (lines + Array(logs.reversed())).joined(separator: "\n")
     }
 
@@ -181,7 +336,7 @@ final class PresenceModel: ObservableObject {
     }
 
     func beginSample(_ position: String) {
-        guard running, !suffix.isEmpty, sample == nil else { return }
+        guard running, !suffix.isEmpty, !conflict, !armed, !probing, sample == nil else { return }
         elapsed = 0
         sample = SignalSample(position: position, start: ProcessInfo.processInfo.systemUptime)
         append("开始标定 " + position)
@@ -193,6 +348,9 @@ final class PresenceModel: ObservableObject {
                 if age >= SignalSample.duration {
                     self.results[position] = current
                     self.sample = nil
+                    self.clearRoute()
+                    self.band = SignalBand(self.results)
+                    self.remember()
                     self.append(current.summary)
                     self.archive()
                     return
@@ -220,6 +378,7 @@ final class PresenceModel: ObservableObject {
             archive()
         } else if phase == .active && inBackground {
             inBackground = false
+            scanner?.checkScan()
             let now = ProcessInfo.processInfo.systemUptime
             let seconds = Int(now - (backgroundStart ?? now))
             backgroundSeconds += seconds
@@ -376,15 +535,18 @@ final class PresenceModel: ObservableObject {
     // MARK: - ICCE 蓝牙握手
 
     func disconnect() {
+        cancelProbe()
+        manual = false
         iccd?.disconnect()
         append("已取消连接")
     }
 
     func connectIccd() {
-        guard running, ScanPolicy.fresh(Date().timeIntervalSince(lastSeen)), let p = targetPeripheral else {
+        guard !conflict, !armed, !probing, running, ScanPolicy.fresh(Date().timeIntervalSince(lastSeen)), let p = targetPeripheral else {
             append("先开始扫描并靠近车辆，等发现车广播后再连接")
             return
         }
+        manual = true
         iccd?.connect(to: p)
     }
 
@@ -420,6 +582,9 @@ final class PresenceModel: ObservableObject {
 
     func toggle() {
         if running {
+            cancelProbe()
+            resumeScan = false
+            manual = false
             append("本轮目标广播 \(hits) 次，附近名称 \(candidates.count) 个")
             cancelSample()
             expiry?.cancel()
@@ -440,6 +605,14 @@ final class PresenceModel: ObservableObject {
                 logs.removeAll()
                 results.removeAll()
             }
+            observed = nil
+            conflict = false
+            band = nil
+            link = "自动连接关闭"
+            clearRoute()
+            events = []
+            track = []
+            lastTrack = .distantPast
             hasSnapshot = false
             started = Date()
             backgroundStart = nil
@@ -478,14 +651,21 @@ final class PresenceModel: ObservableObject {
                                             encrypted: false, isRequest: false)
                         self.append(result.done ? "蓝牙认证完成，可发 RKE 解锁/上锁" : "已回发 GetProcessDataResponse（认证 step2）")
                     } catch {
-                        self.append("ICCE 认证失败: \(error.localizedDescription)")
+                        self.append("ICCE 认证失败，错误码 \((error as NSError).code)")
                     }
                 }
+            }
+            scanner?.onProbe = { [weak self] message in
+                self?.probing = false
+                self?.link = message
+                self?.event("单次连接：" + message)
             }
             scanner?.onStatus = { [weak self] status, active in
                 guard let self, self.running else { return }
                 if !active {
                     self.cancelSample()
+                    self.cancelProbe()
+                    self.clearRoute()
                     self.expiry?.cancel()
                     self.targetPeripheral = nil
                     self.candidates.removeAll()
@@ -510,8 +690,23 @@ final class PresenceModel: ObservableObject {
 
     private func receive(_ peripheral: CBPeripheral, rssi: Int) {
         guard running else { return }
+        guard !conflict else { return }
+        if let observed, observed != peripheral.identifier {
+            conflict = true
+            cancelProbe()
+            cancelSample()
+            clearRoute()
+            expiry?.cancel()
+            targetPeripheral = nil
+            resumeScan = false
+            updateLiveActivity("标识冲突，暂停判断", force: true)
+            event("同后缀设备标识变化，停止自动测试")
+            return
+        }
+        if observed == nil { observed = peripheral.identifier; remember() }
         lastSeen = Date()
         hits += 1
+        processSignal(peripheral, rssi)
         if inBackground {
             backgroundHits += 1
             backgroundTotal += 1
@@ -520,7 +715,7 @@ final class PresenceModel: ObservableObject {
         }
         let first = targetPeripheral == nil
         targetPeripheral = peripheral
-        updateLiveActivity("命中车辆广播 · " + ScanPolicy.signal(rssi), force: first)
+        updateLiveActivity((band == nil ? "命中车辆广播" : zoneText) + " · " + ScanPolicy.signal(rssi), force: first)
         guard first else { return }
         expiry = Task { [weak self] in
             while !Task.isCancelled {
@@ -528,6 +723,7 @@ final class PresenceModel: ObservableObject {
                 guard let self, self.running else { return }
                 if !ScanPolicy.fresh(Date().timeIntervalSince(self.lastSeen)) {
                     self.targetPeripheral = nil
+                    self.clearRoute()
                     self.updateLiveActivity("15 秒未收到目标广播", force: true)
                     return
                 }

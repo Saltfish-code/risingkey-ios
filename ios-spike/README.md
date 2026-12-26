@@ -1,4 +1,4 @@
-# 无感验证 0.4 · 源码索引
+# 无感验证 0.5 · 源码索引
 
 [项目状态](../README.md) · [安装](../docs/02-无Mac构建与安装.md) · [现场测试](../docs/03-真机测试与反馈.md)
 
@@ -6,6 +6,7 @@
 | --- | --- |
 | KeyPresenceApp.swift | 扫描生命周期、登录入口、实时活动、后台统计与报告归档 |
 | FieldTestView.swift / SignalSample.swift | 三档标定界面、20 秒采样和中位数 |
+| Approach.swift / ApproachView.swift | 阈值、趋势防抖、单次连接开关、现场引导 |
 | ScanPolicy.swift / BlePresenceScanner.swift | 后缀规则、过期判断、CoreBluetooth 扫描 |
 | IccdBleClient.swift | 手动连接、订阅与断开。通知可用不等于认证通过 |
 | RisingKeyAPI.swift / WhiteboxBridge.swift | 网络请求及尚未接入的白盒引擎接口 |

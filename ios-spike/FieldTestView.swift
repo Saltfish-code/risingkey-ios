@@ -14,7 +14,7 @@ struct FieldTestView: View {
                     }
                 }
                 .buttonStyle(.bordered)
-                .disabled(!model.running || model.suffix.isEmpty || model.sample != nil)
+                .disabled(!model.running || model.suffix.isEmpty || model.sample != nil || model.armed || model.probing || model.conflict)
                 if let sample = model.sample {
                     ProgressView(value: Double(model.elapsed), total: Double(SignalSample.duration))
                     HStack {

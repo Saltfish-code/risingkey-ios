@@ -29,3 +29,41 @@ precondition(sample.median == -59.5)
 precondition(sample.series.split(separator: ",").count == 20)
 precondition(sample.series.hasSuffix("–,-56"))
 print("SignalSample checks passed")
+
+func fixture(_ values: [Int]) -> [String: SignalSample] {
+    var samples: [String: SignalSample] = [:]
+    for (name, value) in zip(SignalSample.positions, values) {
+        var point = SignalSample(position: name, start: 0)
+        for second in 0...5 { point.add(value, at: Double(second)) }
+        samples[name] = point
+    }
+    return samples
+}
+precondition(SignalBand(fixture([-60])) == nil)
+precondition(SignalBand(fixture([-60,-63])) == nil)
+precondition(SignalBand(fixture([-55,-70,-64])) == nil)
+let band = SignalBand(fixture([-55,-70,-85]))!
+precondition(band.enter > band.leave)
+var route = Approach()
+var tick = 0.0
+func replay(_ values: [Int]) -> [Approach.Event] {
+    values.compactMap { value in
+        defer { tick += 1 }
+        return route.observe(value, at: tick, band: band)
+    }
+}
+precondition(replay([127,-55,-55,-55,-55,-55]) == [.near])
+precondition(replay([-55,-95,-55,-65,-65,-65,-65]).isEmpty)
+precondition(replay(Array(repeating: -80, count: 9)) == [.departed])
+precondition(replay(Array(repeating: -50, count: 9)) == [.arrived])
+precondition(replay(Array(repeating: -50, count: 9)).isEmpty)
+tick += 16
+precondition(replay(Array(repeating: -80, count: 8)) == [.far])
+tick += 16
+precondition(replay(Array(repeating: -50, count: 8)) == [.near])
+var gate = ProbeGate()
+precondition(!gate.consume(.arrived))
+gate.set(true)
+precondition(!gate.consume(.near) && !gate.consume(.departed))
+precondition(gate.consume(.arrived) && !gate.consume(.arrived))
+print("Approach checks passed")

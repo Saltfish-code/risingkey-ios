@@ -1,7 +1,7 @@
 import Foundation
 import CoreBluetooth
 
-/// 只做一件事：按车广播的 Complete Local Name 后缀识别车辆，不连接、不发指令。
+/// 按本地名称筛选。一次性连通测试不发现服务、不读写特征。
 /// 广播格式来自 classes.dex 的 com.fanzi.ble.TargetAdvertisement：
 /// AD type 9，内容为 12 位（或 17 位）VIN/MAC 后缀的 ASCII 字符，字母不区分大小写。
 final class BlePresenceScanner: NSObject, CBCentralManagerDelegate {
@@ -41,7 +41,47 @@ final class BlePresenceScanner: NSObject, CBCentralManagerDelegate {
         syncState()
     }
 
+    private var probe: CBPeripheral?
+    private var deadline: Timer?
+    var onProbe: ((String) -> Void)?
+
+    func testLink(_ candidate: CBPeripheral) {
+        guard requested, scanning, central.state == .poweredOn,
+              probe == nil, candidate.state == .disconnected else {
+            onProbe?("未测试：蓝牙不可用或已有连接")
+            return
+        }
+        probe = candidate
+        deadline = Timer.scheduledTimer(withTimeInterval: 10, repeats: false) { [weak self] _ in
+            self?.endProbe("连接超时")
+        }
+        central.connect(candidate, options: nil)
+    }
+
+    func endProbe(_ message: String = "测试取消") {
+        guard let device = probe else { return }
+        probe = nil
+        deadline?.invalidate()
+        deadline = nil
+        if central.state == .poweredOn { central.cancelPeripheralConnection(device) }
+        onProbe?(message)
+    }
+
+    func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        guard peripheral === probe else {
+            central.cancelPeripheralConnection(peripheral)
+            return
+        }
+        endProbe("已连通，已请求断开，未发送车控报文")
+    }
+
+    func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        guard peripheral === probe else { return }
+        endProbe("连接失败，错误码 \((error as NSError?)?.code ?? -1)")
+    }
+
     func stop() {
+        endProbe()
         requested = false
         targetSuffix = nil
         scanning = false
@@ -63,6 +103,13 @@ final class BlePresenceScanner: NSObject, CBCentralManagerDelegate {
         onLog(targetSuffix == nil ? "开始扫描，仅浏览广播" : "开始扫描，已指定目标")
     }
 
+    func checkScan() {
+        guard requested, central.state == .poweredOn, !central.isScanning else { return }
+        scanning = false
+        startScan()
+        onLog("已重新请求扫描")
+    }
+
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         syncState()
     }
@@ -81,11 +128,15 @@ final class BlePresenceScanner: NSObject, CBCentralManagerDelegate {
         case .resetting: message = "蓝牙正在重置"
         default: message = "等待系统蓝牙就绪"
         }
+        endProbe("蓝牙中断")
         scanning = false
         onStatus?(message, false)
     }
 
     func centralManager(_ central: CBCentralManager, willRestoreState dict: [String : Any]) {
+        if let restored = dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral] {
+            for p in restored { central.cancelPeripheralConnection(p) }
+        }
         if !requested {
             central.stopScan()
             scanning = false
