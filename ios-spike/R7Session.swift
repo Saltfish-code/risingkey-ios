@@ -1,0 +1,228 @@
+import UIKit
+import SwiftUI
+import CoreBluetooth
+import ActivityKit
+
+@MainActor
+final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralManagerDelegate {
+    @Published var mode = KeyMode.connected
+    @Published var visit = Visit()
+    @Published var running = false
+    @Published var status = "请先在飞凡汽车中查看蓝牙钥匙状态"
+    @Published var activityStatus = "未启动"
+    @Published var active: Trial?
+    @Published var remaining = 0
+    @Published var candidates: [UUID: String] = [:]
+    @Published var saved = UserDefaults.standard.string(forKey: "r7LastReport") ?? ""
+    @Published var label = "未选目标"
+    @Published var environment = "未记录"
+    @Published var pocket = false
+    private var manager: CBCentralManager?
+    private var activity: Activity<KeyPresenceAttributes>?
+    private var current: Capture?
+    private var start: Date?
+    private var ticker: Task<Void, Never>?
+    private var seen: [UUID: String] = [:]
+    private var lastRefresh = Date.distantPast
+    private var log: [String] = []
+    private var began = Date()
+    private var background = false
+
+    var report: String {
+        var output = ["飞凡 R7 2024 · 0.6 · iOS " + UIDevice.current.systemVersion,
+                      began.formatted() + " · 官方状态由用户标记",
+                      visit.comparison, "逐秒首个有效 RSSI，– 为缺失"]
+        for mode in KeyMode.allCases where visit.rows.contains(where: { $0.mode == mode }) {
+            output.append(mode.rawValue + " · " + visit.quality(mode) + " · " + visit.replay(mode))
+        }
+        for row in visit.rows {
+            output.append(row.summary(visit.target))
+            let line = row.series(visit.target)
+            if !line.isEmpty { output.append(line) }
+        }
+        return (output + log).joined(separator: "\n")
+    }
+
+    private func note(_ message: String) {
+        log.append("+\(Int(Date().timeIntervalSince(began)))s " + message)
+        if log.count > 80 { log.removeFirst() }
+    }
+
+    func persist() {
+        guard !visit.rows.isEmpty else { return }
+        saved = report
+        UserDefaults.standard.set(saved, forKey: "r7LastReport")
+    }
+
+    func reset() {
+        stop()
+        visit = Visit()
+        label = "未选目标"
+        seen = [:]
+        candidates = [:]
+        log = []
+        saved = ""
+        mode = .connected
+        began = Date()
+        UserDefaults.standard.removeObject(forKey: "r7LastReport")
+    }
+
+    func select(_ id: UUID?) {
+        visit.target = id
+        label = id.flatMap { seen[$0] } ?? "未选目标"
+        note(id == nil ? "取消目标" : "已按本次设备标识重新整理所有时段")
+        persist()
+    }
+
+    func skipB() {
+        visit.skipped = true
+        note("没有安全的临时断开选项，跳过 B")
+        persist()
+    }
+
+    func scan() {
+        guard !running else { return }
+        if visit.rows.isEmpty { began = Date() }
+        running = true
+        status = "等待蓝牙授权"
+        if manager == nil { manager = CBCentralManager(delegate: self, queue: .main) }
+        else if let manager { centralManagerDidUpdateState(manager) }
+    }
+
+    func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        guard running else { return }
+        if central.state == .poweredOn {
+            if !central.isScanning {
+                central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
+            }
+            status = "正在被动观察 · 不连接、不发车控报文"
+            startActivity()
+        } else {
+            finish(interrupted: true)
+            if central.state == .unauthorized { status = "请在设置 → 隐私与安全性 → 蓝牙中授权" }
+            else if central.state == .poweredOff { status = "请打开手机蓝牙" }
+            else { status = "蓝牙暂不可用，状态 \(central.state.rawValue)" }
+            endActivity()
+        }
+        note(status)
+    }
+
+    func stop() {
+        finish(interrupted: true)
+        manager?.stopScan()
+        running = false
+        endActivity()
+        status = "观察已停止"
+        note(status)
+        persist()
+    }
+
+    var ready: Bool { running && manager?.state == .poweredOn && manager?.isScanning == true }
+
+    func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
+                        advertisementData: [String: Any], rssi RSSI: NSNumber) {
+        guard running else { return }
+        let id = peripheral.identifier
+        let name = advertisementData[CBAdvertisementDataLocalNameKey] as? String
+        let now = Date()
+        if let name, !name.isEmpty, (seen.count < 250 || seen[id] != nil) {
+            seen[id] = name
+            if !background && now.timeIntervalSince(lastRefresh) >= 1 {
+                lastRefresh = now
+                candidates = seen
+            }
+        }
+        guard let start, let active, background == (active == .screen) else { return }
+        current?.add(id, name: name, rssi: RSSI.intValue, elapsed: now.timeIntervalSince(start))
+    }
+
+    func begin(_ trial: Trial) {
+        guard active == nil, ready, !background else { return }
+        if mode == .disconnected { visit.skipped = false }
+        current = Capture(mode: mode, trial: trial)
+        active = trial
+        note("\(mode.rawValue) \(trial.rawValue) · \(environment) · " + (pocket ? "口袋" : "手持"))
+        if trial == .screen {
+            remaining = 0
+            status = "现在锁屏走远再返回，至少 30 秒，最多记录 90 秒"
+            showActivity("待锁屏 · 往返 45 秒")
+            return
+        }
+        start = Date()
+        remaining = 20
+        status = "亮屏站定 · " + trial.rawValue
+        ticker = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds: 250_000_000) } catch { return }
+                guard let self, let start = self.start else { return }
+                let elapsed = Int(Date().timeIntervalSince(start))
+                if elapsed >= 20 { self.finish(); return }
+                self.remaining = 20 - max(0, elapsed)
+            }
+        }
+    }
+
+    func finish(interrupted: Bool = false) {
+        ticker?.cancel()
+        guard var row = current else { return }
+        let duration = row.trial == .screen ? 90 : 20
+        row.seconds = min(duration, max(0, Int(Date().timeIntervalSince(start ?? Date()))))
+        row.interrupted = interrupted || start == nil
+        current = nil
+        start = nil
+        active = nil
+        visit.rows.append(row)
+        if visit.rows.count > 32 { visit.rows.removeFirst() }
+        candidates = seen
+        status = row.summary(visit.target)
+        showActivity("已记录 · " + row.trial.rawValue)
+        persist()
+    }
+
+    func phase(_ phase: ScenePhase) {
+        if phase == .background && !background {
+            background = true
+            guard running else { return }
+            if active == .screen {
+                start = Date()
+                showActivity(mode.rawValue + " · 后台观察中")
+                note("进入后台")
+            } else if active != nil { finish(interrupted: true) }
+        } else if phase == .active {
+            let returned = background
+            background = false
+            guard running else { return }
+            if returned && active == .screen { finish() }
+            if let manager, manager.state == .poweredOn, !manager.isScanning {
+                centralManagerDidUpdateState(manager)
+            }
+        }
+    }
+
+    private func startActivity() {
+        guard activity == nil else { return }
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else {
+            activityStatus = "实时活动未授权"; note(activityStatus); return
+        }
+        do {
+            let state = KeyPresenceAttributes.ContentState(status: "R7 · 被动观察")
+            activity = try Activity.request(attributes: KeyPresenceAttributes(mode: "R7"),
+                content: ActivityContent(state: state, staleDate: nil), pushType: nil)
+            activityStatus = "已请求实时活动，锁屏显示需目视确认"
+        } catch { activityStatus = "实时活动错误码 \((error as NSError).code)" }
+        note(activityStatus)
+    }
+
+    private func showActivity(_ text: String) {
+        let state = KeyPresenceAttributes.ContentState(status: text)
+        Task { [activity] in
+            await activity?.update(ActivityContent(state: state, staleDate: Date().addingTimeInterval(100)))
+        }
+    }
+
+    private func endActivity() {
+        Task { [activity] in await activity?.end(nil, dismissalPolicy: .immediate) }
+        activity = nil
+        activityStatus = "实时活动已停止"
+    }
+}

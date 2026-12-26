@@ -67,3 +67,50 @@ gate.set(true)
 precondition(!gate.consume(.near) && !gate.consume(.departed))
 precondition(gate.consume(.arrived) && !gate.consume(.arrived))
 print("Approach checks passed")
+
+let testID = UUID()
+var runA = Capture(mode: .connected, trial: .near)
+runA.add(testID, name: nil, rssi: -62, elapsed: 0)
+runA.add(testID, name: "private", rssi: -87, elapsed: 0.5)
+runA.add(testID, name: nil, rssi: 127, elapsed: 1)
+runA.add(testID, name: nil, rssi: -32, elapsed: 20)
+runA.seconds = 20
+precondition(runA.total == 3 && runA.unnamed == 2)
+precondition(runA.buckets[testID]?.samples.count == 1)
+precondition(runA.series(testID).hasPrefix("-62,–,"))
+precondition(!runA.summary(testID).contains(testID.uuidString))
+precondition(!runA.summary(testID).contains("private"))
+var site = Visit(rows: [runA])
+precondition(site.comparison.contains("待选"))
+site.target = testID
+var runB = Capture(mode: .disconnected, trial: .near)
+runB.seconds = 20
+site.rows.append(runB)
+precondition(site.comparison.contains("任何广播"))
+runB.add(UUID(), name: nil, rssi: -55, elapsed: 1)
+site.rows.append(runB)
+precondition(site.comparison.contains("A 3 次 / B 0 次"))
+var screen = Capture(mode: .connected, trial: .screen)
+screen.seconds = 29
+site.rows.append(screen)
+precondition(site.usable(.connected, .screen) == nil)
+screen.seconds = 40
+screen.interrupted = true
+site.rows.append(screen)
+precondition(site.usable(.connected, .screen) == nil)
+precondition(site.usable(.unknown, .near) == nil)
+print("Coexistence checks passed")
+
+var replayVisit = Visit(target: testID)
+for trial in [Trial.near, .middle, .screen] {
+    var row = Capture(mode: .connected, trial: trial)
+    row.seconds = trial == .screen ? 45 : 20
+    for t in 0..<row.seconds {
+        let value = trial == .near || (trial == .screen && t >= 20) ? -50 : -80
+        row.add(testID, name: nil, rssi: value, elapsed: Double(t))
+    }
+    replayVisit.rows.append(row)
+}
+precondition(replayVisit.replay(.connected).contains("由远到近"))
+precondition(!replayVisit.replay(.disconnected).contains("由远到近"))
+print("Visit replay checks passed")

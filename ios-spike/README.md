@@ -1,9 +1,10 @@
-# 无感验证 0.5 · 源码索引
+# 无感验证 0.6 · 源码索引
 
 [项目状态](../README.md) · [安装](../docs/02-无Mac构建与安装.md) · [现场测试](../docs/03-真机测试与反馈.md)
 
 | 文件 | 职责 |
 | --- | --- |
+| R7View.swift / R7Session.swift / Coexistence.swift | 首页被动观察、手动分组、匿名统计、报告与趋势回放 |
 | KeyPresenceApp.swift | 扫描生命周期、登录入口、实时活动、后台统计与报告归档 |
 | FieldTestView.swift / SignalSample.swift | 三档标定界面、20 秒采样和中位数 |
 | Approach.swift / ApproachView.swift | 阈值、趋势防抖、单次连接开关、现场引导 |

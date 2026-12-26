@@ -1,0 +1,126 @@
+import Foundation
+
+enum KeyMode: String, CaseIterable {
+    case connected = "A 已连接"
+    case disconnected = "B 已断开"
+    case unknown = "状态不明"
+}
+
+enum Trial: String, CaseIterable {
+    case near = "0.5 米"
+    case middle = "3 米"
+    case far = "10 米"
+    case screen = "锁屏往返"
+}
+
+struct Observation {
+    var callbacks = 0
+    var named = 0
+    var samples: [Int: Int] = [:]
+
+    mutating func add(_ rssi: Int, second: Int, named hasName: Bool) {
+        callbacks += 1
+        if hasName { named += 1 }
+        if (-127...20).contains(rssi), samples[second] == nil { samples[second] = rssi }
+    }
+
+    var median: Double? {
+        let values = samples.values.sorted()
+        guard values.count >= 5 else { return nil }
+        return Double(values[(values.count - 1) / 2] + values[values.count / 2]) / 2
+    }
+}
+
+struct Capture {
+    let mode: KeyMode
+    let trial: Trial
+    var seconds = 0
+    var total = 0
+    var unnamed = 0
+    var buckets: [UUID: Observation] = [:]
+    var truncated = false
+    var interrupted = false
+
+    mutating func add(_ id: UUID, name: String?, rssi: Int, elapsed: TimeInterval) {
+        let limit = trial == .screen ? 90 : 20
+        guard elapsed >= 0, elapsed < Double(limit) else { return }
+        total += 1
+        let named = !(name ?? "").isEmpty
+        if !named { unnamed += 1 }
+        guard buckets[id] != nil || buckets.count < 250 else { truncated = true; return }
+        buckets[id, default: Observation()].add(rssi, second: Int(elapsed), named: named)
+    }
+
+    func summary(_ target: UUID?) -> String {
+        var s = "\(mode.rawValue) · \(trial.rawValue) · \(seconds) 秒 · 共 \(total) 次，匿名 \(unnamed)"
+        if interrupted { s += " · 中断" }
+        if truncated { s += " · 设备数超限" }
+        if trial == .screen && seconds < 30 { s += " · 后台不足 30 秒" }
+        guard let target else { return s + " · 未选目标" }
+        guard let value = buckets[target] else { return s + " · 未观测到同一设备标识" }
+        s += " · 同标识 \(value.callbacks) 次，带名称 \(value.named) 次"
+        if let median = value.median { s += " · 中位 \(median) dBm" }
+        else { s += " · 有效读数不足 5 秒" }
+        return s
+    }
+
+    func series(_ target: UUID?) -> String {
+        guard let target, let value = buckets[target] else { return "" }
+        return (0..<seconds).map { value.samples[$0].map(String.init) ?? "–" }.joined(separator: ",")
+    }
+}
+
+struct Visit {
+    var rows: [Capture] = []
+    var target: UUID?
+    var skipped = false
+
+    func usable(_ mode: KeyMode, _ trial: Trial) -> Capture? {
+        rows.last { $0.mode == mode && $0.trial == trial && !$0.interrupted && !$0.truncated &&
+            $0.seconds >= (trial == .screen ? 30 : 20) }
+    }
+
+    func quality(_ mode: KeyMode) -> String {
+        let missing = Trial.allCases.filter { usable(mode, $0) == nil }.map { $0.rawValue }
+        if !missing.isEmpty { return "未录完：" + missing.joined(separator: "、") }
+        guard let target else { return "时段已录，仍需确认目标" }
+        let weak = [Trial.near, .middle, .far].filter {
+            usable(mode, $0)?.buckets[target]?.median == nil
+        }
+        if !weak.isEmpty { return "样本少：" + weak.map { $0.rawValue }.joined(separator: "、") }
+        return "三档有效，已录后台时段"
+    }
+
+    func replay(_ mode: KeyMode) -> String {
+        guard let target else { return "未选目标，未回放" }
+        var data: [String: SignalSample] = [:]
+        for trial in [Trial.near, .middle, .far] {
+            guard let obs = usable(mode, trial)?.buckets[target] else { continue }
+            var sample = SignalSample(position: trial.rawValue, start: 0)
+            for (index, value) in obs.samples { sample.add(value, at: Double(index)) }
+            data[trial.rawValue] = sample
+        }
+        guard let band = SignalBand(data) else { return "无法区分远近，请检查近、中档样本和信号趋势" }
+        guard let row = usable(mode, .screen) else { return band.summary + " · 缺锁屏记录" }
+        guard let obs = row.buckets[target] else { return band.summary + " · 后台无同标识回调" }
+        var route = Approach()
+        var changes: [String] = []
+        for t in obs.samples.keys.sorted() {
+            if let value = obs.samples[t], let event = route.observe(value, at: Double(t), band: band) {
+                changes.append("\(t)s " + event.rawValue)
+            }
+        }
+        return band.summary + " · " + (changes.isEmpty ? "未捕获稳定变化" : changes.joined(separator: "，"))
+    }
+
+    var comparison: String {
+        guard let target else { return "待选目标。可先录 A，等 B 组看见车名后补选。" }
+        guard let a = usable(.connected, .near), let b = usable(.disconnected, .near) else {
+            return skipped ? "B 未测，保留现有记录。" : "同一位置各录一轮 0.5 米才能比较。"
+        }
+        guard a.total > 0 && b.total > 0 else { return "有一组未收到任何广播，请检查权限并复测。" }
+        let x = a.buckets[target]?.callbacks ?? 0
+        let y = b.buckets[target]?.callbacks ?? 0
+        return "同一标识近处回调 A \(x) 次 / B \(y) 次。零次也可能是设备标识变化。"
+    }
+}

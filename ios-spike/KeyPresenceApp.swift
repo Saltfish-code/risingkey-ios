@@ -11,14 +11,32 @@ final class KeySession: IccdSessionKeyProvider {
 
 @main
 struct KeyPresenceApp: App {
-    @Environment(\.scenePhase) private var phase
-    @StateObject private var model = PresenceModel()
+    @State private var advanced = false
 
     var body: some Scene {
         WindowGroup {
+            if advanced {
+                AdvancedView(advanced: $advanced)
+            } else {
+                R7View(advanced: $advanced)
+            }
+        }
+    }
+}
+
+struct AdvancedView: View {
+    @Binding var advanced: Bool
+    @Environment(\.scenePhase) private var phase
+    @StateObject private var model = PresenceModel()
+
+    var body: some View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("无感验证 0.5")
+                    Button("返回蓝牙共存测试") {
+                        if model.running { model.toggle() }
+                        advanced = false
+                    }
+                    Text("无感验证 0.6")
                         .font(.title2.bold())
 
                     DisclosureGroup("账号与接口（扫描无需登录）") {
@@ -121,7 +139,6 @@ struct KeyPresenceApp: App {
             .scrollDismissesKeyboard(.immediately)
             .onAppear { model.restoreOnce() }
             .onChange(of: phase) { _, value in model.recordPhase(value) }
-        }
     }
 }
 
@@ -306,7 +323,7 @@ final class PresenceModel: ObservableObject {
 
     var report: String {
         let date = started.formatted(date: .numeric, time: .standard)
-        var lines = ["\(date) · 无感验证 0.5 · iOS " + UIDevice.current.systemVersion,
+        var lines = ["\(date) · 无感验证 0.6 · iOS " + UIDevice.current.systemVersion,
                      "目标回调 \(hits) 次，后台 \(backgroundTotal) 次，已结束的后台时段合计 \(backgroundSeconds) 秒"]
         for key in SignalSample.positions {
             guard let result = results[key] else { continue }

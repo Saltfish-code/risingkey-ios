@@ -1,0 +1,130 @@
+import SwiftUI
+
+struct R7View: View {
+    @Environment(\.scenePhase) private var phase
+    @StateObject private var session = R7Session()
+    @State private var clear = false
+    @State private var showNames = false
+    @Binding var advanced: Bool
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Text("2024 款飞凡 R7 · 无感验证 0.6").font(.headline)
+                    Text("只观察广播，不登录、不连接车辆。先在飞凡汽车查看蓝牙钥匙状态，返回后手动选组。").font(.subheadline)
+                    Button(session.running ? "停止观察" : "开始观察") {
+                        if session.running { session.stop() } else { session.scan() }
+                    }.buttonStyle(.borderedProminent)
+                    Text(session.status).font(.subheadline)
+                    if session.running { Text(session.activityStatus).font(.caption) }
+                }
+                if session.running {
+                    options
+                    capture
+                    names
+                }
+                results
+                if !session.running {
+                    Section {
+                        Button("高级验证（单独使用）") { advanced = true }
+                    } footer: {
+                        Text("首次测试不需要进入。高级模式包含未验证的手动报文入口。")
+                    }
+                }
+            }
+            .navigationTitle("蓝牙共存测试")
+            .navigationBarTitleDisplayMode(.inline)
+            .onChange(of: phase) { _, value in session.phase(value) }
+        }
+    }
+
+    private var options: some View {
+        Section("1 · 官方钥匙状态（手动标记）") {
+            Picker("状态", selection: $session.mode) {
+                ForEach(KeyMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }.pickerStyle(.segmented)
+            Picker("环境", selection: $session.environment) {
+                ForEach(["未记录", "地库", "室外", "室内自检"], id: \.self) { Text($0).tag($0) }
+            }
+            Toggle("手机放口袋（关闭表示手持）", isOn: $session.pocket)
+            Text("B 组仅在官方 App 可临时断开时测。不要解绑、删钥匙或关闭手机蓝牙。").font(.caption)
+            if !session.visit.skipped { Button("无法临时断开，跳过 B") { session.skipB() } }
+        }.disabled(session.active != nil)
+    }
+
+    private var capture: some View {
+        Section("2 · 同一侧站定后逐档点按") {
+            if let trial = session.active {
+                if trial == .screen {
+                    Text("现在锁屏，走远再靠近，约 45 秒后解锁返回。")
+                } else {
+                    ProgressView(value: Double(20 - session.remaining), total: 20)
+                    Text("\(trial.rawValue) · 保持亮屏，还剩 \(session.remaining) 秒").monospacedDigit()
+                }
+                Button("中断并留存记录") { session.finish(interrupted: true) }
+            } else {
+                ForEach(Trial.allCases, id: \.self) { trial in
+                    Button {
+                        session.begin(trial)
+                    } label: {
+                        HStack {
+                            Text(trial.rawValue)
+                            Spacer()
+                            Text(session.visit.usable(session.mode, trial) != nil ? "已录 · 可重测" :
+                                (trial == .screen ? "约 45 秒" : "20 秒")).font(.caption)
+                        }
+                    }.disabled(!session.ready)
+                }
+                Text("每组先录 0.5 米，时间允许再补 3 米、10 米和锁屏往返。").font(.caption)
+            }
+        }
+    }
+
+    private var names: some View {
+        Section("3 · 确认车辆，可在 B 组补选") {
+            Text("本机目标：" + session.label).lineLimit(2)
+            DisclosureGroup("附近有名称的设备（\(session.candidates.count)）", isExpanded: $showNames) {
+                ForEach(session.candidates.keys.sorted(by: { $0.uuidString < $1.uuidString }), id: \.self) { id in
+                    Button {
+                        session.select(id)
+                        showNames = false
+                    } label: {
+                        Text(session.candidates[id] ?? "无名称")
+                    }
+                }
+                Button("取消选择") { session.select(nil) }
+            }
+            Text("无法核实就留空。同名设备可能不同，不要靠信号强弱猜。不要截图设备列表。").font(.caption)
+        }.disabled(session.active != nil)
+    }
+
+    private var results: some View {
+        Section("4 · 现场核对与导出") {
+            Text(session.visit.comparison)
+            ForEach(KeyMode.allCases, id: \.self) { mode in
+                if session.visit.rows.contains(where: { $0.mode == mode }) {
+                    Text(mode.rawValue + " · " + session.visit.quality(mode)).font(.footnote)
+                    Text(session.visit.replay(mode)).font(.caption)
+                }
+            }
+            if !session.visit.rows.isEmpty {
+                DisclosureGroup("全部记录（\(session.visit.rows.count)）") {
+                    ForEach(Array(session.visit.rows.enumerated()), id: \.offset) { entry in
+                        Text(entry.element.summary(session.visit.target)).font(.caption)
+                    }
+                }
+                ShareLink(item: session.report) { Label("分享合并报告", systemImage: "square.and.arrow.up") }
+                    .disabled(session.active != nil)
+            } else if !session.saved.isEmpty {
+                ShareLink(item: session.saved) { Text("分享上次自动保存的报告") }
+            }
+            Text("仅本机保留最近一次报告。切换官方 App 时不要上划退出本应用。").font(.caption)
+            Button("清空本次和上次记录", role: .destructive) { clear = true }
+                .disabled(session.active != nil)
+                .confirmationDialog("确认清空？请先导出需要的报告。", isPresented: $clear) {
+                    Button("确认清空", role: .destructive) { session.reset() }
+                }
+        }
+    }
+}
