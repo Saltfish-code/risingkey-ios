@@ -95,7 +95,27 @@ struct RemoteChecks {
         check(gate.begin(lock, trigger: .confirmedDeparture, occupied: false, now: 0) == .awaitingFeedback)
         check(gate.begin(next, trigger: .manual, occupied: nil, now: 1) == .busy)
         let waiting = gate
+        // Expiry discovered by a new attempt must latch review without starting it.
+        check(gate.begin(next, trigger: .manual, occupied: nil, now: 10) == .busy)
+        check(gate.begin(next, trigger: .manual, occupied: nil, now: 10.01) == .needsReview)
+        check(gate.feedback(lock, at: 10, now: 11) == .needsReview)
+        check(gate.begin(next, trigger: .manual, occupied: nil, now: 30) == .needsReview)
+        gate.acknowledgeReview()
+        check(gate.begin(next, trigger: .manual, occupied: nil, now: 31) == .awaitingFeedback)
+        // Same request and target, opposite observed lock state.
+        let stillLocked = RemoteGate.Request(id: next.id, target: target, action: .lock)
+        check(gate.feedback(stillLocked, at: 32, now: 33) == .needsReview)
+        check(gate.feedback(next, at: 33, now: 34) == .needsReview)
+
+        gate = waiting
         check(gate.feedback(lock, at: 9, now: 10) == .matched)
+        // Replays are blocked even during cooldown. A fresh retry can wait it out.
+        let retry = RemoteGate.Request(id: next.id, target: target, action: .lock)
+        var replayGate = gate
+        check(replayGate.begin(lock, trigger: .manual, occupied: false, now: 11) == .blocked)
+        check(replayGate.begin(retry, trigger: .manual, occupied: false, now: 12) == .cooldown)
+        check(replayGate.begin(retry, trigger: .manual, occupied: false, now: 30) == .awaitingFeedback)
+        check(replayGate.feedback(lock, at: 31, now: 32) == .needsReview)
         check(gate.begin(next, trigger: .manual, occupied: nil, now: 29.99) == .cooldown)
         check(gate.begin(next, trigger: .manual, occupied: nil, now: 30) == .awaitingFeedback)
         check(gate.checkTimeout(now: 40.01) == .needsReview)

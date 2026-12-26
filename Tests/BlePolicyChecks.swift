@@ -200,5 +200,57 @@ do {
         if duration == 301 { guide.retry() }
     }
     precondition(guide.reports.count == 3)
-    print("BLE policy checks passed")
 }
+
+// Replay variants use repeated field levels to isolate each decision.
+do {
+    let band = RoadTrial.garageBand()
+    func replay(_ route: inout Approach, from start: Int, _ readings: [Int],
+                endingWith expected: Approach.Event? = nil) {
+        for (offset, value) in readings.enumerated() {
+            let event = route.observe(value, at: Double(start + offset), band: band)
+            precondition(event == (offset == readings.count - 1 ? expected : nil),
+                         "Unexpected approach event at +\(start + offset)s")
+        }
+    }
+
+    var far = Approach()
+    replay(&far, from: 131, [-83, -83, -83, -83, -83, -83], endingWith: .far)
+
+    // Expire once during silence, even without a callback to drive observe.
+    var watch = Watch(band: band, now: 0)
+    for second in 0...9 {
+        _ = watch.observe(second == 0 ? -59 : -83, at: Double(second), background: true)
+    }
+    precondition(!watch.expire(at: 23.99) && watch.route.zone == .far)
+    precondition(watch.expire(at: 24) && watch.route.zone == .unknown)
+    precondition(!watch.expire(at: 130) && watch.interruptions == 1)
+    precondition(watch.approaches == 0 && watch.departures == 0)
+
+    // Direct near recovery at exactly 15 seconds must forget the old far zone.
+    var reset = far
+    replay(&reset, from: 151, [-63, -57, -57, -57, -57], endingWith: .near)
+
+    // One spike cannot advance confirmation. The next sustained rise needs
+    // four raw readings for three consecutive near medians.
+    var spike = far
+    replay(&spike, from: 137, [-75, -68, -57, -68, -75])
+    precondition(spike.zone == .far)
+    replay(&spike, from: 142, [-63, -57, -57, -57], endingWith: .arrived)
+
+    // A -68 median breaks a pending rise but preserves either confirmed zone.
+    var interrupted = far
+    replay(&interrupted, from: 137, [-63, -57, -68, -68, -68])
+    precondition(interrupted.zone == .far)
+    replay(&interrupted, from: 142, [-63, -57, -57, -57], endingWith: .arrived)
+    replay(&interrupted, from: 146, [-68, -68, -68, -68, -68])
+    precondition(interrupted.zone == .near)
+
+    // A five-second pause discards both the window and two near medians,
+    // while retaining direction until the new window confirms arrival.
+    var paused = far
+    replay(&paused, from: 137, [-63, -57, -57])
+    replay(&paused, from: 144, [-63, -57, -57, -57, -57], endingWith: .arrived)
+}
+
+print("BLE policy checks passed")

@@ -83,7 +83,32 @@ do {
 
     // A recent file update must not refresh the historical lock event.
     let now = Date(timeIntervalSince1970: 1_800_000_000)
-    for (eventMs, age) in [
+    // A timestamp alone cannot establish lock state. Preserve independent readings.
+    for fields in ["", #""vehLockingState":true,"#, #""vehLockingState":2.5,"#,
+                   #""vehLockingState":{},"#, #""vehLockingState":99,"#] {
+        let lockOnly = #"{"lock":{\#(fields)"eventTime":1800000000}}"#
+        precondition((try? load(lockOnly)) == nil)
+        let (snapshot, _) = try load("""
+        {"isConnected":1,"onLineTime":10,"offLineTime":11,
+         "lock":{\(fields)"eventTime":1800000000}}
+        """)
+        precondition(snapshot.online == false && snapshot.lock?.eventTime == 1_800_000_000)
+        precondition(snapshot.lock?.locked == nil)
+    }
+
+    // Seconds, exactly at the ten-year cutoff, with a newer file and matching receipt.
+    let (stale, _) = try load("""
+    {"updateTime":1800000000000,"lock":{"vehLockingState":1,"eventTime":1484424000},
+     "submission":{"eventId":"fixture"},"result":{"eventId":"fixture",
+     "status":{"controlResult":{"state":true}}}}
+    """)
+    precondition(stale.receipt == "已匹配，缺执行结果")
+    let staleSummary = stale.summary(now: now)
+    precondition(staleSummary.contains("历史车锁 · 未锁 · 锁状态时间未知\n"))
+    precondition(staleSummary.hasSuffix("实时车锁与把手状态未知"))
+
+    for (eventTime, age) in [
+        (1_484_424_001, "5259599 分钟前"),
         (1_799_999_940_001, "不到 1 分钟前"),
         (1_799_999_940_000, "1 分钟前"),
         (1_799_913_600_000, "1440 分钟前"),
@@ -91,7 +116,7 @@ do {
         (1_800_000_000_001, "锁状态时间未知")
     ] {
         let (history, _) = try load("""
-        {"updateTime":1800000000000,"lock":{"vehLockingState":2,"eventTime":\(eventMs)}}
+        {"updateTime":1800000000000,"lock":{"vehLockingState":2,"eventTime":\(eventTime)}}
         """)
         let summary = history.summary(now: now)
         precondition(summary.contains("历史车锁 · 已锁 · \(age)\n"))

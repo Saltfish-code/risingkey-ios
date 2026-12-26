@@ -5,6 +5,7 @@ private final class VendorFixture: OwnerService {
     let session = UUID(), a = UUID(), b = UUID(), foreign = UUID()
     var wrongKey = false
     var revoked = false
+    var permitted = true
     var onBind: (() -> Void)?
     var onLogin: (() -> Void)?
     var invalidTime = false
@@ -14,8 +15,8 @@ private final class VendorFixture: OwnerService {
         return OwnerGrant(session: session, expiresAt: Date().addingTimeInterval(invalidTime ? -1 : 120))
     }
     func vehicles(for owner: OwnerGrant) async throws -> [VehicleGrant] {
-        [VehicleGrant(session: session, vehicle: a, permitted: true),
-         VehicleGrant(session: session, vehicle: b, permitted: true),
+        [VehicleGrant(session: session, vehicle: a, permitted: permitted),
+         VehicleGrant(session: session, vehicle: b, permitted: permitted),
          VehicleGrant(session: UUID(), vehicle: foreign, permitted: true),
          VehicleGrant(session: session, vehicle: UUID(), permitted: false)]
     }
@@ -33,6 +34,15 @@ func checkOwnerAccess() async {
     precondition(empty.stage == .unavailable)
     let sdk = VendorFixture()
     let access = OwnerAccess(service: sdk)
+    // Only the foreign session has permission. No local vehicle can be bound.
+    sdk.permitted = false
+    sdk.onBind = { preconditionFailure("Unexpected binding without permission") }
+    await access.signIn()
+    precondition(access.stage == .denied && access.vehicles.isEmpty)
+    await access.choose(sdk.a)
+    precondition(access.stage == .denied && !access.hasGrant(for: sdk.a))
+    sdk.onBind = nil
+    sdk.permitted = true
     await access.signIn()
     precondition(access.stage == .choosing && access.vehicles.count == 2 && !access.hasGrant(for: sdk.a))
     await access.choose(sdk.a)
