@@ -28,8 +28,147 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
     private var began = Date()
     private var background = false
 
+    @Published private(set) var watch: Watch?
+    @Published private(set) var watchLine = ""
+    @Published private(set) var watchEvent = ""
+    @Published private(set) var hasProfile = UserDefaults.standard.data(forKey: "r7.watchProfile") != nil
+    @Published private(set) var lowTraffic = false
+    private var engine: Watch?
+    private var monitor: Task<Void, Never>?
+    private var lastRender = Date.distantPast
+    private var lastWrite = Date.distantPast
+    private var lastScanAttempt = Date.distantPast
+    private var lastCard = Date.distantPast
+    private var profileMode = KeyMode.unknown
+    private struct WatchProfile: Codable {
+        let id: UUID
+        let band: SignalBand
+        let group: String
+    }
+    private var now: TimeInterval { Date().timeIntervalSinceReferenceDate }
+    var eligible: Bool { visit.thresholds(mode) != nil && active == nil && ready }
+    var suspended: Bool { engine.map { $0.hold != .normal } ?? false }
+
+    func forgetWatch() {
+        UserDefaults.standard.removeObject(forKey: "r7.watchProfile")
+        hasProfile = false
+    }
+
+    func rememberWatch() {
+        guard let id = visit.target, let engine else { return }
+        let profile = WatchProfile(id: id, band: engine.band, group: profileMode.rawValue)
+        if let data = try? JSONEncoder().encode(profile) {
+            UserDefaults.standard.set(data, forKey: "r7.watchProfile")
+            hasProfile = true
+            note("已在本机保存观察配置")
+        }
+    }
+
+    func resumeProfile() {
+        guard !running, let data = UserDefaults.standard.data(forKey: "r7.watchProfile"),
+              let profile = try? JSONDecoder().decode(WatchProfile.self, from: data),
+              let group = KeyMode(rawValue: profile.group) else { return }
+        mode = group
+        select(profile.id)
+        label = "本机保存的观察目标"
+        scan()
+        beginWatch(profile.band)
+    }
+
+    func beginWatch(_ savedBand: SignalBand? = nil) {
+        guard running, active == nil, engine == nil, visit.target != nil,
+              let chosen = savedBand ?? visit.thresholds(mode) else { return }
+        monitored = true
+        profileMode = mode
+        engine = Watch(band: chosen, now: now)
+        lowTraffic = false
+        setScanPolicy()
+        present("持续观察开始 · " + mode.rawValue + " · " + chosen.summary)
+        monitor = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds: 3_000_000_000) } catch { return }
+                guard let self, self.engine != nil else { return }
+                self.healthCheck()
+            }
+        }
+    }
+
+    private func healthCheck() {
+        guard running, !suspended, engine != nil else { return }
+        if manager?.state == .poweredOn, manager?.isScanning == false,
+           Date().timeIntervalSince(lastScanAttempt) >= 15 {
+            lastScanAttempt = Date()
+            setScanPolicy()
+            note("系统扫描停止，已重新请求")
+        }
+        let time = now
+        if engine?.expire(at: time) == true { present("15 秒未收到有效信号，方向未知") }
+        else { present(nil) }
+    }
+
+    private func setScanPolicy() {
+        guard let manager, running, manager.state == .poweredOn else { return }
+        if manager.isScanning { manager.stopScan() }
+        guard !suspended else { return }
+        manager.scanForPeripherals(withServices: nil,
+            options: [CBCentralManagerScanOptionAllowDuplicatesKey: !lowTraffic])
+    }
+
+    func changeTraffic(_ reduced: Bool) {
+        guard engine != nil, !suspended else { return }
+        lowTraffic = reduced
+        engine?.clear()
+        setScanPolicy()
+        present(reduced ? "低频观察 · 系统合并重复广播，可能无法判断方向" : "连续采样已恢复")
+    }
+
+    func hold(_ reason: Watch.Hold) {
+        guard engine != nil else { return }
+        engine?.suspend(reason)
+        setScanPolicy()
+        if suspended { endActivity() } else if manager?.state == .poweredOn { startActivity() }
+        status = suspended ? "扫描已暂停" : "已请求恢复，等待新广播"
+        present("用户选择 · " + reason.rawValue)
+    }
+
+    private func present(_ event: String?) {
+        guard let engine else { return }
+        let date = Date()
+        guard event != nil || date.timeIntervalSince(lastRender) >= 2 else { return }
+        lastRender = date
+        watch = engine
+        watchLine = engine.summary(at: now)
+        if let event {
+            watchEvent = event
+            note(event)
+        }
+        if !suspended && (event != nil || date.timeIntervalSince(lastCard) >= 12) {
+            lastCard = date
+            showActivity(engine.zone, validFor: 15)
+        }
+        if event != nil || date.timeIntervalSince(lastWrite) >= 30 {
+            lastWrite = date
+            persist()
+        }
+    }
+
+    func endWatch() {
+        guard let engine else { return }
+        monitor?.cancel()
+        note("结束 · " + engine.summary(at: now))
+        self.engine = nil
+        watch = nil
+        lowTraffic = false
+        watchLine = ""
+        persist()
+        status = "持续观察已结束"
+        showActivity(status)
+        if running { setScanPolicy() }
+    }
+
+    @Published private(set) var monitored = false
     var report: String {
-        var output = ["飞凡 R7 2024 · 0.6 · iOS " + UIDevice.current.systemVersion,
+        var output = ["飞凡 R7 2024 · 0.7 · iOS " + UIDevice.current.systemVersion,
                       began.formatted() + " · 官方状态由用户标记",
                       visit.comparison, "逐秒首个有效 RSSI，– 为缺失"]
         for mode in KeyMode.allCases where visit.rows.contains(where: { $0.mode == mode }) {
@@ -40,6 +179,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
             let line = row.series(visit.target)
             if !line.isEmpty { output.append(line) }
         }
+        if let engine { output.append(engine.summary(at: now)) }
         return (output + log).joined(separator: "\n")
     }
 
@@ -49,13 +189,15 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
     }
 
     func persist() {
-        guard !visit.rows.isEmpty else { return }
+        guard monitored || !visit.rows.isEmpty else { return }
         saved = report
         UserDefaults.standard.set(saved, forKey: "r7LastReport")
     }
 
     func reset() {
         stop()
+        forgetWatch()
+        monitored = false
         visit = Visit()
         label = "未选目标"
         seen = [:]
@@ -90,14 +232,16 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
     }
 
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
-        guard running else { return }
+        guard running, !suspended else { return }
         if central.state == .poweredOn {
             if !central.isScanning {
-                central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
+                setScanPolicy()
             }
             status = "正在被动观察 · 不连接、不发车控报文"
             startActivity()
         } else {
+            engine?.clear()
+            if engine != nil { present("蓝牙不可用，清除方向判断") }
             finish(interrupted: true)
             if central.state == .unauthorized { status = "请在设置 → 隐私与安全性 → 蓝牙中授权" }
             else if central.state == .poweredOff { status = "请打开手机蓝牙" }
@@ -108,6 +252,8 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
     }
 
     func stop() {
+        running = false
+        endWatch()
         finish(interrupted: true)
         manager?.stopScan()
         running = false
@@ -121,8 +267,15 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
 
     func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
                         advertisementData: [String: Any], rssi RSSI: NSNumber) {
-        guard running else { return }
+        guard running, !suspended else { return }
         let id = peripheral.identifier
+        if engine != nil {
+            guard id == visit.target else { return }
+            let time = now
+            let change = engine?.observe(RSSI.intValue, at: time, background: background)
+            present(change)
+            return
+        }
         let name = advertisementData[CBAdvertisementDataLocalNameKey] as? String
         let now = Date()
         if let name, !name.isEmpty, (seen.count < 250 || seen[id] != nil) {
@@ -137,7 +290,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
     }
 
     func begin(_ trial: Trial) {
-        guard active == nil, ready, !background else { return }
+        guard engine == nil, active == nil, ready, !background else { return }
         if mode == .disconnected { visit.skipped = false }
         current = Capture(mode: mode, trial: trial)
         active = trial
@@ -183,6 +336,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
         if phase == .background && !background {
             background = true
             guard running else { return }
+            if engine != nil { note("持续观察进入后台"); persist(); return }
             if active == .screen {
                 start = Date()
                 showActivity(mode.rawValue + " · 后台观察中")
@@ -192,6 +346,11 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
             let returned = background
             background = false
             guard running else { return }
+            if engine != nil {
+                if returned { note("持续观察返回前台") }
+                healthCheck()
+                return
+            }
             if returned && active == .screen { finish() }
             if let manager, manager.state == .poweredOn, !manager.isScanning {
                 centralManagerDidUpdateState(manager)
@@ -213,10 +372,10 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
         note(activityStatus)
     }
 
-    private func showActivity(_ text: String) {
+    private func showActivity(_ text: String, validFor: TimeInterval = 100) {
         let state = KeyPresenceAttributes.ContentState(status: text)
         Task { [activity] in
-            await activity?.update(ActivityContent(state: state, staleDate: Date().addingTimeInterval(100)))
+            await activity?.update(ActivityContent(state: state, staleDate: Date().addingTimeInterval(validFor)))
         }
     }
 

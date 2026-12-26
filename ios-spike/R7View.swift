@@ -11,7 +11,7 @@ struct R7View: View {
         NavigationStack {
             Form {
                 Section {
-                    Text("2024 款飞凡 R7 · 无感验证 0.6").font(.headline)
+                    Text("2024 款飞凡 R7 · 无感验证 0.7").font(.headline)
                     Text("只观察广播，不登录、不连接车辆。先在飞凡汽车查看蓝牙钥匙状态，返回后手动选组。").font(.subheadline)
                     Button(session.running ? "停止观察" : "开始观察") {
                         if session.running { session.stop() } else { session.scan() }
@@ -19,11 +19,12 @@ struct R7View: View {
                     Text(session.status).font(.subheadline)
                     if session.running { Text(session.activityStatus).font(.caption) }
                 }
-                if session.running {
+                if session.running && session.watch == nil {
                     options
                     capture
                     names
                 }
+                if session.running || session.hasProfile { WatchPanel(session: session) }
                 results
                 if !session.running {
                     Section {
@@ -108,7 +109,7 @@ struct R7View: View {
                     Text(session.visit.replay(mode)).font(.caption)
                 }
             }
-            if !session.visit.rows.isEmpty {
+            if !session.visit.rows.isEmpty || session.monitored {
                 DisclosureGroup("全部记录（\(session.visit.rows.count)）") {
                     ForEach(Array(session.visit.rows.enumerated()), id: \.offset) { entry in
                         Text(entry.element.summary(session.visit.target)).font(.caption)
@@ -120,9 +121,9 @@ struct R7View: View {
                 ShareLink(item: session.saved) { Text("分享上次自动保存的报告") }
             }
             Text("仅本机保留最近一次报告。切换官方 App 时不要上划退出本应用。").font(.caption)
-            Button("清空本次和上次记录", role: .destructive) { clear = true }
+            Button("清空全部报告和配置", role: .destructive) { clear = true }
                 .disabled(session.active != nil)
-                .confirmationDialog("确认清空？请先导出需要的报告。", isPresented: $clear) {
+                .confirmationDialog("确认清空报告和本机观察配置？", isPresented: $clear) {
                     Button("确认清空", role: .destructive) { session.reset() }
                 }
         }

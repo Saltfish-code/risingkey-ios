@@ -114,3 +114,31 @@ for trial in [Trial.near, .middle, .screen] {
 precondition(replayVisit.replay(.connected).contains("由远到近"))
 precondition(!replayVisit.replay(.disconnected).contains("由远到近"))
 print("Visit replay checks passed")
+
+precondition(replayVisit.thresholds(.disconnected) == nil)
+var live = Watch(band: band, now: 0)
+func watchBlock(_ start: Int, _ value: Int) {
+    for i in start..<(start + 7) { _ = live.observe(value, at: Double(i), background: true) }
+}
+watchBlock(0, -80)
+watchBlock(7, -50)
+precondition(live.approaches == 1 && live.departures == 0 && live.backgroundCount == 14)
+watchBlock(14, -80)
+watchBlock(21, -50)
+precondition(live.approaches == 1 && live.departures == 1)
+precondition(live.expire(at: 42) && live.lastSignal == nil && live.interruptions == 1)
+precondition(!live.expire(at: 43))
+watchBlock(50, -50)
+precondition(live.approaches == 1)
+for reason in [Watch.Hold.cabin, .parked, .manual] {
+    live.suspend(reason)
+    let count = live.received
+    watchBlock(60, -80)
+    precondition(live.received == count && live.lastSignal == nil)
+    live.suspend(.normal)
+}
+watchBlock(80, -80)
+watchBlock(87, -50)
+precondition(live.approaches == 2)
+precondition(live.observe(127, at: 94, background: false) == nil && live.lastSignal == -50)
+print("Watch checks passed")

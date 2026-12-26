@@ -91,8 +91,8 @@ struct Visit {
         return "三档有效，已录后台时段"
     }
 
-    func replay(_ mode: KeyMode) -> String {
-        guard let target else { return "未选目标，未回放" }
+    func thresholds(_ mode: KeyMode) -> SignalBand? {
+        guard let target else { return nil }
         var data: [String: SignalSample] = [:]
         for trial in [Trial.near, .middle, .far] {
             guard let obs = usable(mode, trial)?.buckets[target] else { continue }
@@ -100,7 +100,12 @@ struct Visit {
             for (index, value) in obs.samples { sample.add(value, at: Double(index)) }
             data[trial.rawValue] = sample
         }
-        guard let band = SignalBand(data) else { return "无法区分远近，请检查近、中档样本和信号趋势" }
+        return SignalBand(data)
+    }
+
+    func replay(_ mode: KeyMode) -> String {
+        guard let target else { return "未选目标，未回放" }
+        guard let band = thresholds(mode) else { return "无法区分远近，请检查近、中档样本和信号趋势" }
         guard let row = usable(mode, .screen) else { return band.summary + " · 缺锁屏记录" }
         guard let obs = row.buckets[target] else { return band.summary + " · 后台无同标识回调" }
         var route = Approach()

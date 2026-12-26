@@ -25,7 +25,7 @@ targets:
           export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
           test -s ios-spike/ScanPolicy.swift
           test -s Tests/ScanPolicyChecks.swift
-          cat ios-spike/ScanPolicy.swift ios-spike/SignalSample.swift ios-spike/Approach.swift ios-spike/Coexistence.swift Tests/ScanPolicyChecks.swift | xcrun --sdk macosx swift -
+          cat ios-spike/ScanPolicy.swift ios-spike/SignalSample.swift ios-spike/Approach.swift ios-spike/Coexistence.swift ios-spike/Watch.swift Tests/ScanPolicyChecks.swift | xcrun --sdk macosx swift -
         basedOnDependencyAnalysis: false
     dependencies:
       - target: PresenceWidget
@@ -39,8 +39,8 @@ targets:
         CFBundleName: KeyPresence
         CFBundleDisplayName: 无感验证
         CFBundleIdentifier: com.risingkey.presence
-        CFBundleShortVersionString: "0.6"
-        CFBundleVersion: "7"
+        CFBundleShortVersionString: "0.7"
+        CFBundleVersion: "8"
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
@@ -66,7 +66,7 @@ targets:
       path: PresenceWidget/Info.plist
       properties:
         CFBundleDisplayName: 无感验证
-        CFBundleShortVersionString: "0.6"
-        CFBundleVersion: "7"
+        CFBundleShortVersionString: "0.7"
+        CFBundleVersion: "8"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
