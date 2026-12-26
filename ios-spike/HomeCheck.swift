@@ -12,7 +12,7 @@ struct HomeCheck: View {
     @State private var showing = false
 
     var body: some View {
-        Section("在家检查") {
+        Section {
             Button {
                 report = inspect()
                 showing = true
@@ -34,6 +34,8 @@ struct HomeCheck: View {
                     .toolbar { Button("完成") { showing = false } }
                 }
             }
+        } header: {
+            Text("在家检查")
         } footer: {
             Text("无需提供手机号、验证码、车架号或车辆位置。")
         }
