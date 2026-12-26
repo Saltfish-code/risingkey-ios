@@ -163,3 +163,40 @@ do {
         precondition(reply(#"{"isSend":true,"token":"a","swapToken":"b"}"#, status: status) == nil)
     }
 }
+
+do {
+    let scope = ProvisioningScope(account: UUID(), vehicle: UUID(), device: UUID())
+    let gate = ProvisioningGate(scope: scope)
+    precondition(gate.state == .unknown && gate.begin(uptime: 0) == nil)
+    let initial = gate.revision
+    for other in [
+        ProvisioningScope(account: UUID(), vehicle: scope.vehicle, device: scope.device),
+        ProvisioningScope(account: scope.account, vehicle: UUID(), device: scope.device),
+        ProvisioningScope(account: scope.account, vehicle: scope.vehicle, device: UUID())
+    ] {
+        gate.confirm(.absent, for: other, revision: initial)
+        precondition(gate.state == .unknown)
+    }
+    gate.confirm(.absent, for: scope, revision: initial)
+    precondition(gate.state == .unprovisioned)
+    let first = gate.begin(uptime: 10)!
+    gate.confirm(.absent, for: scope, revision: initial)
+    precondition(gate.state == .provisioning && gate.begin(uptime: 71) == nil)
+    gate.lostResponse(for: first)
+    precondition(gate.state == .unknown && gate.pendingID == first)
+    precondition(gate.begin(uptime: 72) == nil)
+    gate.confirm(.absent, for: scope, revision: gate.revision)
+    let second = gate.begin(uptime: 73)!
+    precondition(second != first)
+    gate.lostResponse(for: first)
+    precondition(gate.pendingID == second && gate.state == .provisioning)
+    gate.confirm(.absent, for: scope, revision: gate.revision)
+    precondition(gate.begin(uptime: 132) == nil)
+    precondition(gate.begin(uptime: 133) != nil)
+    gate.confirm(.installedAndReady, for: scope, revision: gate.revision)
+    precondition(gate.state == .provisioned && gate.pendingID == nil)
+    precondition(gate.begin(uptime: 200) == nil)
+    gate.confirm(.revoked, for: scope, revision: gate.revision)
+    precondition(gate.state == .invalid && gate.begin(uptime: 201) == nil)
+    print("Provisioning gate offline checks passed")
+}

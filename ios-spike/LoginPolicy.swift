@@ -91,3 +91,71 @@ struct LoginReply {
         return (ks, hex)
     }
 }
+
+// MARK: - Offline provisioning policy (no transport or SDK)
+
+struct ProvisioningScope: Hashable {
+    let account: UUID
+    let vehicle: UUID
+    let device: UUID
+}
+
+/// Keep one gate per scope on a serial executor. Only a fresh, authoritative
+/// observation may resolve uncertainty. Login success alone is insufficient.
+final class ProvisioningGate {
+    enum State: Equatable {
+        case unknown, unprovisioned, provisioning, provisioned, invalid
+    }
+
+    enum Confirmation {
+        case absent, installedAndReady, revoked
+    }
+
+    let scope: ProvisioningScope
+    private(set) var state = State.unknown
+    private(set) var pendingID: UUID?
+    private(set) var revision = UUID()
+    private var retryAfter: TimeInterval = 0
+
+    init(scope: ProvisioningScope) {
+        self.scope = scope
+    }
+
+    /// Capture revision before checking status. Reject late or cross-scope replies.
+    func confirm(_ result: Confirmation, for target: ProvisioningScope, revision expected: UUID) {
+        guard scope == target, revision == expected else { return }
+        switch result {
+        case .absent: state = .unprovisioned
+        case .installedAndReady: state = .provisioned
+        case .revoked: state = .invalid
+        }
+        pendingID = nil
+        revision = UUID()
+    }
+
+    /// Monotonic seconds. The ID identifies one intent, never a retry permit.
+    func begin(uptime: TimeInterval) -> UUID? {
+        guard state == .unprovisioned, uptime.isFinite, uptime >= retryAfter else { return nil }
+        let id = UUID()
+        pendingID = id
+        retryAfter = uptime + 60
+        state = .provisioning
+        revision = UUID()
+        return id
+    }
+
+    func lostResponse(for id: UUID) {
+        guard state == .provisioning, id == pendingID else { return }
+        state = .unknown
+        revision = UUID()
+    }
+}
+
+/// Future adapter must use Keychain WhenUnlockedThisDeviceOnly, no sync or
+/// plaintext fallback. Never expose material to logs, reports or export.
+protocol ProvisioningKeychain {
+    associatedtype SDKHandle
+    func importIntoKeychain(_ material: Data, for scope: ProvisioningScope) throws
+    func handle(for scope: ProvisioningScope) throws -> SDKHandle
+    func removeLocalMaterial(for scope: ProvisioningScope) throws
+}
