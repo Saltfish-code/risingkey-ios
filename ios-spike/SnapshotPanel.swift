@@ -165,8 +165,8 @@ private struct JourneyList: View {
             ForEach([Calendar.Component.day,.weekOfYear,.month], id: \.self) { unit in
                 if let start = Calendar.current.dateInterval(of: unit, for: now)?.start {
                     let label = unit == .day ? "今天" : (unit == .month ? "本月" : "本周")
-                    let km = details.distance(since: start, through: now)
-                    LabeledContent(label, value: details.journeys.isEmpty ? "无记录" : String(format: "%.1f km", km))
+                    let km = details.recordedDistance(since: start, through: now)
+                    LabeledContent(label, value: km.map { String(format: "%.1f km", $0) } ?? "无记录")
                 }
             }
         }

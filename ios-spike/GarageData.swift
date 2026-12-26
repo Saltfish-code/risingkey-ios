@@ -70,17 +70,23 @@ struct GarageData: Decodable {
     var sessions: [Charge] { (charges ?? []).filter(\.valid).sorted { $0.endTimeMs > $1.endTimeMs } }
 
     func distance(since: Date, through: Date) -> Double {
-        journeys.filter {
+        recordedDistance(since: since, through: through) ?? 0
+    }
+
+    func recordedDistance(since: Date, through: Date) -> Double? {
+        let matches = journeys.filter {
             let date = Date(timeIntervalSince1970: Double($0.startTimeMs)/1000)
             return date >= since && date <= through
-        }.reduce(0) { $0 + $1.distanceKm }
+        }
+        return matches.isEmpty ? nil : matches.reduce(0) { $0 + $1.distanceKm }
     }
     static func load(_ input: Data) throws -> (VehicleSnapshot, GarageData) {
         guard input.count <= 65536 else { throw VehicleSnapshot.ImportError.unsupported }
         let decoder = JSONDecoder()
         let extra = try decoder.decode(Self.self, from: input)
         let status = try decoder.decode(VehicleSnapshot.self, from: input)
-        guard (try? VehicleSnapshot.read(input)) != nil || extra.seat != nil || extra.door != nil ||
+        guard status.hasStatus || extra.period?.hasReading == true ||
+                extra.seat?.hasReading == true || extra.door?.hasReading == true ||
                 !extra.journeys.isEmpty || !extra.sessions.isEmpty else { throw VehicleSnapshot.ImportError.unsupported }
         return (status,extra)
     }
@@ -98,5 +104,106 @@ struct GarageData: Decodable {
         {"startTimeMs":\(t-90000000),"endTimeMs":\(t-88400000),"distanceKm":14.8}],
         "charges":[{"startTimeMs":\(t-180000000),"endTimeMs":\(t-170000000),"addedKwh":28.7}]}
         """.utf8)
+    }
+}
+
+extension GarageData.Reading {
+    init(from decoder: Decoder) throws {
+        let fields = try VehicleFields(decoder)
+        vehOdo = fields.number("vehOdo")
+        vehSpeed = fields.number("vehSpeed")
+        elecConsumePer100Km = fields.number("elecConsumePer100Km")
+        elecConsumeRunning = fields.number("elecConsumeRunning")
+        elecConsumeRunningAlt = fields.number("elecConsumeRunningAlt")
+        frontLeftTirePressure = fields.number("frontLeftTirePressure")
+        frontRightTirePressure = fields.number("frontRightTirePressure")
+        rearLeftTirePressure = fields.number("rearLeftTirePressure")
+        rearRightTirePressure = fields.number("rearRightTirePressure")
+        frontLeftWindowPosition = fields.number("frontLeftWindowPosition")
+        frontRightWindowPosition = fields.number("frontRightWindowPosition")
+        rearLeftWindowPosition = fields.number("rearLeftWindowPosition")
+        rearRightWindowPosition = fields.number("rearRightWindowPosition")
+        battVoltage = fields.number("battVoltage")
+        bmsPackCrnt = fields.number("bmsPackCrnt")
+        bmsPackVol = fields.number("bmsPackVol")
+    }
+
+    var hasReading: Bool {
+        vehOdo != nil || vehSpeed != nil || elecConsumePer100Km != nil ||
+            elecConsumeRunning != nil || elecConsumeRunningAlt != nil || frontLeftTirePressure != nil ||
+            frontRightTirePressure != nil || rearLeftTirePressure != nil || rearRightTirePressure != nil ||
+            frontLeftWindowPosition != nil || frontRightWindowPosition != nil || rearLeftWindowPosition != nil ||
+            rearRightWindowPosition != nil || battVoltage != nil || bmsPackCrnt != nil ||
+            bmsPackVol != nil
+    }
+}
+
+extension GarageData.Doors {
+    init(from decoder: Decoder) throws {
+        let fields = try VehicleFields(decoder)
+        frontLeftDoorStatus = fields.integer("frontLeftDoorStatus")
+        frontRightDoorStatus = fields.integer("frontRightDoorStatus")
+        rearLeftDoorOpenStatus = fields.integer("rearLeftDoorOpenStatus")
+        rearRightDoorOpenStatus = fields.integer("rearRightDoorOpenStatus")
+        trunkOpenStatus = fields.integer("trunkOpenStatus")
+        bonnetOpenStatus = fields.integer("bonnetOpenStatus")
+    }
+
+    var hasReading: Bool {
+        frontLeftDoorStatus != nil || frontRightDoorStatus != nil || rearLeftDoorOpenStatus != nil ||
+            rearRightDoorOpenStatus != nil || trunkOpenStatus != nil || bonnetOpenStatus != nil
+    }
+}
+
+extension GarageData.Seats {
+    init(from decoder: Decoder) throws {
+        let fields = try VehicleFields(decoder)
+        flSeatHeatLvl = fields.integer("flSeatHeatLvl")
+        flSeatVentLvl = fields.integer("flSeatVentLvl")
+        frSeatHeatLvl = fields.integer("frSeatHeatLvl")
+        frSeatVentLvl = fields.integer("frSeatVentLvl")
+    }
+
+    var hasReading: Bool {
+        flSeatHeatLvl != nil || flSeatVentLvl != nil || frSeatHeatLvl != nil ||
+            frSeatVentLvl != nil
+    }
+}
+
+extension GarageData.Trip {
+    init(from decoder: Decoder) throws {
+        let fields = try VehicleFields(decoder)
+        guard let startTimeMs: Int64 = fields.integer("startTimeMs") else { throw VehicleSnapshot.ImportError.unsupported }
+        self.startTimeMs = startTimeMs
+        guard let endTimeMs: Int64 = fields.integer("endTimeMs") else { throw VehicleSnapshot.ImportError.unsupported }
+        self.endTimeMs = endTimeMs
+        guard let distanceKm: Double = fields.number("distanceKm") else { throw VehicleSnapshot.ImportError.unsupported }
+        self.distanceKm = distanceKm
+        startSoc = fields.number("startSoc").flatMap { (0...100).contains($0) ? $0 : nil }
+        endSoc = fields.number("endSoc").flatMap { (0...100).contains($0) ? $0 : nil }
+    }
+}
+
+extension GarageData.Charge {
+    init(from decoder: Decoder) throws {
+        let fields = try VehicleFields(decoder)
+        guard let startTimeMs: Int64 = fields.integer("startTimeMs") else { throw VehicleSnapshot.ImportError.unsupported }
+        self.startTimeMs = startTimeMs
+        guard let endTimeMs: Int64 = fields.integer("endTimeMs") else { throw VehicleSnapshot.ImportError.unsupported }
+        self.endTimeMs = endTimeMs
+        guard let addedKwh: Double = fields.number("addedKwh") else { throw VehicleSnapshot.ImportError.unsupported }
+        self.addedKwh = addedKwh
+    }
+}
+
+extension GarageData {
+    init(from decoder: Decoder) throws {
+        let fields = try VehicleFields(decoder)
+        period = fields.value("period")
+        door = fields.value("door")
+        seat = fields.value("seat")
+        updateTime = fields.integer("updateTime")
+        trips = fields.rows("trips")
+        charges = fields.rows("charges")
     }
 }

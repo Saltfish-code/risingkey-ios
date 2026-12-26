@@ -30,10 +30,14 @@ targets:
           test -s ios-spike/ScanPolicy.swift
           test -s Tests/ScanPolicyChecks.swift
           cat ios-spike/ScanPolicy.swift ios-spike/LoginPolicy.swift ios-spike/SignalSample.swift ios-spike/Approach.swift ios-spike/VehicleSnapshot.swift ios-spike/GarageData.swift ios-spike/PassiveEntry.swift ios-spike/RoadTrial.swift ios-spike/Coexistence.swift ios-spike/Watch.swift ios-spike/ParkingPolicy.swift ios-spike/FieldGuide.swift Tests/ScanPolicyChecks.swift Tests/FieldGuideChecks.swift | xcrun --sdk macosx swift -
+          test -s Tests/BlePolicyChecks.swift
+          cat ios-spike/ScanPolicy.swift ios-spike/SignalSample.swift ios-spike/Approach.swift ios-spike/PassiveEntry.swift ios-spike/RoadTrial.swift ios-spike/Coexistence.swift ios-spike/Watch.swift ios-spike/ParkingPolicy.swift ios-spike/FieldGuide.swift Tests/BlePolicyChecks.swift | xcrun --sdk macosx swift -
           xcrun --sdk macosx swiftc -parse-as-library ios-spike/PassiveEntry.swift ios-spike/OwnerAccess.swift Tests/OwnerChecks.swift Tests/EntryChecks.swift -o "$TEMP_DIR/EntryChecks"
           "$TEMP_DIR/EntryChecks"
           xcrun --sdk macosx swiftc -parse-as-library ios-spike/RemoteCommand.swift ios-spike/RemoteGate.swift Tests/RemoteChecks.swift -o "$TEMP_DIR/RemoteChecks"
           "$TEMP_DIR/RemoteChecks"
+          test -s Tests/VehicleDataChecks.swift
+          cat ios-spike/VehicleSnapshot.swift ios-spike/GarageData.swift Tests/VehicleDataChecks.swift | xcrun --sdk macosx swift -
         basedOnDependencyAnalysis: false
     dependencies:
       - target: PresenceWidget

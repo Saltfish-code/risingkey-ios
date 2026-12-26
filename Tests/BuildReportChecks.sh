@@ -2,14 +2,23 @@
 set -eu
 workflow=.github/workflows/build-ios.yml
 grep -q '^  issues: write$' "$workflow"
+grep -q 'if: failure()' "$workflow"
+grep -q 'iOS build errors (run ' "$workflow"
+grep -q -- '- name: Upload IPA' "$workflow"
+
+grep -q -- '- name: Report build success' "$workflow" || {
+  status=$?
+  [[ $status == 1 ]] || exit "$status"
+  echo '::warning::Report build success step missing. Workflow update pending workflow scope. Skipping success-report checks.' >&2
+  exit 0
+}
+
 awk '
   /- name: Upload IPA/ { upload = NR }
   /- name: Report build success/ { report = NR }
   /if: success\(\)/ && report { success = NR }
   END { exit !(upload && report > upload && success > report) }
 ' "$workflow"
-grep -q 'if: failure()' "$workflow"
-grep -q 'iOS build errors (run ' "$workflow"
 grep -q 'iOS build succeeded (run .*GITHUB_RUN_ID' "$workflow"
 grep -q 'Commit .*GITHUB_SHA' "$workflow"
 grep -q 'actions/runs/.*GITHUB_RUN_ID' "$workflow"

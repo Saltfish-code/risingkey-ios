@@ -17,7 +17,12 @@ struct VehicleSnapshot: Decodable {
     struct Submission: Decodable { let eventId: String }
     struct Outcome: Decodable {
         struct State: Decodable {
-            struct Value: Decodable { let state: Int? }
+            struct Value: Decodable {
+                let state: Int?
+                init(from decoder: Decoder) throws {
+                    state = try VehicleFields(decoder).integer("state")
+                }
+            }
             let controlResult: Value?
         }
         let eventId: String
@@ -34,14 +39,21 @@ struct VehicleSnapshot: Decodable {
             return String(Int(value.rounded())) + suffix
         }
         var summary: String {
-            let power = display(bmsPackSocDsp ?? bmsPackSoc, 0...100, "%")
+            let preferred = bmsPackSocDsp.flatMap { (0...100).contains($0) ? $0 : nil }
+            let power = display(preferred ?? bmsPackSoc, 0...100, "%")
             let range = display(imcuVehElecRng, 0...3000, " km")
             let inside = display(acInCarTemperature == -1 ? nil : acInCarTemperature, -60...100, "℃")
             let outside = display(outsideCarTemperature == -1 ? nil : outsideCarTemperature, -60...100, "℃")
             return "电量 \(power) · 续航 \(range)\n车内 \(inside) · 车外 \(outside)"
         }
     }
-    struct Climate: Decodable { let acStatus: Int? }
+    struct Climate: Decodable {
+        let acStatus: Int?
+        init(from decoder: Decoder) throws {
+            let flag: Int? = try VehicleFields(decoder).integer("acStatus")
+            acStatus = flag.flatMap { (0...1).contains($0) ? $0 : nil }
+        }
+    }
     let period: Period?
     let ac: Climate?
     let isOnLine: Int?
@@ -56,7 +68,8 @@ struct VehicleSnapshot: Decodable {
         if isOnLine == 1 { return true }
         if isOnLine == 0 { return false }
         if let offLineTime, let onLineTime, offLineTime > onLineTime { return false }
-        return isConnected.map { $0 == 1 }
+        guard let connected = isConnected, (0...1).contains(connected) else { return nil }
+        return connected == 1
     }
 
     var receipt: String {
@@ -84,12 +97,99 @@ struct VehicleSnapshot: Decodable {
         return "\(energy)\n历史空调 · \(climate)\n文件中的车辆网络 · \(link)\n历史车锁 · \(value) · \(age)\n\(receipt)\n实时车锁与把手状态未知"
     }
 
+    var hasStatus: Bool {
+        period?.hasReading == true || ac?.acStatus != nil || online != nil ||
+            lock?.locked != nil || submission != nil || result != nil
+    }
+
     enum ImportError: Error { case unsupported }
     static func read(_ data: Data) throws -> VehicleSnapshot {
         guard data.count <= 65536 else { throw ImportError.unsupported }
         let object = try JSONDecoder().decode(Self.self, from: data)
-        guard object.period != nil || object.ac?.acStatus != nil || object.online != nil || object.lock?.vehLockingState != nil ||
-                object.submission != nil || object.result != nil else { throw ImportError.unsupported }
+        guard object.hasStatus else { throw ImportError.unsupported }
         return object
+    }
+}
+
+// Decode each field independently so a bad sibling cannot erase a useful reading.
+struct VehicleFields {
+    private struct Key: CodingKey {
+        let stringValue: String
+        var intValue: Int? { nil }
+        init(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { return nil }
+    }
+    private let fields: KeyedDecodingContainer<Key>
+
+    init(_ decoder: Decoder) throws {
+        fields = try decoder.container(keyedBy: Key.self)
+    }
+
+    func value<T: Decodable>(_ name: String) -> T? {
+        try? fields.decode(T.self, forKey: Key(stringValue: name))
+    }
+
+    private func text(_ name: String) -> String? {
+        let string: String? = value(name)
+        return string?.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    func integer<T: FixedWidthInteger & Decodable>(_ name: String) -> T? {
+        value(name) ?? text(name).flatMap { T($0) }
+    }
+
+    func number(_ name: String) -> Double? {
+        guard let number: Double = value(name) ?? text(name).flatMap({ Double($0) }),
+              number.isFinite else { return nil }
+        return number
+    }
+
+    private struct Row<T: Decodable>: Decodable {
+        let item: T?
+        init(from decoder: Decoder) throws { item = try? T(from: decoder) }
+    }
+
+    func rows<T: Decodable>(_ name: String) -> [T]? {
+        let rows: [Row<T>]? = value(name)
+        return rows?.compactMap(\.item)
+    }
+}
+
+extension VehicleSnapshot.Lock {
+    init(from decoder: Decoder) throws {
+        let fields = try VehicleFields(decoder)
+        vehLockingState = fields.integer("vehLockingState")
+        eventTime = fields.integer("eventTime")
+    }
+}
+
+extension VehicleSnapshot.Period {
+    init(from decoder: Decoder) throws {
+        let fields = try VehicleFields(decoder)
+        bmsPackSocDsp = fields.number("bmsPackSocDsp")
+        bmsPackSoc = fields.number("bmsPackSoc")
+        imcuVehElecRng = fields.number("imcuVehElecRng")
+        acInCarTemperature = fields.number("acInCarTemperature")
+        outsideCarTemperature = fields.number("outsideCarTemperature")
+    }
+
+    var hasReading: Bool {
+        bmsPackSocDsp != nil || bmsPackSoc != nil || imcuVehElecRng != nil ||
+            acInCarTemperature != nil || outsideCarTemperature != nil
+    }
+}
+
+extension VehicleSnapshot {
+    init(from decoder: Decoder) throws {
+        let fields = try VehicleFields(decoder)
+        period = fields.value("period")
+        ac = fields.value("ac")
+        isOnLine = fields.integer("isOnLine")
+        isConnected = fields.integer("isConnected")
+        onLineTime = fields.integer("onLineTime")
+        offLineTime = fields.integer("offLineTime")
+        lock = fields.value("lock")
+        submission = fields.value("submission")
+        result = fields.value("result")
     }
 }
