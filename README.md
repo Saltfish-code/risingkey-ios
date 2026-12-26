@@ -63,3 +63,13 @@
 ## 开发
 
 [源码索引](ios-spike/README.md) · [工程定义](project.yml) · [工作流](.github/workflows/build-ios.yml)。提交到 main 后由 macOS runner 编译、打包未签名 IPA。不要向公开仓库或 Issue 上传个人日志、账号凭证或车辆资料。
+
+## 离线车况核对
+
+首页展开「车况与回执核对」，可选择已授权、已脱敏、最多 64 KB 的本地 JSON。普通实测不用提供文件。规范化输入示例（虚构）：
+
+```json
+{"isOnLine":0,"lock":{"vehLockingState":2,"eventTime":1798000000000},"submission":{"eventId":"demo"},"result":{"eventId":"demo","status":{"controlResult":{"state":1}}}}
+```
+
+按参考项目 VehicleStatus.java 映射车锁值和车辆网络状态。时间为 Unix 秒或毫秒。submission 和 result 为本地核对用的可选字段，不代表线上报文格式。事件号仅在内存中匹配，结果码不推断执行成功。文件中的历史车况、系统蓝牙连接、实测回放候选和人工观察独立显示。没有接入厂商授权执行接口。

@@ -30,6 +30,7 @@ struct R7View: View {
                     }
                 }
                 if !session.preparing && !session.autoRunning {
+                if session.active == nil { SnapshotPanel() }
                 ParkingPanel(session: session, parking: session.parking)
                 if session.running && session.watch == nil {
                     options

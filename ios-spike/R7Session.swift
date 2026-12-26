@@ -168,7 +168,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
             guard let self else { return }
             // Avoid stacking two system permission prompts on a fresh install.
             for _ in 0..<100 {
-                if self.manager?.state != .unknown && self.manager?.state != .resetting { break }
+                if self.ready || self.manager?.state == .poweredOff || self.manager?.state == .unauthorized || self.manager?.state == .unsupported { break }
                 do { try await Task.sleep(nanoseconds: 200_000_000) } catch { return }
             }
             guard self.ready else { self.cancelPreparation(); return }

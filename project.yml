@@ -25,7 +25,7 @@ targets:
           export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
           test -s ios-spike/ScanPolicy.swift
           test -s Tests/ScanPolicyChecks.swift
-          cat ios-spike/ScanPolicy.swift ios-spike/SignalSample.swift ios-spike/Approach.swift ios-spike/RoadTrial.swift ios-spike/Coexistence.swift ios-spike/Watch.swift ios-spike/ParkingPolicy.swift Tests/ScanPolicyChecks.swift | xcrun --sdk macosx swift -
+          cat ios-spike/ScanPolicy.swift ios-spike/SignalSample.swift ios-spike/Approach.swift ios-spike/VehicleSnapshot.swift ios-spike/RoadTrial.swift ios-spike/Coexistence.swift ios-spike/Watch.swift ios-spike/ParkingPolicy.swift Tests/ScanPolicyChecks.swift | xcrun --sdk macosx swift -
         basedOnDependencyAnalysis: false
     dependencies:
       - target: PresenceWidget

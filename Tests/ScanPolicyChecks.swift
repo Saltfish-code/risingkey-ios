@@ -276,3 +276,17 @@ do {
     precondition(!test.report(sample).contains(testID.uuidString))
     print("Garage return and independent door outcome checks passed")
 }
+
+do {
+    let sample = #"{"isOnLine":0,"isConnected":1,"lock":{"vehLockingState":2,"eventTime":1798000000000},"submission":{"eventId":"hidden"},"result":{"eventId":"other","status":{"controlResult":{"state":1}}}}"#
+    let snapshot = try VehicleSnapshot.read(Data(sample.utf8))
+    let summary = snapshot.summary(now: Date(timeIntervalSince1970: 1798000960))
+    precondition(snapshot.online == false && snapshot.lock?.locked == true)
+    precondition(summary.contains("16 分钟前") && summary.contains("不匹配") && !summary.contains("hidden"))
+    let matched = try VehicleSnapshot.read(Data(sample.replacingOccurrences(of: "other", with: "hidden").utf8))
+    precondition(matched.receipt.contains("含义待验证"))
+    precondition(VehicleSnapshot.Lock(vehLockingState: 99, eventTime: nil).locked == nil)
+    precondition(VehicleSnapshot.Lock(vehLockingState: 0, eventTime: nil).locked == false)
+    precondition((try? VehicleSnapshot.read(Data("{}".utf8))) == nil)
+    print("Read-only vehicle and receipt checks passed")
+}
