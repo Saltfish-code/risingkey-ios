@@ -24,10 +24,12 @@ final class RisingKeyAPI {
     }
 
     enum APIError: LocalizedError {
+        case sms(String)
         case invalidURL
         case http(Int, String)
         var errorDescription: String? {
             switch self {
+            case .sms(let message): return message
             case .invalidURL: return "URL 无效"
             case .http(let code, let body): return "HTTP \(code): \(body)"
             }
@@ -104,6 +106,19 @@ final class RisingKeyAPI {
 
     // MARK: - 登录（app-mp/uais/1.0/quickLoginByVcodeV3）
 
+    func sendVCode(phone: String, neCaptchaValidate: String) async throws -> Response {
+        let mobile = phone.trimmingCharacters(in: .whitespacesAndNewlines)
+        let validate = neCaptchaValidate.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard mobile.count >= 11 else { throw APIError.sms("请输入正确的 11 位手机号") }
+        guard !validate.isEmpty else { throw APIError.sms("请先完成安全滑块验证") }
+        guard let encrypted = CryptoUtils.aesCBCEncryptWithIVPrefix(mobile, key: NativeConfig.capiAesKey) else {
+            throw APIError.sms("手机号加密失败")
+        }
+        return try await loginForm(path: "app-mp/uais/1.1/graphicVerificationV2", phone: mobile,
+                                   payload: ["mobilePhone": encrypted, "NECaptchaValidate": validate],
+                                   requestCode: true)
+    }
+
     func quickLogin(phone: String, vcode: String) async throws -> Response {
         let encPhone = CryptoUtils.aesCBCEncryptWithIVPrefix(phone, key: NativeConfig.capiAesKey) ?? ""
         let payload: [String: Any] = [
@@ -122,23 +137,32 @@ final class RisingKeyAPI {
             "uuid": session.deviceId,
             "vcode": vcode
         ]
+        return try await loginForm(path: "app-mp/uais/1.0/quickLoginByVcodeV3", phone: phone, payload: payload)
+    }
+
+    private func loginForm(path: String, phone: String, payload: [String: Any],
+                           requestCode: Bool = false) async throws -> Response {
         let data = try JSONSerialization.data(withJSONObject: payload)
         let dataStr = String(data: data, encoding: .utf8) ?? ""
         let ts = String(Int(Date().timeIntervalSince1970 * 1000))
 
-        var req = URLRequest(url: URL(string: NativeConfig.capiBase + "app-mp/uais/1.0/quickLoginByVcodeV3")!)
+        let query = requestCode ? "?brandCode=4" : ""
+        var req = URLRequest(url: URL(string: NativeConfig.capiBase + path + query)!)
+        if requestCode {
+            req.setValue("watchManLoginApi", forHTTPHeaderField: "watch-man-id")
+        }
         req.httpMethod = "POST"
         req.setValue(phone, forHTTPHeaderField: "watch-man-mobile")
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         // 该登录接口在 CAPI 上带同一套 x-sign 头
         let nonce = ts + CryptoUtils.randomNonce(length: 20)
-        let signText = [nonce, ts, "POST", "app-mp/uais/1.0/quickLoginByVcodeV3", NativeConfig.capiAppKey].joined(separator: "\n")
+        let signText = [nonce, ts, "POST", path, NativeConfig.capiAppKey].joined(separator: "\n")
         req.setValue(ts, forHTTPHeaderField: "x-timestamp")
         req.setValue(nonce, forHTTPHeaderField: "x-nonce")
         req.setValue(NativeConfig.capiAppKey, forHTTPHeaderField: "x-appkey")
         req.setValue(CryptoUtils.hmacSHA256(key: NativeConfig.capiHmacKey, message: signText).base64EncodedString(),
                      forHTTPHeaderField: "x-sign")
-        req.setValue("app-mp/uais/1.0/quickLoginByVcodeV3", forHTTPHeaderField: "path")
+        req.setValue(path, forHTTPHeaderField: "path")
         req.setValue(session.deviceId, forHTTPHeaderField: "t-deviceid")
         req.setValue(session.tenantCode, forHTTPHeaderField: "t-tenantcode")
 
@@ -243,5 +267,26 @@ final class RisingKeyAPI {
     private func pct(_ s: String) -> String {
         s.addingPercentEncoding(withAllowedCharacters: .alphanumerics
             .union(CharacterSet(charactersIn: "-_.~"))) ?? s
+    }
+}
+
+extension RisingKeyAPI.Response {
+    var smsResult: (sent: Bool, message: String) {
+        let object = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any]
+        let data = object?["data"] as? [String: Any]
+        let flag = data?["isSend"]
+        let boolean = (flag as? NSNumber).map { CFGetTypeID($0) == CFBooleanGetTypeID() && $0.boolValue }
+        let sent = (flag as? String)?.lowercased() == "true" || boolean == true
+        if (200..<300).contains(status), sent { return (true, "") }
+
+        // 只允许简短中文提示，避免记录服务端回显的手机号、验证码或凭证。
+        let messages = ["err_message", "err_msg", "message", "msg"].compactMap { object?[$0] as? String }
+        for message in messages + [data?["errMsg"] as? String].compactMap({ $0 }) {
+            let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
+            if text.range(of: "^[一-鿿，。！？、：]{1,80}$", options: .regularExpression) != nil {
+                return (false, text)
+            }
+        }
+        return (false, "验证码发送失败，请稍后重试")
     }
 }

@@ -41,11 +41,31 @@ struct AdvancedView: View {
 
                     DisclosureGroup("账号与接口（扫描无需登录）") {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("尚未接入厂商登录服务。不能发送验证码，请勿输入其他 App 的验证码。").font(.footnote)
-                            TextField("手机号", text: $model.phone)
-                                .textFieldStyle(.roundedBorder)
-                                .keyboardType(.phonePad)
-                                .textContentType(.telephoneNumber)
+                            Text("验证码由本 App 申请，短信将发送至你的手机。").font(.footnote)
+                            HStack {
+                                TextField("手机号", text: $model.phone)
+                                    .textFieldStyle(.roundedBorder)
+                                    .keyboardType(.phonePad)
+                                    .textContentType(.telephoneNumber)
+                                    .privacySensitive()
+                                    .disabled(model.busy)
+                                Button(model.secondsLeft > 0 ? "\(model.secondsLeft) 秒后重发" : "获取验证码") {
+                                    model.requestCaptcha()
+                                }
+                                .buttonStyle(.bordered)
+                                .disabled(model.busy || model.secondsLeft > 0)
+                            }
+                            .sheet(isPresented: $model.showCaptcha) {
+                                NavigationStack {
+                                    CaptchaView(onValidate: model.sendCode, onError: model.codeError)
+                                        .navigationTitle("安全滑块验证")
+                                        .navigationBarTitleDisplayMode(.inline)
+                                        .toolbar { Button("取消") { model.showCaptcha = false } }
+                                }
+                            }
+                            if !model.codeStatus.isEmpty {
+                                Text(model.codeStatus).font(.footnote)
+                            }
                             SecureField("短信验证码", text: $model.vcode)
                                 .textContentType(.oneTimeCode)
                                 .privacySensitive()
@@ -55,7 +75,7 @@ struct AdvancedView: View {
                                 .textFieldStyle(.roundedBorder)
                                 .autocorrectionDisabled()
                                 .textInputAutocapitalization(.characters)
-                        }.disabled(!model.hasOwnerService)
+                        }
 
                         VStack(spacing: 8) {
                             HStack(spacing: 8) {
@@ -74,7 +94,7 @@ struct AdvancedView: View {
                             }
                         }
                         .buttonStyle(.bordered)
-                        .disabled(model.busy || !model.hasOwnerService)
+                        .disabled(model.busy)
                         .confirmationDialog("重置设备号将清除本次登录状态", isPresented: $model.confirmReset) {
                             Button("确认重置", role: .destructive) { model.resetDevice() }
                         }
@@ -149,6 +169,9 @@ struct AdvancedView: View {
 @MainActor
 final class PresenceModel: ObservableObject {
     let hasOwnerService = OwnerAccess().stage != .unavailable
+    @Published var showCaptcha = false
+    @Published var secondsLeft = 0
+    @Published var codeStatus = ""
     @Published var phone = ""
     @Published var vcode = ""
     @Published var vin = ""
@@ -452,6 +475,53 @@ final class PresenceModel: ObservableObject {
     }
 
     // MARK: - 接口步骤
+
+    func requestCaptcha() {
+        phone = phone.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard phone.utf8.count == 11, phone.utf8.allSatisfy({ (48...57).contains($0) }) else {
+            return codeError("请输入正确的 11 位手机号")
+        }
+        codeStatus = ""
+        showCaptcha = true
+    }
+
+    func codeError(_ message: String) {
+        showCaptcha = false
+        codeStatus = message
+        append(message)
+    }
+
+    func sendCode(_ validate: String) {
+        guard showCaptcha, secondsLeft == 0 else { return }
+        showCaptcha = false
+        let mobile = phone
+        codeStatus = "正在发送验证码…"
+        run {
+            do {
+                let response = try await self.api.sendVCode(phone: mobile, neCaptchaValidate: validate)
+                let result = response.smsResult
+                self.append("获取验证码 HTTP \(response.status)，isSend=\(result.sent)")
+                guard result.sent else { return self.codeError(result.message) }
+                self.codeStatus = "验证码已发送，请查收短信"
+                self.startCountdown()
+            } catch RisingKeyAPI.APIError.sms(let message) {
+                self.codeError(message)
+            } catch {
+                self.codeError("验证码发送失败，请检查网络后重试")
+            }
+        }
+    }
+
+    private func startCountdown() {
+        let end = Date().addingTimeInterval(60)
+        secondsLeft = 60
+        Task { [weak self] in
+            while let self, self.secondsLeft > 0 {
+                try? await Task.sleep(for: .seconds(1))
+                self.secondsLeft = max(0, Int(ceil(end.timeIntervalSinceNow)))
+            }
+        }
+    }
 
     func login() async throws {
         guard !phone.isEmpty, !vcode.isEmpty else { return append("请填写手机号和验证码") }
