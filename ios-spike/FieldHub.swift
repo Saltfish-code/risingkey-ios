@@ -55,7 +55,7 @@ private struct GuidedRound: View {
                     if !confirmed { setup }
                     else if guide.stage == .done {
                         Label("两轮记录已整理", systemImage: "doc.text").font(.title.bold())
-                        Text("仅记录测试过程，不能确认车锁动作。")
+                        Text("请用官方方式确认车锁，再分享记录。本次仅观察蓝牙，不能确认车锁动作。")
                     } else {
                         Text("第 \(guide.number) / 8 步 · \(guide.carry)").font(.headline)
                         ProgressView(value: Double(guide.number), total: 8)
@@ -117,6 +117,7 @@ private struct GuidedRound: View {
             Text("停好车，站到驾驶门旁。保持官方钥匙原状，选一条无车通行的安全路线。结束后请用官方方式确认车锁。")
             option("先手持 · 推荐", selected: !guide.pocket) { guide.choose(pocket: false) }
             option("先放口袋", selected: guide.pocket) { guide.choose(pocket: true) }
+            Text("选择实际环境（默认地库）").font(.headline)
             ForEach(["地库","室外","另一车库"], id: \.self) { value in
                 option(value, selected: place == value) { place = value }
             }
@@ -136,17 +137,14 @@ private struct GuidedRound: View {
                 ProgressView("等待蓝牙开启和授权")
                 Text("请在系统设置中开启蓝牙，并在隐私与安全性 → 蓝牙中允许本应用，返回后可重试。")
             } else {
-                if session.visit.target != nil {
-                    Button("确认沿用 · " + session.label) { confirmed = true }.primaryAction().privacySensitive()
-                }
-                if session.candidates.isEmpty { ProgressView("靠近车辆等待约 15 秒，仍为空可重新查找") }
+                if session.candidates.isEmpty { ProgressView("靠近车辆等待约 15 秒，仍为空请点「返回设置并重试」") }
                 ForEach(session.candidates.keys.sorted(by: { $0.uuidString < $1.uuidString }), id: \.self) { id in
                     let name = session.candidates[id] ?? ""
                     let duplicate = session.candidates.values.filter { $0 == name }.count > 1
                     Button {
                         session.select(id)
                         confirmed = true
-                    } label: { Text(name + (duplicate ? " · 重名，无法确认" : "")).panel() }
+                    } label: { Text(name + (duplicate ? " · 重名，请结束引导，待能区分车辆时再开始" : "")).panel() }
                         .disabled(duplicate).privacySensitive()
                 }
             }
@@ -159,7 +157,7 @@ private struct GuidedRound: View {
         if guide.pocket {
             Text(guide.leg == .near ? "点开始后放入同一口袋，不锁屏。约 20 秒后取出查看。" : "锁屏后放入同一口袋，到时间再取出。")
         } else { Text("全程自然手持，保持手机朝向一致。") }
-        if guide.leg != .near { Text("先亮屏等待 6 秒。锁屏上可查看倒计时，未显示时约等一分钟再回来。") }
+        if guide.leg != .near { Text("亮屏等 6 秒，看到提示再锁屏。若无倒计时，约等一分钟再回来。返回后保持亮屏 6 秒。") }
         if failure || !session.ready { Text("未开始。请开启蓝牙、回到前台后点下方重试。") }
         Button(failure ? "重新开始" : "开始本步") {
             session.pocket = guide.pocket
@@ -183,7 +181,9 @@ private struct GuidedRound: View {
                 Text(guide.leg == .near ? "保持亮屏，原地不动" :
                         guide.returned != nil ? "保持亮屏，正在复核" :
                         seconds == 0 ? "现在按侧键锁屏" : "保持亮屏，先别锁屏").font(.title.bold())
-                Text(guide.leg.instruction).font(.title3)
+                if guide.returned == nil {
+                    Text(guide.leg.instruction).font(.title3)
+                }
             }.panel()
         }
         Button("中断本步并保留数据", role: .destructive) { session.finish(interrupted: true) }.frame(minHeight: 44)
@@ -205,6 +205,9 @@ private struct GuidedRound: View {
         if let issue = guide.issue { Text(issue).font(.title2.bold()).panel() }
         else {
             Text(missing ? "目标读数不足或有空窗。记录已保留，可核对蓝牙后重试，也可继续对照。" : "本步数据已记录，车锁状态待验证。").panel()
+            if !guide.canAdvance {
+                Text("若已到位，请点上方按钮记录时间。若未到位，请重试本步。").font(.headline)
+            }
             if guide.canAdvance {
                 Button(guide.number == 8 ? "整理两轮记录" : guide.number == 4 ? "换携带方式，开始下一轮" : "下一步") {
                     guide.advance()

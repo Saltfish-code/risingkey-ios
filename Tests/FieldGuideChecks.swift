@@ -75,6 +75,21 @@ do {
         retry.retry()
     }
 
+    screen.interrupted = false
+    screen.wallSeconds = 45
+    for (before, after, hint) in [(5, 6, "锁前检查不足"), (6, 5, "返回后复核不足")] {
+        retry.start(zero)
+        screen.secondsBefore = before
+        screen.secondsAfter = after
+        let start = zero.addingTimeInterval(Double(before))
+        retry.phase(active: false, at: start)
+        retry.phase(active: true, at: start.addingTimeInterval(45))
+        retry.finish(screen, target: target, environment: "地库")
+        precondition(!retry.canAdvance && retry.issue?.hasPrefix(hint) == true)
+        precondition(retry.reports.last?.contains(hint) == true)
+        retry.retry()
+    }
+
     let sentinels = ["account-fixture", "password-fixture", "token-fixture", "00000000000",
                      "VINTEST0000000000", "BLE-fixture", target.uuidString, "12.34567", "-98.76543"]
     let injected = sentinels.joined(separator: "\n")
@@ -88,6 +103,7 @@ do {
     var paired = Capture(mode: .unknown, trial: .screen)
     paired.paired = true
     paired.secondsBefore = 6
+    paired.secondsAfter = 6
     paired.wallSeconds = 45
     paired.seconds = 45
     paired.positioning.record(at: 1, good: true, area: .inside)

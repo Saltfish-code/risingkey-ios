@@ -88,8 +88,12 @@ struct FieldGuide {
             issue = "采集不完整。打开蓝牙并保持本页，重试本步。"
         } else if leg == .near {
             if !row.usable || signal?.median == nil { issue = "信号不足。确认目标，在同一门旁亮屏重试。" }
-        } else if background == nil || returned == nil || row.secondsBefore < 6 || row.wallSeconds < 45 || row.wallSeconds > Capture.lockLimit {
+        } else if background == nil || row.secondsBefore < 6 {
+            issue = "锁前检查不足。重试本步，亮屏等 6 秒，看到提示再锁屏。"
+        } else if returned == nil || row.wallSeconds < 45 || row.wallSeconds > Capture.lockLimit {
             issue = "时长不符。等锁屏提示，锁屏满 45 秒后在 5 分钟内回到本页重试。"
+        } else if row.secondsAfter < 6 {
+            issue = "返回后复核不足。重试本步，解锁手机后保持本页亮屏 6 秒。"
         }
         let place = ["地库","室外","另一车库"].contains(environment) ? environment : "未记录"
         var lines = ["#\(number) \(place) · \(carry) · \(leg.rawValue) · \(row.mode.rawValue)",

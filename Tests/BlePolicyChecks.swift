@@ -185,6 +185,7 @@ do {
     guide.finish(visit.rows[0], target: target, environment: "室外")
     guide.advance()
     row.secondsBefore = 6
+    row.secondsAfter = 6
     for duration in [301, 300] {
         guide.start(zero)
         precondition(guide.background == nil && guide.returned == nil && guide.issue == nil)
