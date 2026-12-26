@@ -236,11 +236,10 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
                 notifyChar = c
                 peripheral.setNotifyValue(true, for: c)
                 if let cccd = c.descriptors?.first(where: { $0.uuid == Self.cccdUUID }) {
-                    peripheral.writeValue(Data([0x01, 0x00]), for: cccd, type: .withResponse)
+                    peripheral.writeValue(Data([0x01, 0x00]), for: cccd)
                 }
             }
         }
-        peripheral.requestMtu(185)
         onLog("GATT 就绪 write=\(writeChar != nil) notify=\(notifyChar != nil)")
     }
 
