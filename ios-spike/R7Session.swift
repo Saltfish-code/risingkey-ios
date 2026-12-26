@@ -5,7 +5,96 @@ import ActivityKit
 
 @MainActor
 final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralManagerDelegate {
-    @Published var mode = KeyMode.connected
+    @Published var mode = KeyMode.unknown
+    let parking = ParkingLocation()
+    private var lastGeoScan = Date.distantPast
+    private var geoQuiet = false
+    @Published private(set) var geoEvent = ""
+    @Published private(set) var geoRecorded = false
+    private var geoStart: Date?
+    private var geoResponses = 0
+    private var geoFirst: Double?
+    private var geoEnd: Task<Void, Never>?
+
+    override init() {
+        super.init()
+        parking.log = { [weak self] line in
+            guard let self else { return }
+            self.geoEvent = line
+            self.geoRecorded = true
+            self.note(line)
+            self.persist()
+        }
+        parking.onLimit = { [weak self] in
+            guard let self, self.current?.paired == true else { return }
+            self.finish(interrupted: true)
+        }
+        parking.onFix = { [weak self] good, area in
+            guard let self, self.background, self.returnTime == nil, let start = self.start,
+                  self.current?.paired == true else { return }
+            self.current?.positioning.record(at: Date().timeIntervalSince(start), good: good, area: area)
+        }
+        parking.onArea = { [weak self] inside in self?.regionEvent(inside) }
+    }
+
+    private func regionEvent(_ inside: Bool) {
+        guard running, !suspended, parking.enabled else { return }
+        geoQuiet = !inside
+        guard active == nil else { note("采集中，不改变本轮扫描方式"); return }
+        if !inside {
+            closeBurst()
+            setScanPolicy()
+            note("区外合并重复广播")
+            persist()
+            return
+        }
+        guard ParkingPolicy.shouldRestart(enabled: parking.enabled, running: running, paused: suspended,
+            testing: active != nil, inside: inside, elapsed: Date().timeIntervalSince(lastGeoScan)) else {
+            setScanPolicy()
+            note("区域事件冷却中，仅恢复常规扫描")
+            return
+        }
+        closeBurst()
+        lastGeoScan = Date()
+        geoStart = lastGeoScan
+        geoResponses = 0
+        geoFirst = nil
+        setScanPolicy()
+        geoEvent = "进入停车区，已请求蓝牙扫描"
+        note(geoEvent + (background ? "（后台）" : "（前台）"))
+        persist()
+        geoEnd = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: 45_000_000_000) } catch { return }
+            self?.closeBurst()
+        }
+    }
+
+    private func closeBurst() {
+        guard geoStart != nil else { return }
+        geoEnd?.cancel()
+        geoStart = nil
+        let first = geoFirst.map { String(format: "%.1f 秒", $0) } ?? "未收到"
+        geoEvent = "区域事件后最多 45 秒 · 全部蓝牙回调 \(geoResponses) 次 · 首条 " + first
+        note(geoEvent)
+        persist()
+    }
+
+    func toggleFence() {
+        guard active == nil, running, !suspended else { return }
+        if parking.enabled {
+            closeBurst()
+            parking.disable()
+            geoQuiet = false
+            setScanPolicy()
+        } else { parking.enable() }
+    }
+
+    func startPaired() {
+        guard ready, active == nil, engine == nil, !background, parking.startWalk() else { return }
+        begin(.screen, paired: true)
+        if active != .screen { parking.stopWalk() }
+    }
+
     @Published var visit = Visit()
     @Published var running = false
     @Published var status = "请先在飞凡汽车中查看蓝牙钥匙状态"
@@ -149,7 +238,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
         if manager.isScanning { manager.stopScan() }
         guard !suspended else { return }
         manager.scanForPeripherals(withServices: scanServices,
-            options: [CBCentralManagerScanOptionAllowDuplicatesKey: !lowTraffic])
+            options: [CBCentralManagerScanOptionAllowDuplicatesKey: !(lowTraffic || (geoQuiet && parking.enabled && active == nil))])
     }
 
     func changeTraffic(_ reduced: Bool) {
@@ -162,6 +251,11 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
 
     func hold(_ reason: Watch.Hold) {
         guard engine != nil else { return }
+        if reason != .normal {
+            closeBurst()
+            parking.stopAll()
+            geoQuiet = false
+        }
         engine?.suspend(reason)
         setScanPolicy()
         if suspended { endActivity() } else if manager?.state == .poweredOn { startActivity() }
@@ -206,7 +300,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
 
     @Published private(set) var monitored = false
     var report: String {
-        var output = ["飞凡 R7 2024 · 0.10 · iOS " + UIDevice.current.systemVersion,
+        var output = ["飞凡 R7 2024 · 0.11 · iOS " + UIDevice.current.systemVersion,
                       began.formatted() + " · 官方状态由用户标记",
                       visit.comparison, "逐秒首个有效 RSSI，– 为缺失"]
         let sdk = Bundle.main.object(forInfoDictionaryKey: "DTSDKName") as? String ?? "未提供"
@@ -230,7 +324,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
     }
 
     func persist() {
-        guard monitored || !visit.rows.isEmpty else { return }
+        guard monitored || geoRecorded || !visit.rows.isEmpty else { return }
         saved = report
         UserDefaults.standard.set(saved, forKey: "r7LastReport")
     }
@@ -238,6 +332,9 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
     func reset() {
         stop()
         forgetWatch()
+        parking.erase()
+        geoEvent = ""
+        geoRecorded = false
         monitored = false
         visit = Visit()
         label = "未选目标"
@@ -247,7 +344,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
         candidates = [:]
         log = []
         saved = ""
-        mode = .connected
+        mode = .unknown
         began = Date()
         UserDefaults.standard.removeObject(forKey: "r7LastReport")
     }
@@ -268,7 +365,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
 
     func scan() {
         guard !running else { return }
-        if visit.rows.isEmpty { began = Date() }
+        if visit.rows.isEmpty && !geoRecorded { began = Date() }
         running = true
         status = "等待蓝牙授权"
         if manager == nil { manager = CBCentralManager(delegate: self, queue: .main) }
@@ -297,6 +394,9 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
 
     func stop() {
         running = false
+        closeBurst()
+        parking.stopAll()
+        geoQuiet = false
         endWatch()
         finish(interrupted: true)
         manager?.stopScan()
@@ -312,6 +412,13 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
     func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
                         advertisementData: [String: Any], rssi RSSI: NSNumber) {
         guard running, !suspended else { return }
+        if let geoStart {
+            let delay = Date().timeIntervalSince(geoStart)
+            if delay < 45 {
+                geoResponses += 1
+                if geoFirst == nil { geoFirst = delay; note("区域事件后首次蓝牙回调"); persist() }
+            } else { closeBurst() }
+        }
         let id = peripheral.identifier
         if engine != nil {
             guard id == visit.target else { return }
@@ -355,7 +462,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
         current?.add(id, name: name, rssi: RSSI.intValue, elapsed: now.timeIntervalSince(start), hasService: !services.isEmpty)
     }
 
-    func begin(_ trial: Trial, filtered: Bool = false) {
+    func begin(_ trial: Trial, filtered: Bool = false, paired: Bool = false) {
         guard engine == nil, active == nil, ready, !background else { return }
         if filtered {
             let values = recentServices()
@@ -368,9 +475,11 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
         }
         if mode == .disconnected { visit.skipped = false }
         current = Capture(mode: mode, trial: trial)
+        current?.paired = paired
         current?.filtered = filtered
         current?.filterCount = scanServices?.count ?? 0
         active = trial
+        if trial != .screen && parking.enabled { setScanPolicy() }
         note("\(mode.rawValue) \(trial.rawValue) · \(environment) · " + (pocket ? "口袋" : "手持"))
         if trial == .screen {
             startActivity()
@@ -410,6 +519,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
         ticker?.cancel()
         pulseTask?.cancel()
         guard var row = current else { return }
+        if row.paired { parking.stopWalk() }
         let duration = row.trial == .screen ? Capture.lockLimit : 20
         let stopTime = returnTime ?? Date()
         row.wallSeconds = max(0, Int(stopTime.timeIntervalSince(start ?? stopTime)))
@@ -422,7 +532,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
         current = nil
         start = nil
         active = nil
-        if scanServices != nil {
+        if scanServices != nil || parking.enabled {
             scanServices = nil
             if running, !background { setScanPolicy() }
         }
@@ -437,11 +547,13 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
     func comingBack() {
         guard running, active == .screen, start != nil, returnTime == nil else { return }
         returnTime = Date()
+        if current?.paired == true { parking.stopWalk() }
         pulseTask?.cancel()
         snapshot("即将回到前台")
     }
 
     func phase(_ phase: ScenePhase) {
+        if phase == .active { parking.refresh() }
         if phase == .background && !background {
             background = true
             guard running else { return }

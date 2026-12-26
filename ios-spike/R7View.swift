@@ -12,7 +12,7 @@ struct R7View: View {
         NavigationStack {
             Form {
                 Section {
-                    Text("2024 款飞凡 R7 · 无感验证 0.10").font(.headline)
+                    Text("2024 款飞凡 R7 · 无感验证 0.11").font(.headline)
                     Text("只观察广播，不登录、不连接车辆。先在飞凡汽车查看蓝牙钥匙状态，返回后手动选组。").font(.subheadline)
                     Button(session.running ? "停止观察" : "开始观察") {
                         if session.running { session.stop() } else { session.scan() }
@@ -25,6 +25,7 @@ struct R7View: View {
                         }
                     }
                 }
+                ParkingPanel(session: session, parking: session.parking)
                 if session.running && session.watch == nil {
                     options
                     capture
@@ -122,10 +123,10 @@ struct R7View: View {
                     Text(session.visit.replay(mode)).font(.caption)
                 }
             }
-            if !session.visit.rows.isEmpty || session.monitored {
+            if !session.visit.rows.isEmpty || session.monitored || session.geoRecorded {
                 DisclosureGroup("全部记录（\(session.visit.rows.count)）") {
                     ForEach(Array(session.visit.rows.enumerated()), id: \.offset) { entry in
-                        Text((entry.element.filtered ? "服务对照 · " : "") + entry.element.summary(session.visit.target)).font(.caption)
+                        Text((entry.element.paired ? "步行定位 · " : (entry.element.filtered ? "服务对照 · " : "")) + entry.element.summary(session.visit.target)).font(.caption)
                     }
                 }
                 ShareLink(item: session.report) { Label("分享合并报告", systemImage: "square.and.arrow.up") }
@@ -136,7 +137,7 @@ struct R7View: View {
             Text("仅本机保留最近一次报告。切换官方 App 时不要上划退出本应用。").font(.caption)
             Button("清空全部报告和配置", role: .destructive) { clear = true }
                 .disabled(session.active != nil)
-                .confirmationDialog("确认清空报告和本机观察配置？", isPresented: $clear) {
+                .confirmationDialog("确认清空报告、本机配置和停车点？", isPresented: $clear) {
                     Button("确认清空", role: .destructive) { session.reset() }
                 }
         }

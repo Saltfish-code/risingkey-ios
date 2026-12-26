@@ -36,6 +36,8 @@ struct Capture {
     let mode: KeyMode
     let trial: Trial
     static let lockLimit = 300
+    var paired = false
+    var positioning = LocationCounts()
     var filtered = false
     var filterCount = 0
     var withService = 0
@@ -47,7 +49,8 @@ struct Capture {
         pulse[Int(elapsed)/15] += 1
     }
     var strategy: String {
-        filtered ? "指定服务（\(filterCount) 个）" : "全量扫描"
+        if paired { return "步行定位 + 蓝牙" }
+        return filtered ? "指定服务（\(filterCount) 个）" : "全量扫描"
     }
     var seconds = 0
     var wallSeconds = 0
@@ -90,7 +93,7 @@ struct Capture {
         let exec = lastPulse.map { "\($0)s" } ?? "无"
         let main = "主线程定时采样（每 15 秒）[" + samples + "]，最后执行 " + exec
         let received = "每 15 秒回调（末段可能不足）[" + bins.joined(separator: ",") + "]，有回调 \(n)/\(range.count) 秒"
-        return [strategy, control, timing, received, main].joined(separator: "\n")
+        return ([strategy, control, timing, received, main] + (paired ? [positioning.summary(seconds)] : [])).joined(separator: "\n")
     }
     var total = 0
     var unnamed = 0
@@ -143,7 +146,7 @@ struct Visit {
     var skipped = false
 
     func usable(_ mode: KeyMode, _ trial: Trial) -> Capture? {
-        let latest = rows.last { $0.mode == mode && $0.trial == trial && !$0.filtered }
+        let latest = rows.last { $0.mode == mode && $0.trial == trial && !$0.filtered && !$0.paired }
         guard latest?.usable == true else { return nil }
         return latest
     }

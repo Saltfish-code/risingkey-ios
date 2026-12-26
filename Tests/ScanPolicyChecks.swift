@@ -191,3 +191,32 @@ filteredRow.markExecution(300)
 precondition(filteredRow.lastPulse == 235)
 precondition(filteredRow.diagnostic.contains("235s"))
 print("Service scan diagnostic checks passed")
+
+precondition(ParkingPolicy.reliable(age: 1, error: 10))
+precondition(!ParkingPolicy.reliable(age: 21, error: 5))
+precondition(!ParkingPolicy.reliable(age: 0, error: -1))
+precondition(!ParkingPolicy.reliable(age: 0, error: 66))
+precondition(ParkingPolicy.area(distance: 90, error: 60) == .inside)
+precondition(ParkingPolicy.area(distance: 155, error: 20) == .uncertain)
+precondition(ParkingPolicy.area(distance: 230, error: 30) == .outside)
+for i in 0...63 {
+    let allowed = ParkingPolicy.shouldRestart(enabled: i&1 != 0, running: i&2 != 0,
+        paused: i&4 != 0, testing: i&8 != 0, inside: i&16 != 0, elapsed: i&32 != 0 ? 45 : 44)
+    precondition(allowed == (i == 51))
+}
+var gps = LocationCounts()
+gps.record(at: 0, good: false, area: .inside)
+gps.record(at: 15, good: true, area: .outside)
+gps.record(at: 299, good: true, area: .inside)
+gps.record(at: 300, good: true, area: .inside)
+precondition(gps.fixes == 3 && gps.accurate == 2 && gps.near == 1 && gps.far == 1)
+precondition(gps.bins[1] == 1 && gps.bins[19] == 1)
+print("Parking policy checks passed")
+
+var pairedTrial = Capture(mode: .unknown, trial: .screen)
+pairedTrial.paired = true
+pairedTrial.seconds = 45
+for second in 0..<45 { pairedTrial.add(testID, name: nil, rssi: -61, elapsed: Double(second)) }
+precondition(pairedTrial.usable && Visit(rows: [pairedTrial]).usable(.unknown, .screen) == nil)
+precondition(pairedTrial.diagnostic.contains("定位更新"))
+print("Location comparison checks passed")

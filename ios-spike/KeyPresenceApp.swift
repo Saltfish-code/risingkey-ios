@@ -36,7 +36,7 @@ struct AdvancedView: View {
                         if model.running { model.toggle() }
                         advanced = false
                     }
-                    Text("无感验证 0.10")
+                    Text("无感验证 0.11")
                         .font(.title2.bold())
 
                     DisclosureGroup("账号与接口（扫描无需登录）") {

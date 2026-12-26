@@ -1,10 +1,16 @@
-# RisingKey iOS · 无感验证 0.10
+# RisingKey iOS · 无感验证 0.11
 
 面向 Windows + iPhone 的个人蓝牙验证项目。首轮测试可离线扫描，不用填账号或 VIN。停稳后测试。备用钥匙须能取回，实测时留在感应范围外。
 
 **[下载构建](https://github.com/Saltfish-code/risingkey-ios/actions/workflows/build-ios.yml) · [Windows 安装与排错](docs/02-无Mac构建与安装.md) · [现场操作与反馈清单](docs/03-真机测试与反馈.md)**
 
-在 Actions 选择 main 最新成功构建，下载 KeyPresence-ipa。解压外层 ZIP，用 Sideloadly 签名安装，保留扩展。打开后应显示「无感验证 0.10」。
+在 Actions 选择 main 最新成功构建，下载 KeyPresence-ipa。解压外层 ZIP，用 Sideloadly 签名安装，保留扩展。打开后应显示「无感验证 0.11」。
+
+## 可选位置辅助
+
+首页「定位与蓝牙」默认不定位。步行联测可在没有停车点时使用，单独比较后台位置和蓝牙回调。另可选择保存一个停车点后授权始终定位，主动启用约 150 米的围栏及显著位置变化监测。区外合并广播，进入时请求扫描。它们不自动连接、认证或控制车辆。
+
+[首次使用、隐私及限制](docs/03-真机测试与反馈.md)。事件到达时间由 iOS 决定，围栏无法判断是否已经站在车门旁，首次在围栏内不等于发生了越界。
 
 ## 室内排查锁屏断流
 

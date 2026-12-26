@@ -1,10 +1,11 @@
-# 无感验证 0.10 · 源码索引
+# 无感验证 0.11 · 源码索引
 
 [项目状态](../README.md) · [安装](../docs/02-无Mac构建与安装.md) · [现场测试](../docs/03-真机测试与反馈.md)
 
 | 文件 | 职责 |
 | --- | --- |
 | Watch.swift / WatchPanel.swift | 连续趋势计数、手动保护、断流与冷却 |
+| ParkingLocation.swift / ParkingPolicy.swift / ParkingPanel.swift | 位置权限、步行对照、本机停车点和围栏 |
 | R7View.swift / R7Session.swift / Coexistence.swift | 首页被动观察、手动分组、匿名统计、报告与趋势回放 |
 | KeyPresenceApp.swift | 扫描生命周期、登录入口、实时活动、后台统计与报告归档 |
 | FieldTestView.swift / SignalSample.swift | 三档标定界面、20 秒采样和中位数 |
