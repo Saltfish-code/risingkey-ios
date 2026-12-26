@@ -471,7 +471,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
 
     @Published private(set) var monitored = false
     var report: String {
-        var output = ["飞凡 R7 2024 · 0.13 · iOS " + UIDevice.current.systemVersion,
+        var output = ["飞凡 R7 2024 · 0.14 · iOS " + UIDevice.current.systemVersion,
                       began.formatted() + " · 官方状态由用户标记",
                       "逐秒首个有效 RSSI，– 为缺失"]
         if visit.rows.contains(where: { $0.road == nil }) { output.append(visit.comparison) }

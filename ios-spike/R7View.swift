@@ -30,6 +30,7 @@ struct R7View: View {
                     }
                 }
                 if !session.preparing && !session.autoRunning {
+                if session.active == nil { SnapshotPanel() }
                 ParkingPanel(session: session, parking: session.parking)
                 if session.running && session.watch == nil {
                     options
@@ -57,7 +58,7 @@ struct R7View: View {
     }
 
     private var roadPanel: some View {
-        Section("飞凡 R7 · 自动实测 0.13") {
+        Section("飞凡 R7 · 自动实测 0.14") {
             if session.autoRunning {
                 Text(session.lockHint).font(.headline)
                 Text(session.motionHint)

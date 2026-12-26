@@ -36,15 +36,19 @@ struct AdvancedView: View {
                         if model.running { model.toggle() }
                         advanced = false
                     }
-                    Text("无感验证 0.11")
+                    Text("无感验证 0.14")
                         .font(.title2.bold())
 
                     DisclosureGroup("账号与接口（扫描无需登录）") {
                         VStack(alignment: .leading, spacing: 8) {
+                            Text("本版本尚不能发起短信。验证码仅用于本人在本应用中申请的登录，不要填入其他应用的验证码。").font(.footnote)
                             TextField("手机号", text: $model.phone)
                                 .textFieldStyle(.roundedBorder)
                                 .keyboardType(.phonePad)
+                                .textContentType(.telephoneNumber)
                             SecureField("短信验证码", text: $model.vcode)
+                                .textContentType(.oneTimeCode)
+                                .privacySensitive()
                                 .textFieldStyle(.roundedBorder)
                                 .keyboardType(.numberPad)
                             TextField("VIN（17 位）", text: $model.vin)
@@ -451,6 +455,7 @@ final class PresenceModel: ObservableObject {
     func login() async throws {
         guard !phone.isEmpty, !vcode.isEmpty else { return append("请填写手机号和验证码") }
         api = RisingKeyAPI(deviceId: Self.deviceID())
+        defer { vcode = "" }
         let r = try await api.quickLogin(phone: phone, vcode: vcode)
         append("短信登录 HTTP \(r.status)")
         guard (200..<300).contains(r.status) else { return }
@@ -666,7 +671,7 @@ final class PresenceModel: ObservableObject {
                         }
                         try self.iccd?.send(msgId: 0x01, cmdId: 0x01, tlv: result.payload,
                                             encrypted: false, isRequest: false)
-                        self.append(result.done ? "蓝牙认证完成，可发 RKE 解锁/上锁" : "已回发 GetProcessDataResponse（认证 step2）")
+                        self.append(result.done ? "本地流程返回，尚未核实车辆授权与车门状态" : "已回发 GetProcessDataResponse（认证 step2）")
                     } catch {
                         self.append("ICCE 认证失败，错误码 \((error as NSError).code)")
                     }

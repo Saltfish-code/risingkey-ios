@@ -23,6 +23,27 @@ struct VehicleSnapshot: Decodable {
         let eventId: String
         let status: State?
     }
+    struct Period: Decodable {
+        let bmsPackSocDsp: Double?
+        let bmsPackSoc: Double?
+        let imcuVehElecRng: Double?
+        let acInCarTemperature: Double?
+        let outsideCarTemperature: Double?
+        func display(_ value: Double?, _ range: ClosedRange<Double>, _ suffix: String) -> String {
+            guard let value, range.contains(value) else { return "未知" }
+            return String(Int(value.rounded())) + suffix
+        }
+        var summary: String {
+            let power = display(bmsPackSocDsp ?? bmsPackSoc, 0...100, "%")
+            let range = display(imcuVehElecRng, 0...3000, " km")
+            let inside = display(acInCarTemperature == -1 ? nil : acInCarTemperature, -60...100, "℃")
+            let outside = display(outsideCarTemperature == -1 ? nil : outsideCarTemperature, -60...100, "℃")
+            return "电量 \(power) · 续航 \(range)\n车内 \(inside) · 车外 \(outside)"
+        }
+    }
+    struct Climate: Decodable { let acStatus: Int? }
+    let period: Period?
+    let ac: Climate?
     let isOnLine: Int?
     let isConnected: Int?
     let onLineTime: Int64?
@@ -58,14 +79,16 @@ struct VehicleSnapshot: Decodable {
                 age = delta < 60 ? "不到 1 分钟前" : "\(Int(delta / 60)) 分钟前"
             }
         }
-        return "文件中的车辆网络 · \(link)\n历史车锁 · \(value) · \(age)\n\(receipt)\n实时车锁与把手状态未知"
+        let climate = ac?.acStatus.map { $0 == 0 ? "关闭" : "运行" } ?? "未知"
+        let energy = period?.summary ?? "无能耗与温度数据"
+        return "\(energy)\n历史空调 · \(climate)\n文件中的车辆网络 · \(link)\n历史车锁 · \(value) · \(age)\n\(receipt)\n实时车锁与把手状态未知"
     }
 
     enum ImportError: Error { case unsupported }
     static func read(_ data: Data) throws -> VehicleSnapshot {
         guard data.count <= 65536 else { throw ImportError.unsupported }
         let object = try JSONDecoder().decode(Self.self, from: data)
-        guard object.online != nil || object.lock?.vehLockingState != nil ||
+        guard object.period != nil || object.ac?.acStatus != nil || object.online != nil || object.lock?.vehLockingState != nil ||
                 object.submission != nil || object.result != nil else { throw ImportError.unsupported }
         return object
     }
