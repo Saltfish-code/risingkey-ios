@@ -13,6 +13,13 @@ final class RisingKeyAPI {
         var tenantCode: String = "R_Tenant"
     }
 
+    private static let transport: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 20
+        config.timeoutIntervalForResource = 45
+        return URLSession(configuration: config)
+    }()
+
     var session: Session
 
     init(deviceId: String = CryptoUtils.randomUUID()) {
@@ -46,11 +53,12 @@ final class RisingKeyAPI {
               form: [String: String] = [:],
               json: String? = nil) async throws -> Response {
         let base = NativeConfig.capiBase
-        var url = URL(string: base + path)!
+        guard var url = URL(string: base + path) else { throw APIError.invalidURL }
         if !query.isEmpty {
-            var comps = URLComponents(url: url, resolvingAgainstBaseURL: false)!
+            guard var comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else { throw APIError.invalidURL }
             comps.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
-            url = comps.url!
+            guard let resolved = comps.url else { throw APIError.invalidURL }
+            url = resolved
         }
 
         let ts = String(Int(Date().timeIntervalSince1970 * 1000))
@@ -100,7 +108,7 @@ final class RisingKeyAPI {
             req.httpBody = pairs.joined(separator: "&").data(using: .utf8)
         }
 
-        let (data, resp) = try await URLSession.shared.data(for: req)
+        let (data, resp) = try await Self.transport.data(for: req)
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
         let body = String(data: data, encoding: .utf8) ?? data.hex
         return Response(status: status, body: body)
@@ -151,7 +159,8 @@ final class RisingKeyAPI {
         let ts = String(Int(Date().timeIntervalSince1970 * 1000))
 
         let query = requestCode ? "?brandCode=4" : ""
-        var req = URLRequest(url: URL(string: NativeConfig.capiBase + path + query)!)
+        guard let url = URL(string: NativeConfig.capiBase + path + query) else { throw APIError.invalidURL }
+        var req = URLRequest(url: url)
         if requestCode {
             req.setValue("watchManLoginApi", forHTTPHeaderField: "watch-man-id")
         }
@@ -177,7 +186,7 @@ final class RisingKeyAPI {
         ]
         req.httpBody = pairs.joined(separator: "&").data(using: .utf8)
 
-        let (respData, resp) = try await URLSession.shared.data(for: req)
+        let (respData, resp) = try await Self.transport.data(for: req)
         return Response(status: (resp as? HTTPURLResponse)?.statusCode ?? 0,
                         body: String(data: respData, encoding: .utf8) ?? "")
     }
@@ -250,7 +259,8 @@ final class RisingKeyAPI {
         let envelope = "{\"v\":\"v1\",\"c\":\"\(cipher)\"}"
         let sign = CryptoUtils.rkSign(secret: secret, ts: ts, nonce: nonce, cipher: cipher)
 
-        var req = URLRequest(url: URL(string: NativeConfig.authorBase + path)!)
+        guard let url = URL(string: NativeConfig.authorBase + path) else { throw APIError.invalidURL }
+        var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(ts, forHTTPHeaderField: "X-RK-Timestamp")
@@ -258,7 +268,7 @@ final class RisingKeyAPI {
         req.setValue(sign, forHTTPHeaderField: "X-RK-Sign")
         req.httpBody = Data(envelope.utf8)
 
-        let (data, resp) = try await URLSession.shared.data(for: req)
+        let (data, resp) = try await Self.transport.data(for: req)
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
         let body = String(data: data, encoding: .utf8) ?? ""
         if let respSign = (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "X-RK-Resp-Sign") {

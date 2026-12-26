@@ -12,6 +12,19 @@ enum LoginStage {
         self == .codeSent && !code.isEmpty && code.utf8.allSatisfy { (48...57).contains($0) }
     }
 
+    func sessionExpired(status: Int) -> Bool {
+        status == 401 && (self == .awaitingExchange || self == .ready)
+    }
+
+    func requestFailure(timedOut: Bool) -> String {
+        let reason = timedOut ? "请求超时" : "请求失败，请检查网络"
+        switch self {
+        case .awaitingExchange: return reason + "，请重试凭证交换"
+        case .codeSent: return reason + "，请重新输入验证码后重试"
+        default: return reason + "，请重试"
+        }
+    }
+
     static func remaining(_ interval: TimeInterval) -> Int {
         max(0, Int(ceil(interval)))
     }

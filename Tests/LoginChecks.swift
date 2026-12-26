@@ -23,3 +23,24 @@ do {
         precondition(invalid != nil && invalid?.tenantCode == nil && invalid?.userId == nil)
     }
 }
+
+do {
+    for stage in [LoginStage.idle, .codeSent, .awaitingExchange, .ready] {
+        precondition(stage.sessionExpired(status: 401) == (stage == .awaitingExchange || stage == .ready))
+        for status in [0, 200, 403, 500] {
+            precondition(!stage.sessionExpired(status: status))
+        }
+        precondition(stage.requestFailure(timedOut: true).contains("超时"))
+        precondition(stage.requestFailure(timedOut: false).contains("网络"))
+    }
+    precondition(LoginStage.awaitingExchange.requestFailure(timedOut: true).contains("重试凭证交换"))
+    precondition(LoginStage.codeSent.requestFailure(timedOut: false).contains("重新输入验证码"))
+    precondition([60.0, 0.01, 0, -1].map(LoginStage.remaining) == [60, 1, 0, 0])
+    for body in ["", "null", "[]", #"{"data":"invalid"}"#, #"{"data":null}"#] {
+        precondition(LoginReply(status: 200, body: body) == nil)
+    }
+    let malformed = LoginReply(status: 200, body: #"{"data":{"isSend":1,"token":false,"swapToken":" "}}"#)
+    precondition(malformed?.sent == false && malformed?.credential == nil)
+    precondition(malformed?.string("swapToken") == nil)
+    precondition(LoginReply(status: 401, body: #"{"data":{"isSend":true}}"#) == nil)
+}

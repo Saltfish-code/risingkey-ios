@@ -32,14 +32,20 @@ struct CaptchaView: UIViewRepresentable {
         init(_ parent: CaptchaView) { self.parent = parent }
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard !finished, message.frameInfo.isMainFrame,
-                  let result = message.body as? [String: String] else { return }
+            guard !finished, message.frameInfo.isMainFrame else { return }
+            guard let result = message.body as? [String: String] else { return loadFailed() }
             finished = true
-            if let value = result["validate"], !value.isEmpty {
+            if result["error"] == "cancel" {
+                parent.onError("已取消滑块验证，可重新获取验证码")
+            } else if let value = result["validate"]?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty {
                 parent.onValidate(value)
             } else {
                 parent.onError(result["error"] == "verify" ? "滑块验证失败，请重试" : "滑块加载失败，请重试")
             }
+        }
+
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            loadFailed()
         }
 
         private func loadFailed() {
@@ -72,6 +78,7 @@ struct CaptchaView: UIViewRepresentable {
             initNECaptcha({
                 captchaId: "bac27f5655674a3ebf31d61ad02a2a3a",
                 element: "#captcha", mode: "popup", width: "320px",
+                onClose: function() { report({error: "cancel"}); },
                 onVerify: function(err, data) {
                     if (err || !data || typeof data.validate !== "string" || !data.validate.trim()) {
                         report({error: "verify"});

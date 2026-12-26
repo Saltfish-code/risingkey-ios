@@ -118,12 +118,28 @@ struct AdvancedView: View {
                     .buttonStyle(.bordered)
                     .disabled(model.busy || model.secondsLeft > 0)
                 }
-                .sheet(isPresented: $model.showCaptcha) {
+                .sheet(isPresented: Binding(
+                    get: { model.showCaptcha },
+                    set: { if !$0 { model.cancelCaptcha() } }
+                )) {
                     NavigationStack {
-                        CaptchaView(onValidate: model.sendCode, onError: model.codeError)
+                        CaptchaView(onValidate: model.sendCode, onError: { message in
+                            if model.showCaptcha { model.codeError(message) }
+                        })
+                            .task {
+                                do { try await Task.sleep(for: .seconds(90)) } catch { return }
+                                if !Task.isCancelled && model.showCaptcha {
+                                    model.codeError("滑块验证超时，请重试")
+                                }
+                            }
                             .navigationTitle("安全滑块验证")
                             .navigationBarTitleDisplayMode(.inline)
-                            .toolbar { Button("取消") { model.showCaptcha = false } }
+                            .toolbar { Button("取消") { model.cancelCaptcha() } }
+                    }
+                }
+                if model.stage != .idle {
+                    Button(model.stage == .ready ? "退出短信登录" : "取消本次登录") {
+                        model.cancelLogin()
                     }
                 }
                 if !model.codeStatus.isEmpty {
@@ -491,7 +507,7 @@ final class PresenceModel: ObservableObject {
             } catch let error as IccdError {
                 append(error.localizedDescription)
             } catch {
-                if stage == .codeSent || stage == .awaitingExchange { codeStatus = "请求失败，请检查网络后重试" }
+                codeStatus = stage.requestFailure(timedOut: (error as? URLError)?.code == .timedOut)
                 append("失败: 错误码 \((error as NSError).code)")
             }
         }
@@ -521,6 +537,27 @@ final class PresenceModel: ObservableObject {
         api = RisingKeyAPI(deviceId: Self.deviceID())
     }
 
+    func cancelLogin() {
+        guard !busy else { return }
+        clearLogin()
+        codeStatus = "已退出本次登录，可重新获取验证码"
+    }
+
+    private func acceptsSession(_ response: RisingKeyAPI.Response) -> Bool {
+        if stage.sessionExpired(status: response.status) {
+            clearLogin()
+            codeStatus = "登录已失效，请重新获取验证码登录"
+            return false
+        }
+        if response.status == 403 {
+            codeStatus = stage == .awaitingExchange
+                ? "凭证交换被拒绝，请重试交换或重新登录"
+                : "无权执行此操作，请确认账号权限"
+            return false
+        }
+        return true
+    }
+
     func resetDevice() {
         UserDefaults.standard.removeObject(forKey: "installDeviceID")
         clearLogin()
@@ -539,43 +576,52 @@ final class PresenceModel: ObservableObject {
         showCaptcha = true
     }
 
+    func cancelCaptcha() {
+        guard showCaptcha else { return }
+        codeError("已取消滑块验证，可重新获取验证码")
+    }
+
     func codeError(_ message: String) {
         showCaptcha = false
         codeStatus = message
     }
 
     func sendCode(_ validate: String) {
-        guard showCaptcha, secondsLeft == 0 else { return }
+        guard !busy, showCaptcha, secondsLeft == 0 else { return }
         showCaptcha = false
-        clearLogin()
         let mobile = phone
         codeStatus = "正在发送验证码…"
         run {
             do {
-                let response = try await self.api.sendVCode(phone: mobile, neCaptchaValidate: validate)
+                let sender = RisingKeyAPI(deviceId: Self.deviceID())
+                let response = try await sender.sendVCode(phone: mobile, neCaptchaValidate: validate)
                 let sent = response.reply?.sent == true
                 self.append("获取验证码 HTTP \(response.status)，isSend=\(sent)")
                 guard sent else { return self.codeError("验证码发送失败，请稍后重试") }
+                self.clearLogin()
                 self.stage = .codeSent
                 self.codeStatus = "验证码已发送，请查收短信"
                 self.startCountdown()
             } catch RisingKeyAPI.APIError.sms(let message) {
                 self.codeError(message)
             } catch {
-                self.codeError("验证码发送失败，请检查网络后重试")
+                self.codeError((error as? URLError)?.code == .timedOut
+                    ? "发送请求超时，未收到短信请重试" : "验证码发送失败，请检查网络后重试")
             }
         }
     }
 
     private func startCountdown() {
-        let end = Date().addingTimeInterval(60)
+        let end = ContinuousClock.now.advanced(by: .seconds(60))
         countdown?.cancel()
         secondsLeft = 60
         countdown = Task { [weak self] in
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
                 guard !Task.isCancelled, let self, self.secondsLeft > 0 else { return }
-                self.secondsLeft = LoginStage.remaining(end.timeIntervalSinceNow)
+                let remaining = ContinuousClock.now.duration(to: end)
+                self.secondsLeft = LoginStage.remaining(remaining / .seconds(1))
+                if self.secondsLeft == 0 { return }
             }
         }
     }
@@ -586,30 +632,34 @@ final class PresenceModel: ObservableObject {
         let r = try await api.quickLogin(phone: phone, vcode: vcode)
         append("短信登录 HTTP \(r.status)")
         guard let reply = r.reply, let token = reply.credential else {
-            codeStatus = "登录失败，请核对验证码后重试"
+            codeStatus = r.status >= 500 || ((200..<300).contains(r.status) && r.reply == nil)
+                ? "登录服务响应异常，请稍后重新输入验证码重试"
+                : "登录失败，请核对验证码后重试，若已过期请重新获取"
             return append("登录失败，未取得登录凭证")
         }
         api.session.tspToken = token
         api.session.userId = reply.userId
         if let tenant = reply.tenantCode { api.session.tenantCode = tenant }
         stage = .awaitingExchange
-        codeStatus = ""
+        codeStatus = "正在交换凭证…"
         try await exchange()
     }
 
     func fetchVehicles() async throws {
         let r = try await api.getUserVehicles()
+        guard acceptsSession(r) else { return }
         append("获取车辆 HTTP \(r.status)，响应 \(r.body.utf8.count) 字节")
     }
 
     func exchange() async throws {
         guard stage == .awaitingExchange, !api.session.tspToken.isEmpty else { return append("尚未取得登录凭证，已跳过交换") }
         let swap = try await api.swapToken()
+        guard acceptsSession(swap) else { return }
         append("凭证交换 HTTP \(swap.status)")
         if let swapToken = swap.reply?.string("swapToken") {
             api.session.tspToken = swapToken
             stage = .ready
-            codeStatus = ""
+            codeStatus = "短信登录成功"
             append("凭证交换成功")
         } else {
             codeStatus = "未取得交换凭证，请重试凭证交换"
@@ -619,6 +669,7 @@ final class PresenceModel: ObservableObject {
 
     func whiteBoxInit() async throws {
         let r = try await api.whiteBoxInit()
+        guard acceptsSession(r) else { return }
         append("whiteBoxInitalize HTTP \(r.status)")
         if let obj = try? JSONSerialization.jsonObject(with: Data(r.body.utf8)) as? [String: Any] {
             var whiteData: [String: Any]? = obj["data"] as? [String: Any]
@@ -644,6 +695,7 @@ final class PresenceModel: ObservableObject {
         guard vin.count == 17 else { return append("请输入 17 位 VIN") }
         api.session.vin = vin
         let r = try await api.queryKey(vin: vin)
+        guard acceptsSession(r) else { return }
         append("queryKey HTTP \(r.status)")
         guard let id = r.reply?.string("keyId") else { return append("查询失败，未取得钥匙编号") }
         api.session.keyId = id
@@ -655,6 +707,7 @@ final class PresenceModel: ObservableObject {
         let id = api.session.keyId
         clearHandshake()
         let r = try await api.downloadKey(keyId: id)
+        guard acceptsSession(r) else { return }
         append("downloadKey HTTP \(r.status)")
         guard let key = r.reply?.keyMaterial(id: id, vin: normalizedVIN) else {
             return append("下载失败，钥匙数据无效或与查询不符")
@@ -669,6 +722,7 @@ final class PresenceModel: ObservableObject {
             return
         }
         let r = try await api.timeSync(keyId: api.session.keyId, rnd: CryptoUtils.randomNonce(length: 8))
+        guard acceptsSession(r) else { return }
         append("timeSync HTTP \(r.status)")
     }
 
