@@ -8,8 +8,6 @@ enum NativeConfig {
     static let capiHmacKey = "rVfh/n3qz8Cdr3tyWdYeJBo8GlFqOUk8"
     static let capiBase = "https://capi.risingauto.com/"
     static let capiAesKey = "RMR3mP1qR7xL2nVz"
-    static let capiPrivateKey = "e4b3db3f124c45c3981be242"
-    static let acpSalt = "KsVvA65NXW"
     static let authorBase = "https://key.yurui.net.cn/"
     static let authorSecret = "10088edc22298250cb429dc789dbb151a229911772cb636d3da3ceeab8a26deb"
 }

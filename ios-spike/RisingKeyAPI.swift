@@ -9,6 +9,7 @@ final class RisingKeyAPI {
         var tspToken: String = ""
         var vin: String = ""
         var keyId: String = ""
+        var userId: String?
         var tenantCode: String = "R_Tenant"
     }
 
@@ -262,7 +263,7 @@ final class RisingKeyAPI {
         let body = String(data: data, encoding: .utf8) ?? ""
         if let respSign = (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "X-RK-Resp-Sign") {
             let expect = CryptoUtils.rkRespSign(secret: secret, nonce: nonce, body: body)
-            if respSign.lowercased() != expect { return Response(status: status, body: "响应验签失败\n\(body)") }
+            if respSign.lowercased() != expect { return Response(status: status, body: "响应验签失败") }
         }
         return Response(status: status, body: body)
     }

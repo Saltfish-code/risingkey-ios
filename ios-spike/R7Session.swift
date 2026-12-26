@@ -17,7 +17,11 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
     private var geoFirst: Double?
     private var geoEnd: Task<Void, Never>?
 
-    override init() {
+    // Guided screens package their own captures. Keep the manual replay archive separate.
+    private let archiveDiagnostics: Bool
+
+    init(archiveDiagnostics: Bool = true) {
+        self.archiveDiagnostics = archiveDiagnostics
         super.init()
         parking.log = { [weak self] line in
             guard let self else { return }
@@ -501,7 +505,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
     }
 
     func persist() {
-        guard monitored || geoRecorded || !visit.rows.isEmpty else { return }
+        guard archiveDiagnostics, monitored || geoRecorded || !visit.rows.isEmpty else { return }
         saved = report
         UserDefaults.standard.set(saved, forKey: "r7LastReport")
     }
@@ -796,7 +800,11 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
                 start = t
                 checkConnection("进入后台")
                 trackExecution()
-                showActivity(mode.rawValue + " · 后台观察中", validFor: nil)
+                if let guideHint {
+                    showActivity(guideHint, validFor: nil, guideStart: t)
+                } else {
+                    showActivity(mode.rawValue + " · 后台观察中", validFor: nil)
+                }
                 snapshot("进入后台")
             } else if active != nil { finish(interrupted: true) }
         } else if phase == .active {
@@ -846,8 +854,10 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
         note(activityStatus)
     }
 
-    private func showActivity(_ text: String, validFor: TimeInterval? = 100) {
-        let state = KeyPresenceAttributes.ContentState(status: text)
+    var guideHint: String?
+
+    private func showActivity(_ text: String, validFor: TimeInterval? = 100, guideStart: Date? = nil) {
+        let state = KeyPresenceAttributes.ContentState(status: text, guideStart: guideStart)
         Task { [activity] in
             await activity?.update(ActivityContent(state: state, staleDate: validFor.map { Date().addingTimeInterval($0) }))
         }

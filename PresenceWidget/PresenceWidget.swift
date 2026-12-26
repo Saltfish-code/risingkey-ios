@@ -6,29 +6,23 @@ import WidgetKit
 struct PresenceWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: KeyPresenceAttributes.self) { context in
-            HStack(spacing: 14) {
-                Image(systemName: "car.side").font(.title).foregroundStyle(.teal)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("无感验证 · 蓝牙扫描").font(.headline)
-                    Text(context.isStale ? "广播记录已过期" : context.state.status).font(.subheadline)
+            VStack(alignment: .leading, spacing: 8) {
+                Label(context.attributes.mode, systemImage: "car.side")
+                Text(context.state.status).font(.headline)
+                if let start = context.state.guideStart {
+                    Text(timerInterval: start...start.addingTimeInterval(45), countsDown: true)
+                        .font(.title.bold()).monospacedDigit()
                 }
-                Spacer()
-            }
-            .padding()
+            }.padding().activityBackgroundTint(.black).foregroundStyle(.white)
         } dynamicIsland: { context in
             DynamicIsland {
-                DynamicIslandExpandedRegion(.leading) {
-                    Label("无感验证", systemImage: "car.side")
-                }
-                DynamicIslandExpandedRegion(.bottom) {
-                    Text(context.isStale ? "广播记录已过期" : context.state.status)
-                }
+                DynamicIslandExpandedRegion(.center) { Text(context.state.status) }
             } compactLeading: {
                 Image(systemName: "car.side")
             } compactTrailing: {
-                Image(systemName: context.isStale ? "clock" : "antenna.radiowaves.left.and.right")
+                Text("BLE")
             } minimal: {
-                Image(systemName: context.isStale ? "clock" : "car.side")
+                Image(systemName: "car.side")
             }
         }
     }

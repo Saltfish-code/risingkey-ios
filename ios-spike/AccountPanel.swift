@@ -11,7 +11,7 @@ struct AccountPanel: View {
             switch access.stage {
             case .unavailable:
                 DisclosureGroup("未接入官方登录 · 查看官方渠道") {
-                    Text("车主手册网站的登录只供该网站使用，不能给本 App 发放数字钥匙。本页不收集验证码。").font(.footnote)
+                    Text("车主手册网站的登录只供该网站使用，不能给本 App 发放数字钥匙。短信登录与车主授权是独立流程。").font(.footnote)
                     Link("上汽车主手册与官方客服", destination: URL(string: "https://www.roewe.com.cn/manual/")!)
                     Link("飞凡汽车 · App Store", destination: URL(string: "https://apps.apple.com/cn/app/id1539398044")!)
                     Text(question).font(.footnote).textSelection(.enabled)

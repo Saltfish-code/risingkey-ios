@@ -33,12 +33,33 @@ struct LoginReply {
     }
 
     func string(_ field: String) -> String? {
-        guard let value = data[field] as? String,
+        string(field, in: data)
+    }
+
+    private func string(_ field: String, in object: [String: Any]) -> String? {
+        guard let value = object[field] as? String,
+              value.rangeOfCharacter(from: .controlCharacters) == nil,
               !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         return value
     }
 
-    var credential: String? { string("token") ?? string("accessToken") }
+    // Only quick-login fields can fall back to loginData (reverse/llI0.java).
+    private var loginData: [String: Any] {
+        data["loginData"] as? [String: Any] ?? [:]
+    }
+
+    var credential: String? {
+        string("token") ?? string("accessToken")
+            ?? string("token", in: loginData) ?? string("accessToken", in: loginData)
+    }
+
+    var tenantCode: String? {
+        string("tenantCode") ?? string("tenantCode", in: loginData)
+    }
+
+    var userId: String? {
+        string("userId") ?? string("userId", in: loginData)
+    }
 
     var sent: Bool {
         let flag = data["isSend"]

@@ -2,21 +2,16 @@ import SwiftUI
 import UIKit
 
 struct R7View: View {
-    @Environment(\.scenePhase) private var phase
-    @StateObject private var session = R7Session()
+    @ObservedObject var session: R7Session
     @Environment(\.openURL) private var openURL
     @State private var clear = false
     @State private var showNames = false
-    @Binding var advanced: Bool
+
 
     var body: some View {
         NavigationStack {
             Form {
                 if session.watch == nil { roadPanel }
-                if !session.running {
-                    AccountPanel(access: session.ownerAccess)
-                    HomeCheck(owner: session.ownerAvailable, provider: session.providerInstalled)
-                }
                 if !session.preparing && session.active == nil && session.visit.rows.last?.road != nil { results }
                 Section {
                     Text("手动观察与标定").font(.headline)
@@ -44,20 +39,9 @@ struct R7View: View {
                 if session.running || session.hasProfile { WatchPanel(session: session) }
                 }
                 if session.visit.rows.last?.road == nil { results }
-                if !session.running {
-                    Section {
-                        Button("高级验证（单独使用）") { advanced = true }
-                    } footer: {
-                        Text("首次测试不需要进入。高级模式包含未验证的手动报文入口。")
-                    }
-                }
             }
-            .navigationTitle("蓝牙共存测试")
+            .navigationTitle("蓝牙工具与诊断")
             .navigationBarTitleDisplayMode(.inline)
-            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
-                session.comingBack()
-            }
-            .onChange(of: phase) { _, value in session.phase(value) }
         }
     }
 
@@ -116,7 +100,7 @@ struct R7View: View {
             Picker("状态", selection: $session.mode) {
                 ForEach(KeyMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }.pickerStyle(.segmented)
-            Text("环境和携带方式在首页顶部设置").font(.caption)
+            Text("环境和携带方式在本页顶部设置").font(.caption)
             Text("B 组仅在官方 App 可临时断开时测。不要解绑、删钥匙或关闭手机蓝牙。").font(.caption)
             if !session.visit.skipped { Button("无法临时断开，跳过 B") { session.skipB() } }
         }.disabled(session.active != nil)
@@ -206,9 +190,9 @@ struct R7View: View {
                 ShareLink(item: session.saved) { Text("分享上次自动保存的报告") }
             }
             Text("仅本机保留最近一次报告。切换官方 App 时不要上划退出本应用。").font(.caption)
-            Button("清空全部报告和配置", role: .destructive) { clear = true }
+            Button("清空工具报告和配置", role: .destructive) { clear = true }
                 .disabled(session.active != nil)
-                .confirmationDialog("确认清空报告、本机配置和停车点？", isPresented: $clear) {
+                .confirmationDialog("确认清空工具报告、本机配置和停车点？引导副本请在实测页单独清除。", isPresented: $clear) {
                     Button("确认清空", role: .destructive) { session.reset() }
                 }
         }

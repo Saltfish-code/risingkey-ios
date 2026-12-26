@@ -11,104 +11,31 @@ final class KeySession: IccdSessionKeyProvider {
 
 @main
 struct KeyPresenceApp: App {
-    @State private var advanced = false
-
     var body: some Scene {
         WindowGroup {
-            if advanced {
-                AdvancedView(advanced: $advanced)
-            } else {
-                GarageRoot(advanced: $advanced)
-            }
+            GarageRoot().preferredColorScheme(.dark).tint(Design.accent)
         }
     }
 }
 
 struct AdvancedView: View {
-    @Binding var advanced: Bool
-    @Environment(\.scenePhase) private var phase
-    @StateObject private var model = PresenceModel()
+    @ObservedObject var model: PresenceModel
+    let accountOnly: Bool
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    Button("返回蓝牙共存测试") {
-                        if model.running { model.toggle() }
-                        advanced = false
-                    }
-                    Text("无感验证 0.15")
-                        .font(.title2.bold())
-
-                    DisclosureGroup("账号与接口（扫描无需登录）") {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("验证码由本 App 申请，短信将发送至你的手机。").font(.footnote)
-                            HStack {
-                                TextField("手机号", text: $model.phone)
-                                    .textFieldStyle(.roundedBorder)
-                                    .keyboardType(.phonePad)
-                                    .textContentType(.telephoneNumber)
-                                    .privacySensitive()
-                                    .disabled(model.busy)
-                                Button(model.secondsLeft > 0 ? "\(model.secondsLeft) 秒后重发" : "获取验证码") {
-                                    model.requestCaptcha()
-                                }
-                                .buttonStyle(.bordered)
-                                .disabled(model.busy || model.secondsLeft > 0)
-                            }
-                            .sheet(isPresented: $model.showCaptcha) {
-                                NavigationStack {
-                                    CaptchaView(onValidate: model.sendCode, onError: model.codeError)
-                                        .navigationTitle("安全滑块验证")
-                                        .navigationBarTitleDisplayMode(.inline)
-                                        .toolbar { Button("取消") { model.showCaptcha = false } }
-                                }
-                            }
-                            if !model.codeStatus.isEmpty {
-                                Text(model.codeStatus).font(.footnote)
-                            }
-                            SecureField("短信验证码", text: $model.vcode)
-                                .textContentType(.oneTimeCode)
-                                .privacySensitive()
-                                .textFieldStyle(.roundedBorder)
-                                .keyboardType(.numberPad)
-                            TextField("VIN（17 位）", text: $model.vin)
-                                .textFieldStyle(.roundedBorder)
-                                .autocorrectionDisabled()
-                                .textInputAutocapitalization(.characters)
-                        }
-                        .disabled(model.busy)
-
-                        VStack(spacing: 8) {
-                            HStack(spacing: 8) {
-                                Button("短信登录") { model.run { try await model.login() } }
-                                    .disabled(!model.stage.canLogin(code: model.vcode))
-                                Button("token 交换") { model.run { _ = try await model.exchange() } }
-                                    .disabled(model.stage != .awaitingExchange)
-                                Button("获取车辆") { model.run { _ = try await model.fetchVehicles() } }
-                                    .disabled(model.stage != .ready)
-                            }
-                            HStack(spacing: 8) {
-                                Button("白盒初始化") { model.run { try await model.whiteBoxInit() } }
-                                    .disabled(model.stage != .ready)
-                                Button("查询钥匙") { model.run { try await model.queryKey() } }
-                                    .disabled(model.stage != .ready || model.normalizedVIN.count != 17)
-                                Button("下载钥匙") { model.run { try await model.downloadKey() } }
-                                    .disabled(!model.hasKeyID)
-                            }
-                            HStack(spacing: 8) {
-                                Button("时间同步") { model.run { try await model.timeSync() } }
-                                    .disabled(!model.hasKeyID)
-                                Button("重置设备号") { model.confirmReset = true }
-                            }
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled(model.busy)
-                        .confirmationDialog("重置设备号将清除本次登录状态", isPresented: $model.confirmReset) {
-                            Button("确认重置", role: .destructive) { model.resetDevice() }
-                        }
-                        .padding(.vertical, 4)
-                    }
-
+        ScrollView {
+            VStack(alignment: .leading, spacing: Design.gap) {
+                Button("完成") {
+                    if model.running { model.toggle() }
+                    dismiss()
+                }.frame(minHeight: 44).disabled(model.busy)
+                if accountOnly {
+                    Text("短信登录").font(.largeTitle.bold())
+                    Text("服务待验证 · 登录不代表获得车辆控制权")
+                }
+                account
+                if !accountOnly {
                     GroupBox("后台蓝牙") {
                         TextField("广播名后 12 位，留空浏览", text: $model.suffix)
                             .textFieldStyle(.roundedBorder)
@@ -166,11 +93,88 @@ struct AdvancedView: View {
                         }
                     }
                 }
-                .padding()
+            }.padding(Design.gap)
+        }
+        .scrollDismissesKeyboard(.immediately)
+        .onAppear { if !accountOnly { model.restoreOnce() } }
+        .interactiveDismissDisabled(model.running || model.busy)
+        .background(Design.background)
+    }
+
+    private var account: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("验证码由本 App 申请，短信将发送至你的手机。").font(.footnote)
+                VStack(alignment: .leading, spacing: 10) {
+                    TextField("手机号", text: $model.phone)
+                        .textFieldStyle(.roundedBorder)
+                        .keyboardType(.phonePad)
+                        .textContentType(.telephoneNumber)
+                        .privacySensitive()
+                        .disabled(model.busy)
+                    Button(model.secondsLeft > 0 ? "\(model.secondsLeft) 秒后重发" : "获取验证码") {
+                        model.requestCaptcha()
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(model.busy || model.secondsLeft > 0)
+                }
+                .sheet(isPresented: $model.showCaptcha) {
+                    NavigationStack {
+                        CaptchaView(onValidate: model.sendCode, onError: model.codeError)
+                            .navigationTitle("安全滑块验证")
+                            .navigationBarTitleDisplayMode(.inline)
+                            .toolbar { Button("取消") { model.showCaptcha = false } }
+                    }
+                }
+                if !model.codeStatus.isEmpty {
+                    Text(model.codeStatus).font(.footnote)
+                }
+                SecureField("短信验证码", text: $model.vcode)
+                    .textContentType(.oneTimeCode)
+                    .privacySensitive()
+                    .textFieldStyle(.roundedBorder)
+                    .keyboardType(.numberPad)
             }
-            .scrollDismissesKeyboard(.immediately)
-            .onAppear { model.restoreOnce() }
-            .onChange(of: phase) { _, value in model.recordPhase(value) }
+            .disabled(model.busy)
+
+            VStack(alignment: .leading, spacing: 8) {
+                Button("短信登录") {
+                    model.run { try await model.login() }
+                }.disabled(!model.stage.canLogin(code: model.vcode))
+                if model.stage == .awaitingExchange {
+                    Button("重试凭证交换") { model.run { _ = try await model.exchange() } }
+                }
+                if !accountOnly {
+                    TextField("VIN（17 位）", text: $model.vin)
+                        .privacySensitive()
+                        .textFieldStyle(.roundedBorder)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.characters)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 125))]) {
+                        Button("获取车辆") { model.run { _ = try await model.fetchVehicles() } }
+                            .disabled(model.stage != .ready)
+                        Button("白盒初始化") { model.run { try await model.whiteBoxInit() } }
+                            .disabled(model.stage != .ready)
+                        Button("查询钥匙") { model.run { try await model.queryKey() } }
+                            .disabled(model.stage != .ready || model.normalizedVIN.count != 17)
+                        Button("下载钥匙") { model.run { try await model.downloadKey() } }
+                            .disabled(!model.hasKeyID)
+                        Button("时间同步") { model.run { try await model.timeSync() } }
+                            .disabled(!model.hasKeyID)
+                        Button("重置设备号") { model.confirmReset = true }
+                    }
+                }
+            }
+            .buttonStyle(.bordered)
+            .disabled(model.busy)
+            .confirmationDialog("重置设备号将清除本次登录状态", isPresented: $model.confirmReset) {
+                Button("确认重置", role: .destructive) { model.resetDevice() }
+            }
+            .padding(.vertical, 4)
+            if model.busy { ProgressView("正在请求，请稍候") }
+            if model.stage == .ready { Text("已取得交换凭证 · 车辆授权待验证") }
+            if !accountOnly, let latest = model.logs.first { Text(latest).font(.footnote) }
+        }.panel().controlSize(.large)
     }
 }
 
@@ -487,6 +491,7 @@ final class PresenceModel: ObservableObject {
             } catch let error as IccdError {
                 append(error.localizedDescription)
             } catch {
+                if stage == .codeSent || stage == .awaitingExchange { codeStatus = "请求失败，请检查网络后重试" }
                 append("失败: 错误码 \((error as NSError).code)")
             }
         }
@@ -504,7 +509,12 @@ final class PresenceModel: ObservableObject {
         clearHandshake()
     }
 
+    private var countdown: Task<Void, Never>?
+
     private func clearLogin() {
+        countdown?.cancel()
+        countdown = nil
+        secondsLeft = 0
         clearKey()
         stage = .idle
         vcode = ""
@@ -559,10 +569,12 @@ final class PresenceModel: ObservableObject {
 
     private func startCountdown() {
         let end = Date().addingTimeInterval(60)
+        countdown?.cancel()
         secondsLeft = 60
-        Task { [weak self] in
-            while let self, self.secondsLeft > 0 {
-                try? await Task.sleep(for: .seconds(1))
+        countdown = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                guard !Task.isCancelled, let self, self.secondsLeft > 0 else { return }
                 self.secondsLeft = LoginStage.remaining(end.timeIntervalSinceNow)
             }
         }
@@ -574,10 +586,12 @@ final class PresenceModel: ObservableObject {
         let r = try await api.quickLogin(phone: phone, vcode: vcode)
         append("短信登录 HTTP \(r.status)")
         guard let reply = r.reply, let token = reply.credential else {
+            codeStatus = "登录失败，请核对验证码后重试"
             return append("登录失败，未取得登录凭证")
         }
         api.session.tspToken = token
-        if let tenant = reply.string("tenantCode") { api.session.tenantCode = tenant }
+        api.session.userId = reply.userId
+        if let tenant = reply.tenantCode { api.session.tenantCode = tenant }
         stage = .awaitingExchange
         codeStatus = ""
         try await exchange()
@@ -595,9 +609,11 @@ final class PresenceModel: ObservableObject {
         if let swapToken = swap.reply?.string("swapToken") {
             api.session.tspToken = swapToken
             stage = .ready
+            codeStatus = ""
             append("凭证交换成功")
         } else {
-            append("未取得交换凭证，可点「token 交换」重试")
+            codeStatus = "未取得交换凭证，请重试凭证交换"
+            append(codeStatus)
         }
     }
 

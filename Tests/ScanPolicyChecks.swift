@@ -368,6 +368,10 @@ do {
     precondition(reply("invalid") == nil)
     precondition(reply(#"{"token":" ","accessToken":"fallback"}"#)?.credential == "fallback")
     precondition(reply(#"{"token":"first","accessToken":"second"}"#)?.credential == "first")
+    precondition(reply(#"{"loginData":{"token":"nested"}}"#)?.credential == "nested")
+    precondition(reply(#"{"loginData":{"token":" ","accessToken":"alternate"}}"#)?.credential == "alternate")
+    precondition(reply(#"{"loginData":{"token":"nested"},"token":"direct"}"#)?.credential == "direct")
+    precondition(reply(#"{"loginData":{"token":" "}}"#)?.credential == nil)
     precondition(reply(#"{"swapToken":""}"#)?.string("swapToken") == nil)
     precondition(reply(#""{\"keyId\":\"a\"}""#)?.string("keyId") == "a")
     let payload = #"{"kr":{"keyId":"a","vin":"V"},"ks":"00000000000000000000000000000000","krHex":"ab"}"#

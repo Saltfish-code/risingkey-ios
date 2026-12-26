@@ -62,7 +62,7 @@ struct HomeCheck: View {
                 "计步 · " + (CMPedometer.isStepCountingAvailable() ? steps : "本机不可用"),
                 "实时活动 · " + (ActivityAuthorizationInfo().areActivitiesEnabled ? "允许" : "关闭"),
                 "低电量模式 · " + (ProcessInfo.processInfo.isLowPowerModeEnabled ? "开启" : "关闭"),
-                "授权登录与短信 · " + (owner ? "已配置，待验证" : "缺服务"),
+                "车主授权服务 · " + (owner ? "已配置，待验证" : "缺服务"),
                 "数字钥匙 · " + (provider ? "已配置，待验证" : "缺服务"),
                 "没有读取车锁状态，不能据此确认落锁。"].joined(separator: "\n")
     }

@@ -1,0 +1,67 @@
+#!/bin/bash
+set -eu
+workflow=.github/workflows/build-ios.yml
+grep -q '^  issues: write$' "$workflow"
+awk '
+  /- name: Upload IPA/ { upload = NR }
+  /- name: Report build success/ { report = NR }
+  /if: success\(\)/ && report { success = NR }
+  END { exit !(upload && report > upload && success > report) }
+' "$workflow"
+grep -q 'if: failure()' "$workflow"
+grep -q 'iOS build errors (run ' "$workflow"
+grep -q 'iOS build succeeded (run .*GITHUB_RUN_ID' "$workflow"
+grep -q 'Commit .*GITHUB_SHA' "$workflow"
+grep -q 'actions/runs/.*GITHUB_RUN_ID' "$workflow"
+
+# Exercise the actual workflow shell with an offline gh stub.
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+sed -n '/- name: Report build success/,$p' "$workflow" > "$tmp/step"
+grep -q 'continue-on-error: true' "$tmp/step"
+sed '1,/run: |/d; s/^          //' "$tmp/step" > "$tmp/report"
+export PATH="$tmp:$PATH" GITHUB_STEP_SUMMARY="$tmp/summary" calls="$tmp/calls"
+export GITHUB_REPOSITORY=test/app GITHUB_SERVER_URL=https://example.invalid
+export GITHUB_RUN_ID=42 GITHUB_RUN_ATTEMPT=2 GITHUB_SHA=abc
+cat > "$tmp/gh" <<'STUB'
+#!/bin/bash
+set -eu
+echo "$*" >> "$calls"
+case "$1 $2" in
+  "issue create")
+    [[ $failure != create ]] || exit 1
+    echo "https://example.invalid/test/app/issues/50" ;;
+  "api --paginate")
+    [[ $failure != list ]] || exit 1
+    [[ $4 == --jq ]]
+    jq -r 'map({title:"iOS build succeeded (run 1)",user:{login:"github-actions[bot]"}} + .) | '"$5" <<'JSON'
+[{"number":1},{"number":2,"title":"iOS build errors (run 1)"},
+ {"number":3,"user":{"login":"person"}},{"number":4,"pull_request":{}},
+ {"number":5,"title":"iOS build succeeded (run 1) extra"},
+ {"number":6},{"number":50},{"number":51}]
+JSON
+    ;;
+  "issue close") [[ $failure != close || $3 != 1 ]] ;;
+  *) exit 1 ;;
+esac
+STUB
+chmod +x "$tmp/gh"
+for failure in none create list close; do
+  export failure
+  : > "$calls"
+  : > "$GITHUB_STEP_SUMMARY"
+  bash -eo pipefail "$tmp/report" > "$tmp/output"
+  grep -q 'Commit abc .*runs/42/attempts/2' "$GITHUB_STEP_SUMMARY"
+  grep -q 'issue create --title iOS build succeeded (run 42) --body Commit abc .*runs/42/attempts/2' "$calls"
+  if [[ $failure == none ]]; then
+    ! grep -q '::warning::' "$tmp/output" || exit 1
+  else
+    grep -q '^::warning::' "$tmp/output"
+  fi
+  case $failure in
+    none|close)
+      [[ $(grep '^issue close' "$calls") == $'issue close 1\nissue close 6' ]] ;;
+    create|list)
+      if grep -q '^issue close' "$calls"; then exit 1; fi ;;
+  esac
+done

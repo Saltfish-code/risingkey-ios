@@ -20,15 +20,15 @@ struct LocalControls: View {
         NavigationStack {
             Form {
                 Section("门锁与寻车") {
-                    Picker("车门", selection: $locked) {
-                        Text("上锁").tag(true)
-                        Text("解锁").tag(false)
-                    }.pickerStyle(.segmented)
-                    Toggle("寻车", isOn: $finding)
-                    Toggle("后备箱开启", isOn: $trunk)
+                    HStack(spacing: Design.gap) {
+                        preview("上锁", "lock.fill", selected: locked) { locked = true }
+                        preview("解锁", "lock.open.fill", selected: !locked) { locked = false }
+                    }
+                    Toggle(isOn: $finding) { Label("寻车", systemImage: "speaker.wave.2") }
+                    Toggle(isOn: $trunk) { Label("后备箱开启", systemImage: "car.side.rear.open") }
                 }
                 Section("空调") {
-                    Toggle("开启空调", isOn: $climate)
+                    Toggle(isOn: $climate) { Label("开启空调", systemImage: "fan") }
                     Stepper("目标温度 \(temperature)℃", value: $temperature, in: 16...30).disabled(!climate)
                     Toggle("后窗除霜", isOn: $defrost)
                 }
@@ -39,7 +39,9 @@ struct LocalControls: View {
                 Section("车窗") {
                     HStack {
                         ForEach(positions.indices, id: \.self) { index in
-                            Button("全部" + positions[index]) { windows = Array(repeating: index, count: 4) }
+                            Button { windows = Array(repeating: index, count: 4) } label: {
+                                Text("全部" + positions[index]).frame(maxWidth: .infinity, minHeight: 44)
+                            }
                         }
                     }.buttonStyle(.borderless)
                     ForEach(sides.indices, id: \.self) { side in
@@ -49,20 +51,34 @@ struct LocalControls: View {
                     }
                 }
                 Section("充电") {
-                    Toggle("开始充电", isOn: $charging)
+                    Toggle(isOn: $charging) { Label("开始充电", systemImage: "bolt") }
                     Stepper("目标电量 \(limit)%", value: $limit, in: 50...100, step: 5)
                 }
                 Button("重置预览") {
                     locked = true; finding = false; trunk = false; climate = false; temperature = 24
                     defrost = false; windows = [0,0,0,0]; driver = 0; passenger = 0; charging = false; limit = 80
                 }
-            }.navigationTitle("车控预览")
+            }.scrollContentBackground(.hidden).background(Design.background)
+            .navigationTitle("车控预览")
             .safeAreaInset(edge: .top) {
-                Label("仅本地预览 · 不发送任何指令", systemImage: "eye")
+                Label("未接通 · 仅本地预览，不发送指令", systemImage: "eye")
                     .font(.subheadline.bold()).frame(maxWidth: .infinity).padding(10).background(.thinMaterial)
             }
         }
     }
+    private func preview(_ title: String, _ icon: String, selected: Bool,
+                         action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack {
+                Image(systemName: icon).font(.title2)
+                Text(title)
+            }.frame(maxWidth: .infinity, minHeight: 84)
+                .foregroundStyle(selected ? Design.background : Design.accent)
+                .background(selected ? Design.accent : Design.panel,
+                            in: RoundedRectangle(cornerRadius: Design.radius))
+        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
     private func seat(_ title: String, _ value: Binding<Int>) -> some View {
         Picker(title, selection: value) {
             Text("关闭").tag(0)
