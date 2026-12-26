@@ -25,7 +25,7 @@ targets:
           export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
           test -s ios-spike/ScanPolicy.swift
           test -s Tests/ScanPolicyChecks.swift
-          cat ios-spike/ScanPolicy.swift ios-spike/SignalSample.swift ios-spike/Approach.swift ios-spike/Coexistence.swift ios-spike/Watch.swift ios-spike/ParkingPolicy.swift Tests/ScanPolicyChecks.swift | xcrun --sdk macosx swift -
+          cat ios-spike/ScanPolicy.swift ios-spike/SignalSample.swift ios-spike/Approach.swift ios-spike/RoadTrial.swift ios-spike/Coexistence.swift ios-spike/Watch.swift ios-spike/ParkingPolicy.swift Tests/ScanPolicyChecks.swift | xcrun --sdk macosx swift -
         basedOnDependencyAnalysis: false
     dependencies:
       - target: PresenceWidget
@@ -39,8 +39,8 @@ targets:
         CFBundleName: KeyPresence
         CFBundleDisplayName: 无感验证
         CFBundleIdentifier: com.risingkey.presence
-        CFBundleShortVersionString: "0.11"
-        CFBundleVersion: "12"
+        CFBundleShortVersionString: "0.12"
+        CFBundleVersion: "13"
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
@@ -51,6 +51,7 @@ targets:
         UIBackgroundModes: [bluetooth-central, location]
         NSLocationWhenInUseUsageDescription: 由你选择保存当前停车点或对照步行定位与蓝牙信号。坐标不写入报告。
         NSLocationAlwaysAndWhenInUseUsageDescription: 启用停车围栏后，锁屏进入停车区域时尝试恢复蓝牙扫描。可随时停止并删除停车点。
+        NSMotionUsageDescription: 经你允许，仅统计本轮锁屏期间的步数、步行路程及运动状态，用于对照车辆蓝牙信号。
         NSBluetoothAlwaysUsageDescription: 用于发现车辆蓝牙信号并验证后台连接
         NSSupportsLiveActivities: true
   PresenceWidget:
@@ -68,7 +69,7 @@ targets:
       path: PresenceWidget/Info.plist
       properties:
         CFBundleDisplayName: 无感验证
-        CFBundleShortVersionString: "0.11"
-        CFBundleVersion: "12"
+        CFBundleShortVersionString: "0.12"
+        CFBundleVersion: "13"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension

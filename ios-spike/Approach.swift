@@ -5,13 +5,17 @@ struct SignalBand: Codable, Equatable {
     let enter: Double
     let leave: Double
 
+    init(nearMedian: Double, middleMedian: Double) {
+        enter = middleMedian + (nearMedian - middleMedian) * 0.65
+        leave = middleMedian + (nearMedian - middleMedian) * 0.20
+    }
+
     init?(_ samples: [String: SignalSample]) {
         let readings = SignalSample.positions.map { samples[$0]?.median }
         guard let near = readings[0], let middle = readings[1],
               near - middle >= 6 else { return nil }
         if let far = readings[2], far >= middle { return nil }
-        enter = middle + (near - middle) * 0.65
-        leave = middle + (near - middle) * 0.20
+        self.init(nearMedian: near, middleMedian: middle)
     }
 
     var summary: String {

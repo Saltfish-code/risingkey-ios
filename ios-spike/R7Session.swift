@@ -1,4 +1,5 @@
 import UIKit
+import CoreMotion
 import SwiftUI
 import CoreBluetooth
 import ActivityKit
@@ -97,7 +98,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
 
     @Published var visit = Visit()
     @Published var running = false
-    @Published var status = "请先在飞凡汽车中查看蓝牙钥匙状态"
+    @Published var status = "先开始观察，首次使用请在本机确认目标"
     @Published var activityStatus = "未启动"
     @Published var active: Trial?
     @Published var remaining = 0
@@ -122,6 +123,99 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
     @Published private(set) var serviceCount = 0
     private var serviceRefresh = Date.distantPast
 
+    private let steps = CMPedometer()
+    private let activityHistory = CMMotionActivityManager()
+    @Published var movement = false
+    @Published var motionHint = "可选。步行路程不等于离车距离"
+    @Published var remembered = UserDefaults.standard.string(forKey: "road.target") != nil
+    private var lastConnected: Bool?
+    var autoRunning: Bool { current?.road != nil }
+
+    func rememberTarget() {
+        guard let id = visit.target, active == nil else { return }
+        UserDefaults.standard.set(id.uuidString, forKey: "road.target")
+        remembered = true
+    }
+
+    func forgetTarget() {
+        UserDefaults.standard.removeObject(forKey: "road.target")
+        remembered = false
+        select(nil)
+    }
+
+    func allowMotion() {
+        guard CMPedometer.isStepCountingAvailable() else { motionHint = "本机不支持计步"; return }
+        let end = Date()
+        steps.queryPedometerData(from: end.addingTimeInterval(-1), to: end) { [weak self] _, _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.movement = CMPedometer.authorizationStatus() == .authorized
+                self.motionHint = self.movement ? "本次将查询步数和运动状态" : "运动未授权，仍可测蓝牙"
+            }
+        }
+    }
+
+    func runRoad() {
+        guard ready, active == nil, engine == nil, !background, let id = visit.target else { return }
+        let local = visit.thresholds(mode)
+        let filter = !recentServices().isEmpty
+        lastConnected = nil
+        begin(.screen, filtered: filter)
+        guard active == .screen else { return }
+        current?.road = RoadTrial(target: id, band: local ?? RoadTrial.garageBand(), calibrated: local != nil)
+        if movement { current?.road?.steps = "计步等待返回" }
+        note(filter ? "自动实测 · 目标广播服务过滤" : "自动实测 · 目标近期无服务，使用全量")
+        checkConnection("锁前")
+    }
+
+    private func checkConnection(_ label: String, force: Bool = true) {
+        guard let id = current?.road?.target, let manager, manager.state == .poweredOn,
+              let services = scanServices, !services.isEmpty else { return }
+        let found = manager.retrieveConnectedPeripherals(withServices: services).contains { $0.identifier == id }
+        if force || lastConnected != found {
+            current?.road?.system.append(label + (found ? " 可见" : " 未见"))
+        }
+        lastConnected = found
+    }
+
+    private func attachMotion(_ id: UUID, _ line: String, activity: Bool = false) {
+        if current?.road?.id == id {
+            if activity { current?.road?.motion = line } else { current?.road?.steps = line }
+        } else if let i = visit.rows.firstIndex(where: { $0.road?.id == id }) {
+            if activity { visit.rows[i].road?.motion = line } else { visit.rows[i].road?.steps = line }
+            persist()
+        }
+    }
+
+    private func motionSummary() {
+        guard movement, let id = current?.road?.id, let start, let returnTime else { return }
+        let end = min(returnTime, start.addingTimeInterval(Double(Capture.lockLimit)))
+        guard end > start else { return }
+        current?.road?.steps = "暂无计步结果"
+        steps.queryPedometerData(from: start, to: end) { [weak self] data, _ in
+            var result = "计步不可用"
+            if let data {
+                result = "累计 \(data.numberOfSteps.intValue) 步"
+                if let d = data.distance { result += " · 步行约 \(d.intValue) 米（非离车距离）" }
+            }
+            let line = result
+            Task { @MainActor in self?.attachMotion(id, line) }
+        }
+        guard CMMotionActivityManager.isActivityAvailable() else { return }
+        activityHistory.queryActivityStarting(from: start, to: end, to: .main) { [weak self] items, _ in
+            var events: [String] = []
+            var prior = ""
+            for item in items ?? [] {
+                let state = item.walking ? "步行" : (item.stationary ? "静止" : "其他或未知")
+                if prior == state { continue }
+                prior = state
+                events.append("+\(max(0, Int(item.startDate.timeIntervalSince(start))))s " + state)
+            }
+            let line = events.isEmpty ? "运动状态无记录" : "系统估计 " + events.joined(separator: "，")
+            Task { @MainActor in self?.attachMotion(id, line, activity: true) }
+        }
+    }
+
     private func recentServices() -> [CBUUID] {
         let cutoff = Date().addingTimeInterval(-60)
         var fresh = Set<CBUUID>()
@@ -142,6 +236,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
                 let delta = Date().timeIntervalSince(start)
                 if delta >= Double(Capture.lockLimit) { return }
                 self.current?.markExecution(delta)
+                self.checkConnection("+\(Int(delta))s", force: false)
             }
         }
     }
@@ -300,7 +395,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
 
     @Published private(set) var monitored = false
     var report: String {
-        var output = ["飞凡 R7 2024 · 0.11 · iOS " + UIDevice.current.systemVersion,
+        var output = ["飞凡 R7 2024 · 0.12 · iOS " + UIDevice.current.systemVersion,
                       began.formatted() + " · 官方状态由用户标记",
                       visit.comparison, "逐秒首个有效 RSSI，– 为缺失"]
         let sdk = Bundle.main.object(forInfoDictionaryKey: "DTSDKName") as? String ?? "未提供"
@@ -309,9 +404,10 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
             output.append(mode.rawValue + " · " + visit.quality(mode) + " · " + visit.replay(mode))
         }
         for row in visit.rows {
-            output.append(row.summary(visit.target))
+            output.append(row.summary(row.road?.target ?? visit.target))
+            if let road = row.road { output.append(road.report(row)) }
             if row.trial == .screen { output.append(row.diagnostic) }
-            let line = row.series(visit.target)
+            let line = row.road == nil ? row.series(visit.target) : ""
             if !line.isEmpty { output.append(line) }
         }
         if let engine { output.append(engine.summary(at: now)) }
@@ -332,6 +428,8 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
     func reset() {
         stop()
         forgetWatch()
+        UserDefaults.standard.removeObject(forKey: "road.target")
+        remembered = false
         parking.erase()
         geoEvent = ""
         geoRecorded = false
@@ -366,6 +464,10 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
     func scan() {
         guard !running else { return }
         if visit.rows.isEmpty && !geoRecorded { began = Date() }
+        if visit.target == nil, let raw = UserDefaults.standard.string(forKey: "road.target"), let id = UUID(uuidString: raw) {
+            visit.target = id
+            label = "本机已记住的目标"
+        }
         running = true
         status = "等待蓝牙授权"
         if manager == nil { manager = CBCentralManager(delegate: self, queue: .main) }
@@ -450,11 +552,13 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
         }
         if active == .screen {
             if let returned = returnTime {
-                if now.timeIntervalSince(returned) < 6 { current?.after += 1 }
+                if now.timeIntervalSince(returned) < 6 { current?.after += 1
+                    if current?.road?.target == id { current?.road?.after += 1 } }
                 return
             }
             if start == nil {
-                if let preflight, now.timeIntervalSince(preflight) < 6 { current?.before += 1 }
+                if let preflight, now.timeIntervalSince(preflight) < 6 { current?.before += 1
+                    if current?.road?.target == id { current?.road?.baseline += 1 } }
                 return
             }
         }
@@ -497,6 +601,9 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
                 let count = self.current?.before ?? 0
                 self.status = "锁前 6 秒收到 \(count) 次"
                 self.lockHint = count == 0 ? "前台无回调，请检查蓝牙后重试" : "现在锁屏。室内等 2 分钟，车旁往返约 45 秒。"
+                if let road = self.current?.road {
+                    self.lockHint = road.baseline == 0 ? "锁前未见目标，建议靠近核对或中断重试" : "现在锁屏，正常走远再返回。无需计时"
+                }
                 self.showActivity("待锁屏 · 若询问请允许", validFor: 240)
             }
             return
@@ -539,7 +646,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
         visit.rows.append(row)
         if visit.rows.count > 32 { visit.rows.removeFirst() }
         candidates = seen
-        status = row.summary(visit.target)
+        status = row.road?.verdict(row) ?? row.summary(visit.target)
         showActivity("已记录 · " + row.trial.rawValue)
         persist()
     }
@@ -547,6 +654,8 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
     func comingBack() {
         guard running, active == .screen, start != nil, returnTime == nil else { return }
         returnTime = Date()
+        checkConnection("返回")
+        motionSummary()
         if current?.paired == true { parking.stopWalk() }
         pulseTask?.cancel()
         snapshot("即将回到前台")
@@ -564,6 +673,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
                 let t = Date()
                 current?.secondsBefore = min(6, max(0, Int(t.timeIntervalSince(preflight ?? t))))
                 start = t
+                checkConnection("进入后台")
                 trackExecution()
                 showActivity(mode.rawValue + " · 后台观察中", validFor: nil)
                 snapshot("进入后台")

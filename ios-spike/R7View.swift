@@ -12,8 +12,8 @@ struct R7View: View {
         NavigationStack {
             Form {
                 Section {
-                    Text("2024 款飞凡 R7 · 无感验证 0.11").font(.headline)
-                    Text("只观察广播，不登录、不连接车辆。先在飞凡汽车查看蓝牙钥匙状态，返回后手动选组。").font(.subheadline)
+                    Text("2024 款飞凡 R7 · 无感验证 0.12").font(.headline)
+                    Text("只观察广播，不登录、不连接车辆。官方钥匙状态无法核实时保留「状态不明」。").font(.subheadline)
                     Button(session.running ? "停止观察" : "开始观察") {
                         if session.running { session.stop() } else { session.scan() }
                     }.buttonStyle(.borderedProminent)
@@ -25,8 +25,9 @@ struct R7View: View {
                         }
                     }
                 }
+                if session.running && session.watch == nil { roadPanel }
                 ParkingPanel(session: session, parking: session.parking)
-                if session.running && session.watch == nil {
+                if session.running && session.watch == nil && !session.autoRunning {
                     options
                     capture
                     names
@@ -47,6 +48,35 @@ struct R7View: View {
                 session.comingBack()
             }
             .onChange(of: phase) { _, value in session.phase(value) }
+        }
+    }
+
+    private var roadPanel: some View {
+        Section("一键实测 · 只模拟，不开关车门") {
+            if session.autoRunning {
+                Text(session.lockHint).font(.headline)
+                Button("中断并保存") { session.finish(interrupted: true) }
+            } else if session.active == nil {
+                if session.visit.target == nil {
+                    Text("首次请到下方第 3 项，按你认识的广播名确认车辆。")
+                } else {
+                    Text("目标 · " + session.label)
+                    if session.remembered {
+                        Button("忘记已存目标并取消选择") { session.forgetTarget() }
+                    }
+                    Button("记住当前目标（仅存本机蓝牙标识）") { session.rememberTarget() }
+                    if session.movement {
+                        Button("关闭本次运动记录") { session.movement = false; session.motionHint = "运动记录已关闭" }
+                    } else {
+                        Button("允许本次记录步数和运动状态") { session.allowMotion() }
+                    }
+                    Text(session.motionHint).font(.caption)
+                    Text(session.serviceCount > 0 ? "将优先用目标服务扫描" : "近期未见目标服务，将用全量扫描")
+                    Button("开始自动实测") { session.runRoad() }
+                        .buttonStyle(.borderedProminent).disabled(!session.ready)
+                    Text("从车旁开始。提示后锁屏，走远再返回，回到本页等 6 秒。最多记录后台前 5 分钟。").font(.footnote)
+                }
+            }
         }
     }
 
@@ -116,6 +146,10 @@ struct R7View: View {
 
     private var results: some View {
         Section("4 · 现场核对与导出") {
+            if let row = session.visit.rows.last, let road = row.road {
+                Text("自动实测 · 单独统计").font(.headline)
+                Text(road.report(row)).font(.footnote)
+            }
             Text(session.visit.comparison)
             ForEach(KeyMode.allCases, id: \.self) { mode in
                 if session.visit.rows.contains(where: { $0.mode == mode }) {
@@ -126,7 +160,7 @@ struct R7View: View {
             if !session.visit.rows.isEmpty || session.monitored || session.geoRecorded {
                 DisclosureGroup("全部记录（\(session.visit.rows.count)）") {
                     ForEach(Array(session.visit.rows.enumerated()), id: \.offset) { entry in
-                        Text((entry.element.paired ? "步行定位 · " : (entry.element.filtered ? "服务对照 · " : "")) + entry.element.summary(session.visit.target)).font(.caption)
+                        Text((entry.element.paired ? "步行定位 · " : (entry.element.filtered ? "服务对照 · " : "")) + entry.element.summary(entry.element.road?.target ?? session.visit.target)).font(.caption)
                     }
                 }
                 ShareLink(item: session.report) { Label("分享合并报告", systemImage: "square.and.arrow.up") }

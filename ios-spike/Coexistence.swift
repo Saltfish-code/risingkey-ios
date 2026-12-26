@@ -36,6 +36,7 @@ struct Capture {
     let mode: KeyMode
     let trial: Trial
     static let lockLimit = 300
+    var road: RoadTrial?
     var paired = false
     var positioning = LocationCounts()
     var filtered = false
@@ -162,7 +163,7 @@ struct Visit {
     var skipped = false
 
     func usable(_ mode: KeyMode, _ trial: Trial) -> Capture? {
-        let latest = rows.last { $0.mode == mode && $0.trial == trial && !$0.filtered && !$0.paired }
+        let latest = rows.last { $0.mode == mode && $0.trial == trial && !$0.filtered && !$0.paired && $0.road == nil }
         guard latest?.usable == true else { return nil }
         return latest
     }

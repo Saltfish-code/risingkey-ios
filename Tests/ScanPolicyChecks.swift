@@ -231,3 +231,25 @@ precondition(garageTail.series(testID).hasSuffix(",-62"))
 precondition(garageTail.summary(testID).contains("恢复 +152s（缺 151 秒）"))
 precondition(!garageTail.usable)
 print("Garage timeline checks passed")
+
+let roadReference = RoadTrial(target: testID, band: RoadTrial.garageBand(), calibrated: false)
+var sparse = Capture(mode: .unknown, trial: .screen)
+sparse.seconds = 166
+for (t, value) in [(0,-69), (152,-85), (155,-68), (164,-59), (165,-62)] {
+    sparse.add(testID, name: nil, rssi: value, elapsed: Double(t))
+}
+precondition(roadReference.verdict(sparse).contains("未触发模拟"))
+precondition(roadReference.verdict(sparse).contains("重置方向"))
+var route = Capture(mode: .unknown, trial: .screen)
+route.seconds = 60
+route.road = roadReference
+for t in 0..<60 {
+    route.add(testID, name: nil, rssi: (10..<48).contains(t) ? -62 : -87, elapsed: Double(t))
+}
+precondition(roadReference.verdict(route).contains("模拟解锁候选"))
+precondition(roadReference.verdict(route).contains("模拟落锁候选"))
+precondition(Visit(rows: [route]).usable(.unknown, .screen) == nil)
+precondition(!roadReference.report(route).contains(testID.uuidString))
+route.interrupted = true
+precondition(!roadReference.verdict(route).contains("候选"))
+print("R7 automatic road trial checks passed")
