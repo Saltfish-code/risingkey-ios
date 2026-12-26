@@ -17,10 +17,11 @@ struct R7View: View {
                     Button(session.running ? "停止观察" : "开始观察") {
                         if session.running { session.stop() } else { session.scan() }
                     }.buttonStyle(.borderedProminent)
+                    .disabled(session.autoRunning)
                     Text(session.status).font(.subheadline)
                     if session.running {
                         Text(session.activityStatus).font(.caption)
-                        if let row = session.visit.rows.last, row.trial == .screen {
+                        if let row = session.visit.rows.last, row.trial == .screen, row.road == nil, session.active == nil {
                             Text(row.diagnostic).font(.caption.monospacedDigit())
                         }
                     }
@@ -152,15 +153,17 @@ struct R7View: View {
             }
             Text(session.visit.comparison)
             ForEach(KeyMode.allCases, id: \.self) { mode in
-                if session.visit.rows.contains(where: { $0.mode == mode }) {
-                    Text(mode.rawValue + " · " + session.visit.quality(mode)).font(.footnote)
+                if session.visit.rows.contains(where: { $0.mode == mode && $0.road == nil }) {
+                    Text("普通采样 · " + mode.rawValue + " · " + session.visit.quality(mode)).font(.footnote)
                     Text(session.visit.replay(mode)).font(.caption)
                 }
             }
             if !session.visit.rows.isEmpty || session.monitored || session.geoRecorded {
                 DisclosureGroup("全部记录（\(session.visit.rows.count)）") {
                     ForEach(Array(session.visit.rows.enumerated()), id: \.offset) { entry in
-                        Text((entry.element.paired ? "步行定位 · " : (entry.element.filtered ? "服务对照 · " : "")) + entry.element.summary(entry.element.road?.target ?? session.visit.target)).font(.caption)
+                        let row = entry.element
+                        let prefix = row.trial == .screen ? row.strategy + " · " : ""
+                        Text(prefix + row.summary(row.road?.target ?? session.visit.target))
                     }
                 }
                 ShareLink(item: session.report) { Label("分享合并报告", systemImage: "square.and.arrow.up") }

@@ -26,9 +26,10 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
             self.note(line)
             self.persist()
         }
-        parking.onLimit = { [weak self] in
+        parking.onLimit = { [weak self] timedOut in
             guard let self, self.current?.paired == true else { return }
-            self.finish(interrupted: true)
+            self.note(timedOut ? "步行联测达到 5 分钟上限" : "步行联测定位权限失效")
+            self.finish(interrupted: !timedOut)
         }
         parking.onFix = { [weak self] good, area in
             guard let self, self.background, self.returnTime == nil, let start = self.start,
@@ -401,7 +402,8 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
         let sdk = Bundle.main.object(forInfoDictionaryKey: "DTSDKName") as? String ?? "未提供"
         output.append("SDK " + sdk + " · 低电量模式 " + (ProcessInfo.processInfo.isLowPowerModeEnabled ? "开" : "关"))
         for mode in KeyMode.allCases where visit.rows.contains(where: { $0.mode == mode }) {
-            output.append(mode.rawValue + " · " + visit.quality(mode) + " · " + visit.replay(mode))
+            guard visit.rows.contains(where: { $0.mode == mode && $0.road == nil }) else { continue }
+            output.append("普通采样 · " + mode.rawValue + " · " + visit.quality(mode) + " · " + visit.replay(mode))
         }
         for row in visit.rows {
             output.append(row.summary(row.road?.target ?? visit.target))
@@ -553,12 +555,14 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
         if active == .screen {
             if let returned = returnTime {
                 if now.timeIntervalSince(returned) < 6 { current?.after += 1
-                    if current?.road?.target == id { current?.road?.after += 1 } }
+                    if current?.road?.target == id { current?.road?.after += 1 }
+                }
                 return
             }
             if start == nil {
                 if let preflight, now.timeIntervalSince(preflight) < 6 { current?.before += 1
-                    if current?.road?.target == id { current?.road?.baseline += 1 } }
+                    if current?.road?.target == id { current?.road?.baseline += 1 }
+                }
                 return
             }
         }
@@ -627,6 +631,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
         pulseTask?.cancel()
         guard var row = current else { return }
         if row.paired { parking.stopWalk() }
+        if row.road != nil && returnTime == nil { row.road?.steps = "未完成返回复核" }
         let duration = row.trial == .screen ? Capture.lockLimit : 20
         let stopTime = returnTime ?? Date()
         row.wallSeconds = max(0, Int(stopTime.timeIntervalSince(start ?? stopTime)))

@@ -26,7 +26,7 @@ final class ParkingLocation: NSObject, ObservableObject, @preconcurrency CLLocat
     var log: ((String) -> Void)?
     var onArea: ((Bool) -> Void)?
     var onFix: ((Bool, ParkingPolicy.Area) -> Void)?
-    var onLimit: (() -> Void)?
+    var onLimit: ((_ timedOut: Bool) -> Void)?
 
     private struct Point: Codable { let lat: Double; let lon: Double; let accuracy: Double }
     private var file: URL {
@@ -68,7 +68,7 @@ final class ParkingLocation: NSObject, ObservableObject, @preconcurrency CLLocat
         if authorized { permission += precise ? " · 精确" : " · 大致" }
         if enabled && (!always || !precise) { disable() }
         if !authorized {
-            if walking { stopWalk(); onLimit?() }
+            if walking { stopWalk(); onLimit?(false) }
             if locating { endPointRequest() }
         }
     }
@@ -227,7 +227,7 @@ final class ParkingLocation: NSObject, ObservableObject, @preconcurrency CLLocat
             do { try await Task.sleep(nanoseconds: 300_000_000_000) } catch { return }
             guard let self, self.walking else { return }
             self.stopWalk()
-            self.onLimit?()
+            self.onLimit?(true)
         }
         return true
     }
@@ -259,7 +259,7 @@ final class ParkingLocation: NSObject, ObservableObject, @preconcurrency CLLocat
         if awaitingPoint { store(fix); return }
         guard walking, let walkStart else { return }
         if Date().timeIntervalSince(walkStart) >= ParkingPolicy.duration {
-            stopWalk(); onLimit?(); return
+            stopWalk(); onLimit?(true); return
         }
         let good = valid(fix) && precise && fix.timestamp >= walkStart
         if good && origin == nil { origin = fix }

@@ -51,6 +51,7 @@ struct Capture {
     }
     var strategy: String {
         if paired { return "步行定位 + 蓝牙" }
+        if road != nil { return filtered ? "自动实测 · 目标服务（\(filterCount) 个）" : "自动实测 · 全量扫描" }
         return filtered ? "指定服务（\(filterCount) 个）" : "全量扫描"
     }
     // Keep duration rounded down for eligibility, but include the last partial second in reports.
