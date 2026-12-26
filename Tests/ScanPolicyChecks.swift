@@ -157,7 +157,7 @@ anomaly.add(testID, name: nil, rssi: -50, elapsed: 105)
 precondition(!anomaly.usable && anomaly.total == 91)
 anomaly.add(testID, name: nil, rssi: -50, elapsed: 90)
 precondition(anomaly.usable && anomaly.diagnostic.contains("[15,15,15,15,15,15,1,1]"))
-anomaly.add(testID, name: nil, rssi: -50, elapsed: 150)
+anomaly.add(testID, name: nil, rssi: -50, elapsed: Double(Capture.lockLimit))
 precondition(anomaly.total == 92)
 var silent = Capture(mode: .unknown, trial: .screen)
 silent.seconds = 90
@@ -173,3 +173,21 @@ precondition(timingCheck.missingSegments && !timingCheck.usable)
 timingCheck.add(testID, name: nil, rssi: -80, elapsed: 148)
 precondition(timingCheck.largestGap > 143 && !timingCheck.usable)
 print("Callback timing checks passed")
+
+var filteredRow = Capture(mode: .unknown, trial: .screen)
+filteredRow.seconds = 237
+filteredRow.filtered = true
+filteredRow.filterCount = 2
+for t in stride(from: 0, to: 237, by: 5) {
+    filteredRow.add(testID, name: nil, rssi: -62, elapsed: Double(t), hasService: true)
+    filteredRow.markExecution(Double(t))
+}
+precondition(filteredRow.lastCallback == 235 && filteredRow.lastPulse == 235)
+precondition(filteredRow.withService == 48 && filteredRow.buckets[testID]?.serviceSeen == true)
+precondition(filteredRow.pulse[15] == 3 && filteredRow.usable)
+precondition(Visit(rows: [filteredRow]).usable(.unknown, .screen) == nil)
+precondition(Visit(rows: [anomaly, filteredRow]).usable(.unknown,.screen)?.total == 92)
+filteredRow.markExecution(300)
+precondition(filteredRow.lastPulse == 235)
+precondition(filteredRow.diagnostic.contains("235s"))
+print("Service scan diagnostic checks passed")

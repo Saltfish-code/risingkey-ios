@@ -12,7 +12,7 @@ struct R7View: View {
         NavigationStack {
             Form {
                 Section {
-                    Text("2024 款飞凡 R7 · 无感验证 0.9").font(.headline)
+                    Text("2024 款飞凡 R7 · 无感验证 0.10").font(.headline)
                     Text("只观察广播，不登录、不连接车辆。先在飞凡汽车查看蓝牙钥匙状态，返回后手动选组。").font(.subheadline)
                     Button(session.running ? "停止观察" : "开始观察") {
                         if session.running { session.stop() } else { session.scan() }
@@ -74,6 +74,10 @@ struct R7View: View {
                 }
                 Button("中断并留存记录") { session.finish(interrupted: true) }
             } else {
+                Button("按服务锁屏对照（\(session.serviceCount)）") {
+                    session.begin(.screen, filtered: true)
+                }.disabled(!session.ready || session.serviceCount == 0)
+                Text("室内排查用。先亮屏观察约 10 秒。0 表示近期未见可筛选的服务。此对照单独统计，不替代车旁锁屏往返。").font(.caption)
                 ForEach(Trial.allCases, id: \.self) { trial in
                     Button {
                         session.begin(trial)
@@ -121,7 +125,7 @@ struct R7View: View {
             if !session.visit.rows.isEmpty || session.monitored {
                 DisclosureGroup("全部记录（\(session.visit.rows.count)）") {
                     ForEach(Array(session.visit.rows.enumerated()), id: \.offset) { entry in
-                        Text(entry.element.summary(session.visit.target)).font(.caption)
+                        Text((entry.element.filtered ? "服务对照 · " : "") + entry.element.summary(session.visit.target)).font(.caption)
                     }
                 }
                 ShareLink(item: session.report) { Label("分享合并报告", systemImage: "square.and.arrow.up") }

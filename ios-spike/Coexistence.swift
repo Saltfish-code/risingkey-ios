@@ -14,6 +14,7 @@ enum Trial: String, CaseIterable {
 }
 
 struct Observation {
+    var serviceSeen = false
     var callbacks = 0
     var named = 0
     var samples: [Int: Int] = [:]
@@ -34,7 +35,20 @@ struct Observation {
 struct Capture {
     let mode: KeyMode
     let trial: Trial
-    static let lockLimit = 150
+    static let lockLimit = 300
+    var filtered = false
+    var filterCount = 0
+    var withService = 0
+    var pulse = [Int](repeating: 0, count: lockLimit / 15)
+    var lastPulse: Int?
+    mutating func markExecution(_ elapsed: TimeInterval) {
+        guard elapsed >= 0, elapsed < Double(Self.lockLimit) else { return }
+        lastPulse = Int(elapsed)
+        pulse[Int(elapsed)/15] += 1
+    }
+    var strategy: String {
+        filtered ? "指定服务（\(filterCount) 个）" : "全量扫描"
+    }
     var seconds = 0
     var wallSeconds = 0
     var firstCallback: TimeInterval?
@@ -72,7 +86,11 @@ struct Capture {
         }
         let n = perSecond[range].filter { $0 > 0 }.count
         let control = "锁前 \(secondsBefore)s/\(before) 次 · 实际后台 \(wallSeconds)s · 回前台 \(secondsAfter)s/\(after) 次"
-        return control + "\n" + timing + "\n每 15 秒回调（末段可能不足）[" + bins.joined(separator: ",") + "]，有回调 \(n)/\(range.count) 秒"
+        let samples = pulse.prefix((range.count + 14)/15).map(String.init).joined(separator: ",")
+        let exec = lastPulse.map { "\($0)s" } ?? "无"
+        let main = "主线程定时采样（每 15 秒）[" + samples + "]，最后执行 " + exec
+        let received = "每 15 秒回调（末段可能不足）[" + bins.joined(separator: ",") + "]，有回调 \(n)/\(range.count) 秒"
+        return [strategy, control, timing, received, main].joined(separator: "\n")
     }
     var total = 0
     var unnamed = 0
@@ -80,10 +98,11 @@ struct Capture {
     var truncated = false
     var interrupted = false
 
-    mutating func add(_ id: UUID, name: String?, rssi: Int, elapsed: TimeInterval) {
+    mutating func add(_ id: UUID, name: String?, rssi: Int, elapsed: TimeInterval, hasService: Bool = false) {
         let limit = trial == .screen ? Self.lockLimit : 20
         guard elapsed >= 0, elapsed < Double(limit) else { return }
         total += 1
+        if hasService { withService += 1 }
         if firstCallback == nil { firstCallback = elapsed }
         if let lastCallback { largestGap = max(largestGap, elapsed - lastCallback) }
         lastCallback = elapsed
@@ -91,11 +110,13 @@ struct Capture {
         let named = !(name ?? "").isEmpty
         if !named { unnamed += 1 }
         guard buckets[id] != nil || buckets.count < 250 else { truncated = true; return }
+        if hasService { buckets[id, default: Observation()].serviceSeen = true }
         buckets[id, default: Observation()].add(rssi, second: Int(elapsed), named: named)
     }
 
     func summary(_ target: UUID?) -> String {
         var s = "\(mode.rawValue) · \(trial.rawValue) · \(seconds) 秒 · 共 \(total) 次，匿名 \(unnamed)"
+        s += " · 带服务列表 \(withService) 次"
         if interrupted { s += " · 中断" }
         if truncated { s += " · 设备数超限" }
         if trial == .screen && total == 0 { s += " · 后台无回调，需排查" }
@@ -104,6 +125,7 @@ struct Capture {
         guard let target else { return s + " · 未选目标" }
         guard let value = buckets[target] else { return s + " · 未观测到同一设备标识" }
         s += " · 同标识 \(value.callbacks) 次，带名称 \(value.named) 次"
+        s += value.serviceSeen ? " · 目标含服务列表" : " · 目标未见服务列表"
         if let median = value.median { s += " · 中位 \(median) dBm" }
         else { s += " · 有效读数不足 5 秒" }
         return s
@@ -121,7 +143,7 @@ struct Visit {
     var skipped = false
 
     func usable(_ mode: KeyMode, _ trial: Trial) -> Capture? {
-        let latest = rows.last { $0.mode == mode && $0.trial == trial }
+        let latest = rows.last { $0.mode == mode && $0.trial == trial && !$0.filtered }
         guard latest?.usable == true else { return nil }
         return latest
     }

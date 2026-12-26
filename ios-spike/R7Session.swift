@@ -27,6 +27,35 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
     private var log: [String] = []
     private var began = Date()
     private var background = false
+    private var advertised: [UUID: [CBUUID: Date]] = [:]
+    private var scanServices: [CBUUID]?
+    private var pulseTask: Task<Void, Never>?
+    @Published private(set) var serviceCount = 0
+    private var serviceRefresh = Date.distantPast
+
+    private func recentServices() -> [CBUUID] {
+        let cutoff = Date().addingTimeInterval(-60)
+        var fresh = Set<CBUUID>()
+        for (id, values) in advertised where visit.target == nil || id == visit.target {
+            for (service, time) in values where time >= cutoff { fresh.insert(service) }
+        }
+        return Array(fresh.sorted { $0.uuidString < $1.uuidString }.prefix(32))
+    }
+
+    private func trackExecution() {
+        pulseTask?.cancel()
+        // 只记录系统实际调度到主线程的机会，不申请额外后台运行时间。
+        pulseTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch { return }
+                guard let self, self.background, self.returnTime == nil,
+                      self.active == .screen, let start = self.start else { return }
+                let delta = Date().timeIntervalSince(start)
+                if delta >= Double(Capture.lockLimit) { return }
+                self.current?.markExecution(delta)
+            }
+        }
+    }
     private var preflight: Date?
     private var returnTime: Date?
     @Published private(set) var lockHint = ""
@@ -119,7 +148,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
         guard let manager, running, manager.state == .poweredOn else { return }
         if manager.isScanning { manager.stopScan() }
         guard !suspended else { return }
-        manager.scanForPeripherals(withServices: nil,
+        manager.scanForPeripherals(withServices: scanServices,
             options: [CBCentralManagerScanOptionAllowDuplicatesKey: !lowTraffic])
     }
 
@@ -177,7 +206,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
 
     @Published private(set) var monitored = false
     var report: String {
-        var output = ["飞凡 R7 2024 · 0.9 · iOS " + UIDevice.current.systemVersion,
+        var output = ["飞凡 R7 2024 · 0.10 · iOS " + UIDevice.current.systemVersion,
                       began.formatted() + " · 官方状态由用户标记",
                       visit.comparison, "逐秒首个有效 RSSI，– 为缺失"]
         let sdk = Bundle.main.object(forInfoDictionaryKey: "DTSDKName") as? String ?? "未提供"
@@ -213,6 +242,8 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
         visit = Visit()
         label = "未选目标"
         seen = [:]
+        advertised = [:]
+        serviceCount = 0
         candidates = [:]
         log = []
         saved = ""
@@ -223,6 +254,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
 
     func select(_ id: UUID?) {
         visit.target = id
+        serviceCount = recentServices().count
         label = id.flatMap { seen[$0] } ?? "未选目标"
         note(id == nil ? "取消目标" : "已按本次设备标识重新整理所有时段")
         persist()
@@ -290,6 +322,18 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
         }
         let name = advertisementData[CBAdvertisementDataLocalNameKey] as? String
         let now = Date()
+        let services = advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] ?? []
+        if !background && active == nil {
+            if !services.isEmpty && (advertised.count < 250 || advertised[id] != nil) {
+                for service in services.prefix(32) where (advertised[id]?.count ?? 0) < 32 || advertised[id]?[service] != nil {
+                    advertised[id, default: [:]][service] = now
+                }
+            }
+            if now.timeIntervalSince(serviceRefresh) >= 1 {
+                serviceRefresh = now
+                serviceCount = recentServices().count
+            }
+        }
         if let name, !name.isEmpty, (seen.count < 250 || seen[id] != nil) {
             seen[id] = name
             if !background && now.timeIntervalSince(lastRefresh) >= 1 {
@@ -308,13 +352,24 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
             }
         }
         guard let start, let active, background == (active == .screen) else { return }
-        current?.add(id, name: name, rssi: RSSI.intValue, elapsed: now.timeIntervalSince(start))
+        current?.add(id, name: name, rssi: RSSI.intValue, elapsed: now.timeIntervalSince(start), hasService: !services.isEmpty)
     }
 
-    func begin(_ trial: Trial) {
+    func begin(_ trial: Trial, filtered: Bool = false) {
         guard engine == nil, active == nil, ready, !background else { return }
+        if filtered {
+            let values = recentServices()
+            serviceCount = values.count
+            guard trial == .screen, !values.isEmpty else {
+                status = "近 60 秒未发现可用于筛选的服务，保留全量扫描"
+                return
+            }
+            scanServices = values
+        }
         if mode == .disconnected { visit.skipped = false }
         current = Capture(mode: mode, trial: trial)
+        current?.filtered = filtered
+        current?.filterCount = scanServices?.count ?? 0
         active = trial
         note("\(mode.rawValue) \(trial.rawValue) · \(environment) · " + (pocket ? "口袋" : "手持"))
         if trial == .screen {
@@ -324,6 +379,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
             preflight = Date()
             returnTime = nil
             status = "保持亮屏，先检查前台回调"
+            note(current?.strategy ?? "扫描")
             snapshot("锁前")
             lockHint = "请亮屏等 6 秒，看到提示再锁屏"
             ticker = Task { [weak self] in
@@ -352,6 +408,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
 
     func finish(interrupted: Bool = false) {
         ticker?.cancel()
+        pulseTask?.cancel()
         guard var row = current else { return }
         let duration = row.trial == .screen ? Capture.lockLimit : 20
         let stopTime = returnTime ?? Date()
@@ -365,6 +422,10 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
         current = nil
         start = nil
         active = nil
+        if scanServices != nil {
+            scanServices = nil
+            if running, !background { setScanPolicy() }
+        }
         visit.rows.append(row)
         if visit.rows.count > 32 { visit.rows.removeFirst() }
         candidates = seen
@@ -376,6 +437,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
     func comingBack() {
         guard running, active == .screen, start != nil, returnTime == nil else { return }
         returnTime = Date()
+        pulseTask?.cancel()
         snapshot("即将回到前台")
     }
 
@@ -390,6 +452,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
                 let t = Date()
                 current?.secondsBefore = min(6, max(0, Int(t.timeIntervalSince(preflight ?? t))))
                 start = t
+                trackExecution()
                 showActivity(mode.rawValue + " · 后台观察中", validFor: nil)
                 snapshot("进入后台")
             } else if active != nil { finish(interrupted: true) }
