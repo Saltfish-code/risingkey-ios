@@ -232,6 +232,7 @@ precondition(garageTail.summary(testID).contains("恢复 +152s（缺 151 秒）"
 precondition(!garageTail.usable)
 print("Garage timeline checks passed")
 
+do {
 let roadReference = RoadTrial(target: testID, band: RoadTrial.garageBand(), calibrated: false)
 var sparse = Capture(mode: .unknown, trial: .screen)
 sparse.seconds = 166
@@ -253,3 +254,4 @@ precondition(!roadReference.report(route).contains(testID.uuidString))
 route.interrupted = true
 precondition(!roadReference.verdict(route).contains("候选"))
 print("R7 automatic road trial checks passed")
+}
