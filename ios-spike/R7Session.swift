@@ -451,7 +451,8 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
         }
         if !suspended && (event != nil || date.timeIntervalSince(lastCard) >= 12) {
             lastCard = date
-            showActivity(engine.zone, validFor: 15)
+            let seen = engine.last.map { Date(timeIntervalSinceReferenceDate: $0) }
+            showActivity(engine.zone, validFor: 15, observedAt: seen ?? date)
         }
         if event != nil || date.timeIntervalSince(lastWrite) >= 30 {
             lastWrite = date
@@ -763,7 +764,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
         if visit.rows.count > 32 { visit.rows.removeFirst() }
         candidates = seen
         status = row.road?.liveSummary(row) ?? row.summary(visit.target)
-        showActivity("已记录 · " + row.trial.rawValue)
+        showActivity((row.interrupted ? "已中断 · " : "已记录 · ") + row.trial.rawValue)
         persist()
     }
 
@@ -771,6 +772,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
         guard running, active == .screen, start != nil, returnTime == nil else { return }
         entryCoordinator.invalidate()
         returnTime = Date()
+        showActivity("已返回 · 前台复核中", validFor: 6)
         if let start, let returnTime { current?.road?.foregroundAt = returnTime.timeIntervalSince(start) }
         checkConnection("返回")
         motionSummary()
@@ -799,9 +801,9 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
                 checkConnection("进入后台")
                 trackExecution()
                 if let guideHint {
-                    showActivity(guideHint, validFor: nil, guideStart: t)
+                    showActivity(guideHint.replacingOccurrences(of: "解锁", with: "解锁手机"), guideStart: t)
                 } else {
-                    showActivity(mode.rawValue + " · 后台观察中", validFor: nil)
+                    showActivity("后台广播检测中", validFor: TimeInterval(Capture.lockLimit))
                 }
                 snapshot("进入后台")
             } else if active != nil { finish(interrupted: true) }
@@ -846,7 +848,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
         do {
             let state = KeyPresenceAttributes.ContentState(status: "R7 · 被动观察")
             activity = try Activity.request(attributes: KeyPresenceAttributes(mode: "R7"),
-                content: ActivityContent(state: state, staleDate: nil), pushType: nil)
+                content: ActivityContent(state: state, staleDate: PresenceDisplay.deadline(from: Date())), pushType: nil)
             activityStatus = "已请求实时活动，锁屏显示需目视确认"
         } catch { activityStatus = "实时活动错误码 \((error as NSError).code)" }
         note(activityStatus)
@@ -854,10 +856,12 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
 
     var guideHint: String?
 
-    private func showActivity(_ text: String, validFor: TimeInterval? = 100, guideStart: Date? = nil) {
+    private func showActivity(_ text: String, validFor: TimeInterval = 100, guideStart: Date? = nil,
+                              observedAt: Date = Date()) {
+        let expiry = PresenceDisplay.deadline(from: observedAt, validFor: validFor, guideStart: guideStart)
         let state = KeyPresenceAttributes.ContentState(status: text, guideStart: guideStart)
         Task { [activity] in
-            await activity?.update(ActivityContent(state: state, staleDate: validFor.map { Date().addingTimeInterval($0) }))
+            await activity?.update(ActivityContent(state: state, staleDate: expiry))
         }
     }
 

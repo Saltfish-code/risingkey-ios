@@ -11,6 +11,13 @@ final class KeySession: IccdSessionKeyProvider {
 
 @main
 struct KeyPresenceApp: App {
+    init() {
+        // Neither scanner restores a previous process's session.
+        for old in Activity<KeyPresenceAttributes>.activities {
+            Task { await old.end(nil, dismissalPolicy: .immediate) }
+        }
+    }
+
     var body: some Scene {
         WindowGroup {
             GarageRoot().preferredColorScheme(.dark).tint(Design.accent)
@@ -926,9 +933,6 @@ final class PresenceModel: ObservableObject {
     }
 
     private func startLiveActivity() {
-        for old in Activity<KeyPresenceAttributes>.activities {
-            Task { await old.end(nil, dismissalPolicy: .immediate) }
-        }
         guard ActivityAuthorizationInfo().areActivitiesEnabled else {
             append("Live Activity 未启用，后台扫描可能受限")
             return
@@ -936,7 +940,7 @@ final class PresenceModel: ObservableObject {
         do {
             activity = try Activity.request(
                 attributes: KeyPresenceAttributes(mode: "BLE 后台验证"),
-                content: ActivityContent(state: KeyPresenceAttributes.ContentState(status: "等待蓝牙就绪"), staleDate: nil),
+                content: ActivityContent(state: KeyPresenceAttributes.ContentState(status: "等待蓝牙就绪"), staleDate: PresenceDisplay.deadline(from: Date())),
                 pushType: nil
             )
             append("Live Activity 已启动")
@@ -953,7 +957,7 @@ final class PresenceModel: ObservableObject {
         stateText = status
         let content = ActivityContent(
             state: KeyPresenceAttributes.ContentState(status: status),
-            staleDate: targetPeripheral == nil ? nil : lastSeen.addingTimeInterval(15)
+            staleDate: targetPeripheral == nil ? PresenceDisplay.deadline(from: lastUpdate) : lastSeen.addingTimeInterval(15)
         )
         Task { [activity] in await activity?.update(content) }
         append(status)

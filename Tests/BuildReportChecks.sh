@@ -6,6 +6,35 @@ grep -q 'if: failure()' "$workflow"
 grep -q 'iOS build errors (run ' "$workflow"
 grep -q -- '- name: Upload IPA' "$workflow"
 
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+# Run the failure step offline, including its no-match paths under pipefail.
+sed -n '/- name: Report build errors/,/- name: Package IPA/p' "$workflow" |
+  sed '1,/run: |/d; $d; s/^          //' > "$tmp/failure"
+(
+  cd "$tmp"
+  printf '%s\n' '#!/bin/bash' 'touch called' > gh
+  chmod +x gh
+  export PATH="$tmp:$PATH" GITHUB_RUN_ID=42
+  bash -eo pipefail failure
+  test -f called
+  grep -q 'No build log' report.md
+  echo '** BUILD FAILED **' > build.log
+  bash -eo pipefail failure
+  grep -q 'No compiler diagnostics' report.md
+  cat >> build.log <<'LOG'
+View.swift:12:3: error: type mismatch
+<unknown>:0: error: missing module
+swiftc: error: invalid argument
+main/main.swift:12: Precondition failed
+LOG
+  for ((i=0; i<80; i++)); do echo 'Command SwiftCompile failed'; done >> build.log
+  bash -eo pipefail failure
+  for message in 'type mismatch' 'missing module' 'invalid argument' 'Precondition failed'; do
+    grep -q "$message" report.md
+  done
+)
+
 grep -q -- '- name: Report build success' "$workflow" || {
   status=$?
   [[ $status == 1 ]] || exit "$status"
@@ -24,8 +53,6 @@ grep -q 'Commit .*GITHUB_SHA' "$workflow"
 grep -q 'actions/runs/.*GITHUB_RUN_ID' "$workflow"
 
 # Exercise the actual workflow shell with an offline gh stub.
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
 sed -n '/- name: Report build success/,$p' "$workflow" > "$tmp/step"
 grep -q 'continue-on-error: true' "$tmp/step"
 sed '1,/run: |/d; s/^          //' "$tmp/step" > "$tmp/report"
