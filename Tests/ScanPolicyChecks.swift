@@ -317,3 +317,19 @@ do {
     precondition(period.summary.contains("车内 未知 · 车外 未知"))
     print("Energy and temperature snapshot checks passed")
 }
+
+do {
+    let now = Date(timeIntervalSince1970: 1789000000)
+    let (status, data) = try GarageData.load(GarageData.example(now: now))
+    precondition(status.lock?.locked == true && status.online == false)
+    precondition(data.journeys.count == 2 && data.sessions.first?.addedKwh == 28.7)
+    precondition(data.distance(since: now.addingTimeInterval(-86400), through: now) == 26.5)
+    precondition(data.period?.windows == ["已关","已关","已关","已关"])
+    let partial = #"{"period":{"frontLeftWindowPosition":4,"frontRightWindowPosition":24,"rearLeftWindowPosition":-1,"frontLeftTirePressure":0},"seat":{"frSeatVentLvl":9},"trips":[{"startTimeMs":99,"endTimeMs":3,"distanceKm":5}]}"#
+    let (_, invalid) = try GarageData.load(Data(partial.utf8))
+    precondition(invalid.period?.windows == ["通风","已开","未知","未知"])
+    precondition(invalid.seat?.values.last == "未知" && invalid.journeys.isEmpty)
+    precondition(invalid.period?.pressures.first == "未知")
+    precondition((try? GarageData.load(Data(repeating: 0, count: 65537))) == nil)
+    print("Garage data and trip checks passed")
+}

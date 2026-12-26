@@ -111,6 +111,9 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
     private var manager: CBCentralManager?
     private var activity: Activity<KeyPresenceAttributes>?
     private let entryCoordinator = EntryCoordinator()
+    private let ownerAccess = OwnerAccess()
+    var ownerAvailable: Bool { ownerAccess.stage != .unavailable }
+    var providerInstalled: Bool { entryCoordinator.installed }
     private var current: Capture?
     private var start: Date?
     private var ticker: Task<Void, Never>?
@@ -471,7 +474,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
 
     @Published private(set) var monitored = false
     var report: String {
-        var output = ["飞凡 R7 2024 · 0.14 · iOS " + UIDevice.current.systemVersion,
+        var output = ["飞凡 R7 2024 · 0.15 · iOS " + UIDevice.current.systemVersion,
                       began.formatted() + " · 官方状态由用户标记",
                       "逐秒首个有效 RSSI，– 为缺失"]
         if visit.rows.contains(where: { $0.road == nil }) { output.append(visit.comparison) }
@@ -567,6 +570,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
             }
             status = "正在被动观察 · 不连接、不发车控报文"
         } else {
+            entryCoordinator.invalidate()
             engine?.clear()
             if engine != nil { present("蓝牙不可用，清除方向判断") }
             finish(interrupted: true)

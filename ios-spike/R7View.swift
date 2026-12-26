@@ -13,6 +13,7 @@ struct R7View: View {
         NavigationStack {
             Form {
                 if session.watch == nil { roadPanel }
+                if !session.running { HomeCheck(owner: session.ownerAvailable, provider: session.providerInstalled) }
                 if !session.preparing && session.active == nil && session.visit.rows.last?.road != nil { results }
                 Section {
                     Text("手动观察与标定").font(.headline)
@@ -30,7 +31,7 @@ struct R7View: View {
                     }
                 }
                 if !session.preparing && !session.autoRunning {
-                if session.active == nil { SnapshotPanel() }
+
                 ParkingPanel(session: session, parking: session.parking)
                 if session.running && session.watch == nil {
                     options
@@ -58,7 +59,7 @@ struct R7View: View {
     }
 
     private var roadPanel: some View {
-        Section("飞凡 R7 · 自动实测 0.14") {
+        Section("飞凡 R7 · 自动实测 0.15") {
             if session.autoRunning {
                 Text(session.lockHint).font(.headline)
                 Text(session.motionHint)
@@ -78,7 +79,7 @@ struct R7View: View {
                 Button { session.quickStart() } label: {
                     Label("一键开始实测", systemImage: "figure.walk").frame(maxWidth: .infinity)
                 }.buttonStyle(.borderedProminent).controlSize(.large)
-                Text("只模拟，不发车控请求。以下是本轮预设，可按实际情况改动。").font(.caption)
+                Text("仅验证蓝牙。未接入实车钥匙，暂不能自动开关车门。").font(.caption)
                 Picker("环境", selection: $session.environment) {
                     ForEach(["地库", "另一车库", "室外", "室内自检", "未记录"], id: \.self) { Text($0).tag($0) }
                 }

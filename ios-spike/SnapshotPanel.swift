@@ -1,26 +1,63 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct SnapshotPanel: View {
+struct GarageRoot: View {
+    @Binding var advanced: Bool
+    @State private var snapshot: VehicleSnapshot?
+    @State private var details: GarageData?
+    @State private var example = false
     @State private var importing = false
-    @State private var summary = ""
+    @State private var failed = false
+    @State private var loaded = Date()
+    @State private var section = 0
 
     var body: some View {
-        Section {
-            DisclosureGroup("历史车况 · 离线查看") {
-                Text("仅检查已授权取得的脱敏 JSON，不登录、不联网、不发指令。结果不写入实测报告。").font(.footnote)
-                Button("查看虚构示例") {
-                    let example = #"{"isOnLine":0,"lock":{"vehLockingState":2},"period":{"bmsPackSocDsp":65,"imcuVehElecRng":300},"ac":{"acStatus":0}}"#
-                    if let snapshot = try? VehicleSnapshot.read(Data(example.utf8)) {
-                        summary = "示例数据 · 非真实车辆\n" + snapshot.summary(now: Date())
+        TabView {
+            R7View(advanced: $advanced)
+                .tabItem { Label("钥匙", systemImage: "key.fill") }
+            NavigationStack {
+                List {
+                    Section {
+                        Picker("内容", selection: $section) {
+                            Text("概览").tag(0)
+                            Text("门窗与座椅").tag(1)
+                            Text("轮胎与电池").tag(2)
+                        }.pickerStyle(.segmented)
                     }
-                }
-                Button("选择车况文件") { importing = true }
-                if !summary.isEmpty {
-                    Text(summary).font(.callout)
-                    Button("清除显示") { summary = "" }
-                }
-            }
+                    if let snapshot, let details {
+                        if section == 0 {
+                            Section {
+                                Text(snapshot.summary(now: Date())).lineSpacing(6)
+                                LabeledContent("总里程", value: metric(details.period?.vehOdo, "km"))
+                                LabeledContent("车速", value: metric(details.period?.vehSpeed, "km/h"))
+                            } header: { Text("文件快照") }
+                        } else if section == 1 {
+                            rows("车门", ["左前门","右前门","左后门","右后门","后备箱","前舱盖"], details.door?.values)
+                            rows("车窗", ["左前窗","右前窗","左后窗","右后窗"], details.period?.windows)
+                            rows("前排座椅", ["主驾加热","主驾通风","副驾加热","副驾通风"], details.seat?.values)
+                        } else {
+                            rows("胎压", ["左前","右前","左后","右后"], details.period?.pressures)
+                            Section("电池") {
+                                LabeledContent("小电瓶电压", value: metric(details.period?.battVoltage,"V"))
+                                LabeledContent("电池功率绝对值", value: metric(details.period?.power,"kW"))
+                                LabeledContent("百公里电耗", value: metric(details.period?.energy,"kWh"))
+                            }
+                        }
+                    }
+                    source
+                }.navigationTitle("车辆状态")
+                .safeAreaInset(edge: .top) { banner }
+            }.tabItem { Label("车况", systemImage: "car.fill") }
+            LocalControls().tabItem { Label("车控预览", systemImage: "slider.horizontal.3") }
+            NavigationStack {
+                List {
+                    if let details {
+                        JourneyList(details: details, now: loaded)
+                    } else { Text("可在这里载入脱敏行程和充电数据。") }
+                    source
+                }.navigationTitle("出行与充电")
+                .safeAreaInset(edge: .top) { banner }
+            }.tabItem { Label("行程", systemImage: "chart.bar.fill") }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { selection in
             do {
@@ -30,9 +67,90 @@ struct SnapshotPanel: View {
                 let handle = try FileHandle(forReadingFrom: url)
                 defer { try? handle.close() }
                 let data = try handle.read(upToCount: 65537) ?? Data()
-                summary = try VehicleSnapshot.read(data).summary(now: Date())
-            } catch {
-                summary = "未导入。请选择不超过 64 KB 的规范化车况 JSON。"
+                try load(data, demo: false)
+            } catch { failed = true }
+        }
+        .alert("未载入新数据", isPresented: $failed) {
+            Button("知道了", role: .cancel) {}
+        } message: { Text("原有显示保持不变。请使用单车脱敏 JSON，最大 64 KB。") }
+    }
+
+    private func load(_ data: Data, demo: Bool) throws {
+        let (status, extra) = try GarageData.load(data)
+        snapshot = status
+        details = extra
+        example = demo
+        loaded = Date()
+    }
+
+    private var banner: some View {
+        Label(example ? "示例车辆 · 虚构数据" : (snapshot == nil ? "未连接实时车况" : "导入记录 · 非实时数据"),
+              systemImage: example ? "testtube.2" : "clock")
+            .font(.subheadline.bold()).frame(maxWidth: .infinity)
+            .padding(10).background(.thinMaterial)
+    }
+
+    private var source: some View {
+        Section {
+            if let raw = details?.updateTime, raw > 0 && raw < 4102444800000 {
+                let date = Date(timeIntervalSince1970: Double(raw) / (raw >= 1_000_000_000_000 ? 1000 : 1))
+                LabeledContent("快照时间", value: date <= loaded ? date.formatted() : "异常")
+            }
+            Button("查看虚构示例") {
+                do { try load(GarageData.example(now: Date()), demo: true) } catch { failed = true }
+            }
+            Button("导入单车脱敏 JSON") { importing = true }
+            if snapshot != nil {
+                Button("清除本次显示") { snapshot = nil; details = nil; example = false }
+            }
+        } footer: { Text("仅在本机内存查看，不上传，不写入蓝牙报告。不能用于确认当前锁态。") }
+    }
+
+    private func metric(_ number: Double?, _ unit: String) -> String {
+        guard let number, number >= 0, number < 10_000_000 else { return "未知" }
+        return String(format: "%.1f ", number) + unit
+    }
+    private func rows(_ title: String, _ keys: [String], _ values: [String]?) -> some View {
+        Section(title) {
+            ForEach(keys.indices, id: \.self) { i in
+                LabeledContent(keys[i], value: values?[i] ?? "未知")
+            }
+        }
+    }
+}
+
+private struct JourneyList: View {
+    let details: GarageData
+    let now: Date
+    var body: some View {
+        Section("按出发日期汇总 · 仅已载入行程") {
+            ForEach([Calendar.Component.day,.weekOfYear,.month], id: \.self) { unit in
+                if let start = Calendar.current.dateInterval(of: unit, for: now)?.start {
+                    let label = unit == .day ? "今天" : (unit == .month ? "本月" : "本周")
+                    let km = details.distance(since: start, through: now)
+                    LabeledContent(label, value: details.journeys.isEmpty ? "无记录" : String(format: "%.1f km", km))
+                }
+            }
+        }
+        Section("行驶记录") {
+            if details.journeys.isEmpty { Text("无有效行程") }
+            ForEach(Array(details.journeys.enumerated()), id: \.offset) { item in
+                let trip = item.element
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(Date(timeIntervalSince1970: Double(trip.startTimeMs) / 1000).formatted()).font(.caption)
+                    Text(String(format: "%.1f km", trip.distanceKm) + " · \((trip.endTimeMs-trip.startTimeMs)/60000) 分钟")
+                    if let a = trip.startSoc, let b = trip.endSoc, (0...100).contains(a), (0...100).contains(b) {
+                        Text(String(format: "电量 %.0f%% → %.0f%%", a, b)).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        Section("充电记录") {
+            if details.sessions.isEmpty { Text("无有效充电记录") }
+            ForEach(Array(details.sessions.enumerated()), id: \.offset) { item in
+                let charge = item.element
+                LabeledContent(Date(timeIntervalSince1970: Double(charge.endTimeMs)/1000).formatted(),
+                               value: String(format: "%.1f kWh", charge.addedKwh))
             }
         }
     }

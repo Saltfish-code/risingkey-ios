@@ -1,0 +1,102 @@
+import Foundation
+
+/// Local, single-vehicle input. Never stores an account, VIN, exact location, or route.
+struct GarageData: Decodable {
+    struct Reading: Decodable {
+        let vehOdo, vehSpeed, elecConsumePer100Km, elecConsumeRunning, elecConsumeRunningAlt: Double?
+        let frontLeftTirePressure, frontRightTirePressure, rearLeftTirePressure, rearRightTirePressure: Double?
+        let frontLeftWindowPosition, frontRightWindowPosition, rearLeftWindowPosition, rearRightWindowPosition: Double?
+        let battVoltage, bmsPackCrnt, bmsPackVol: Double?
+        var pressures: [String] {
+            [frontLeftTirePressure,frontRightTirePressure,rearLeftTirePressure,rearRightTirePressure].map {
+                guard let raw = $0, raw > 0 && raw < 1000 else { return "未知" }
+                return String(format: "%.2f bar", raw / 100)
+            }
+        }
+        var windows: [String] {
+            [frontLeftWindowPosition,frontRightWindowPosition,rearLeftWindowPosition,rearRightWindowPosition].map {
+                guard let raw = $0, raw >= 0, raw <= 100 else { return "未知" }
+                return raw <= 3 ? "已关" : (raw <= 23 ? "通风" : "已开")
+            }
+        }
+        var energy: Double? {
+            [elecConsumePer100Km,elecConsumeRunning,elecConsumeRunningAlt].compactMap { $0 }.first { $0 > 0.1 && $0 < 99 }
+        }
+        var power: Double? {
+            guard let v = bmsPackVol, let a = bmsPackCrnt, (1...1200).contains(v), abs(a) < 2000 else { return nil }
+            return abs(v * a / 1000)
+        }
+    }
+    struct Doors: Decodable {
+        let frontLeftDoorStatus, frontRightDoorStatus, rearLeftDoorOpenStatus, rearRightDoorOpenStatus: Int?
+        let trunkOpenStatus, bonnetOpenStatus: Int?
+        var values: [String] {
+            [frontLeftDoorStatus,frontRightDoorStatus,rearLeftDoorOpenStatus,rearRightDoorOpenStatus,trunkOpenStatus,bonnetOpenStatus].map {
+                $0 == 0 ? "已关" : ($0 == 1 ? "已开" : "未知")
+            }
+        }
+    }
+    struct Seats: Decodable {
+        let flSeatHeatLvl, flSeatVentLvl, frSeatHeatLvl, frSeatVentLvl: Int?
+        var values: [String] {
+            [flSeatHeatLvl, flSeatVentLvl, frSeatHeatLvl, frSeatVentLvl].map {
+                guard let level = $0, (0...3).contains(level) else { return "未知" }
+                return level == 0 ? "关闭" : "\(level) 档"
+            }
+        }
+    }
+    struct Trip: Decodable {
+        let startTimeMs, endTimeMs: Int64
+        let distanceKm: Double
+        let startSoc, endSoc: Double?
+        var valid: Bool {
+            startTimeMs > 0 && endTimeMs > startTimeMs && endTimeMs < 4102444800000 && (0...5000).contains(distanceKm)
+        }
+    }
+    struct Charge: Decodable {
+        let startTimeMs, endTimeMs: Int64
+        let addedKwh: Double
+        var valid: Bool {
+            startTimeMs > 0 && endTimeMs > startTimeMs && endTimeMs < 4102444800000 && (0...300).contains(addedKwh)
+        }
+    }
+    let period: Reading?
+    let door: Doors?
+    let seat: Seats?
+    let updateTime: Int64?
+    let trips: [Trip]?
+    let charges: [Charge]?
+    var journeys: [Trip] { (trips ?? []).filter(\.valid).sorted { $0.startTimeMs > $1.startTimeMs } }
+    var sessions: [Charge] { (charges ?? []).filter(\.valid).sorted { $0.endTimeMs > $1.endTimeMs } }
+
+    func distance(since: Date, through: Date) -> Double {
+        journeys.filter {
+            let date = Date(timeIntervalSince1970: Double($0.startTimeMs)/1000)
+            return date >= since && date <= through
+        }.reduce(0) { $0 + $1.distanceKm }
+    }
+    static func load(_ input: Data) throws -> (VehicleSnapshot, GarageData) {
+        guard input.count <= 65536 else { throw VehicleSnapshot.ImportError.unsupported }
+        let decoder = JSONDecoder()
+        let extra = try decoder.decode(Self.self, from: input)
+        let status = try decoder.decode(VehicleSnapshot.self, from: input)
+        guard (try? VehicleSnapshot.read(input)) != nil || extra.seat != nil || extra.door != nil ||
+                !extra.journeys.isEmpty || !extra.sessions.isEmpty else { throw VehicleSnapshot.ImportError.unsupported }
+        return (status,extra)
+    }
+
+    static func example(now: Date) -> Data {
+        let t = Int64(now.timeIntervalSince1970 * 1000)
+        return Data("""
+        {"isOnLine":0,"updateTime":\(t-960000),"lock":{"vehLockingState":2,"eventTime":\(t-960000)},
+        "door":{"frontLeftDoorStatus":0,"frontRightDoorStatus":0,"rearLeftDoorOpenStatus":0,"rearRightDoorOpenStatus":0,"trunkOpenStatus":0,"bonnetOpenStatus":0},
+        "seat":{"flSeatHeatLvl":0,"flSeatVentLvl":1,"frSeatHeatLvl":0,"frSeatVentLvl":0},
+        "period":{"bmsPackSocDsp":65,"imcuVehElecRng":300,"vehOdo":16820,"vehSpeed":0,"elecConsumePer100Km":16.8,"acInCarTemperature":25,"outsideCarTemperature":19,
+        "frontLeftTirePressure":252,"frontRightTirePressure":250,"rearLeftTirePressure":248,"rearRightTirePressure":251,
+        "frontLeftWindowPosition":0,"frontRightWindowPosition":0,"rearLeftWindowPosition":0,"rearRightWindowPosition":0,"battVoltage":12.7},
+        "ac":{"acStatus":0},"trips":[{"startTimeMs":\(t-4200000),"endTimeMs":\(t-1200000),"distanceKm":26.5,"startSoc":71,"endSoc":65},
+        {"startTimeMs":\(t-90000000),"endTimeMs":\(t-88400000),"distanceKm":14.8}],
+        "charges":[{"startTimeMs":\(t-180000000),"endTimeMs":\(t-170000000),"addedKwh":28.7}]}
+        """.utf8)
+    }
+}

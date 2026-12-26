@@ -18,7 +18,7 @@ struct KeyPresenceApp: App {
             if advanced {
                 AdvancedView(advanced: $advanced)
             } else {
-                R7View(advanced: $advanced)
+                GarageRoot(advanced: $advanced)
             }
         }
     }
@@ -36,12 +36,12 @@ struct AdvancedView: View {
                         if model.running { model.toggle() }
                         advanced = false
                     }
-                    Text("无感验证 0.14")
+                    Text("无感验证 0.15")
                         .font(.title2.bold())
 
                     DisclosureGroup("账号与接口（扫描无需登录）") {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("本版本尚不能发起短信。验证码仅用于本人在本应用中申请的登录，不要填入其他应用的验证码。").font(.footnote)
+                            Text("尚未接入厂商登录服务。不能发送验证码，请勿输入其他 App 的验证码。").font(.footnote)
                             TextField("手机号", text: $model.phone)
                                 .textFieldStyle(.roundedBorder)
                                 .keyboardType(.phonePad)
@@ -55,7 +55,7 @@ struct AdvancedView: View {
                                 .textFieldStyle(.roundedBorder)
                                 .autocorrectionDisabled()
                                 .textInputAutocapitalization(.characters)
-                        }
+                        }.disabled(!model.hasOwnerService)
 
                         VStack(spacing: 8) {
                             HStack(spacing: 8) {
@@ -74,7 +74,7 @@ struct AdvancedView: View {
                             }
                         }
                         .buttonStyle(.bordered)
-                        .disabled(model.busy)
+                        .disabled(model.busy || !model.hasOwnerService)
                         .confirmationDialog("重置设备号将清除本次登录状态", isPresented: $model.confirmReset) {
                             Button("确认重置", role: .destructive) { model.resetDevice() }
                         }
@@ -107,7 +107,7 @@ struct AdvancedView: View {
                                 Button("上锁") { model.sendRKE(.lock) }
                             }
                             .buttonStyle(.bordered)
-                            .disabled(model.armed || model.probing)
+                            .disabled(!model.hasOwnerService || model.armed || model.probing)
                         }
                         .padding(.vertical, 4)
                     }
@@ -148,6 +148,7 @@ struct AdvancedView: View {
 
 @MainActor
 final class PresenceModel: ObservableObject {
+    let hasOwnerService = OwnerAccess().stage != .unavailable
     @Published var phone = ""
     @Published var vcode = ""
     @Published var vin = ""

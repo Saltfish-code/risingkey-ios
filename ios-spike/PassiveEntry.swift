@@ -52,7 +52,7 @@ struct EntryPolicy {
 
     static func check(_ permit: EntryPermit, for request: EntryRequest, at now: Double) -> Result? {
         guard permit.request == request, permit.authenticated, permit.vehicleAllowsPassiveAction else { return .denied }
-        guard request.time <= permit.issued, permit.issued <= now, now < permit.expires,
+        guard permit.expires.isFinite, request.time <= permit.issued, permit.issued <= now, now < permit.expires,
               now - request.time <= 5 else { return .stale }
         guard permit.parked, permit.doorsClosed, let locked = permit.locked else { return .unsafe }
         if request.action == .lock && permit.occupied != false { return .unsafe }
@@ -77,6 +77,7 @@ final class EntryCoordinator {
     private var needsReview = false
     init(provider: PassiveEntryProvider? = nil) { self.provider = provider }
 
+    var installed: Bool { provider != nil }
     func invalidate() { pending = nil }
 
     func handle(_ request: EntryRequest) async -> EntryPolicy.Result {
@@ -96,7 +97,7 @@ final class EntryCoordinator {
             sent = true
             needsReview = true
             let feedback = try await provider.performAndReadBack(permit)
-            guard pending == request.id else { return .uncertain }
+            guard pending == request.id, !Task.isCancelled else { return .uncertain }
             let outcome = EntryPolicy.verify(feedback, for: request, sent: time, now: ProcessInfo.processInfo.systemUptime)
             if outcome == .confirmed { needsReview = false }
             return outcome
