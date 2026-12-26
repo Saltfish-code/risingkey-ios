@@ -23,6 +23,40 @@ do {
         precondition(ScanPolicy.signal(value) == "\(value) dBm")
     }
 
+    precondition(band.enter == Double(near) && band.leave == Double(far))
+    precondition(ScanPolicy.fresh(14.99) && !ScanPolicy.fresh(15))
+
+    // Every three-reading median stays at the threshold despite one extreme.
+    for (value, spike, count, event) in [(near, -127, 5, Approach.Event.near),
+                                         (far, 20, 6, Approach.Event.far)] {
+        var smoothed = Approach()
+        for second in 0..<count {
+            let reading = second == 2 ? spike : value
+            let result = smoothed.observe(reading, at: Double(second), band: band)
+            precondition(result == (second == count - 1 ? event : nil))
+        }
+    }
+
+    // A median one dBm inside the band breaks a pending streak in either direction.
+    // After that, the first crossing sample still leaves the median inside the band.
+    var crossing = Approach()
+    var tick = 0.0
+    func feed(_ readings: [Int], from zone: Approach.Zone, ending event: Approach.Event) {
+        for (index, reading) in readings.enumerated() {
+            precondition(crossing.zone == zone)
+            let result = crossing.observe(reading, at: tick, band: band)
+            precondition(result == (index == readings.count - 1 ? event : nil))
+            // Conflicting duplicates must neither count nor change the next median.
+            precondition(crossing.observe(near, at: tick, band: band) == nil)
+            precondition(crossing.observe(far, at: tick, band: band) == nil)
+            tick += 1
+        }
+    }
+    feed(Array(repeating: far, count: 6), from: .unknown, ending: .far)
+    feed([near, near, near - 1, near - 1, near, near, near, near], from: .far, ending: .arrived)
+    feed([far, far, far, far + 1, far + 1, far, far, far, far, far], from: .near, ending: .departed)
+    precondition(crossing.zone == .far)
+
     // A duplicate and a premature callback cannot advance or delay confirmation.
     var route = Approach()
     for time in [0.0, 0, 0.79, 0.8, 2, 3] {
@@ -75,6 +109,8 @@ do {
     precondition(!watch.expire(at: 58.99))
     precondition(watch.observe(21, at: 59, background: true) != nil)
     precondition(watch.last == nil && watch.received == 45 && watch.interruptions == 1)
+    precondition(watch.lastSignal == nil && watch.route.zone == .unknown)
+    precondition(!watch.expire(at: 59) && watch.interruptions == 1)
     for second in 60...64 {
         _ = watch.observe(near, at: Double(second), background: false)
     }
@@ -84,6 +120,14 @@ do {
     // A late slot cannot replace the latest live reading or reset the detector.
     var live = LiveSignal()
     for second in 0...5 { live.receive(far, elapsed: Double(second), band: band) }
+    var stale = live
+    for second in 20...24 {
+        stale.receive(near, elapsed: Double(second), band: band)
+    }
+    // At exactly 15 seconds the old far zone has expired. Near is a new baseline.
+    precondition(stale.events.isEmpty)
+    for second in 25...29 { stale.receive(far, elapsed: Double(second), band: band) }
+    precondition(stale.events.map { $0.time } == [29] && stale.events.first?.action == .lock)
     live.receive(near, elapsed: 2, band: band)
     for second in 6...9 { live.receive(near, elapsed: Double(second), band: band) }
     precondition(live.events.map { $0.time } == [9])

@@ -13,8 +13,11 @@ final class RisingKeyAPI {
         var tenantCode: String = "R_Tenant"
     }
 
-    private static let transport: URLSession = {
-        let config = URLSessionConfiguration.default
+    private let transport: URLSession = {
+        // Keep authentication state scoped to this API instance.
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.urlCredentialStorage = nil
         config.timeoutIntervalForRequest = 20
         config.timeoutIntervalForResource = 45
         return URLSession(configuration: config)
@@ -108,7 +111,7 @@ final class RisingKeyAPI {
             req.httpBody = pairs.joined(separator: "&").data(using: .utf8)
         }
 
-        let (data, resp) = try await Self.transport.data(for: req)
+        let (data, resp) = try await transport.data(for: req)
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
         let body = String(data: data, encoding: .utf8) ?? data.hex
         return Response(status: status, body: body)
@@ -186,7 +189,7 @@ final class RisingKeyAPI {
         ]
         req.httpBody = pairs.joined(separator: "&").data(using: .utf8)
 
-        let (respData, resp) = try await Self.transport.data(for: req)
+        let (respData, resp) = try await transport.data(for: req)
         return Response(status: (resp as? HTTPURLResponse)?.statusCode ?? 0,
                         body: String(data: respData, encoding: .utf8) ?? "")
     }
@@ -268,7 +271,7 @@ final class RisingKeyAPI {
         req.setValue(sign, forHTTPHeaderField: "X-RK-Sign")
         req.httpBody = Data(envelope.utf8)
 
-        let (data, resp) = try await Self.transport.data(for: req)
+        let (data, resp) = try await transport.data(for: req)
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
         let body = String(data: data, encoding: .utf8) ?? ""
         if let respSign = (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "X-RK-Resp-Sign") {

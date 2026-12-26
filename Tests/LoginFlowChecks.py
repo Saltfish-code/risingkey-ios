@@ -6,6 +6,9 @@ import unittest
 SOURCE = (Path(__file__).resolve().parents[1] / "ios-spike/KeyPresenceApp.swift").read_text()
 
 
+API = (Path(__file__).resolve().parents[1] / "ios-spike/RisingKeyAPI.swift").read_text()
+
+
 def method(name):
     match = re.search(r"^    (?:private )?func " + name + r"\(.*?^    }", SOURCE, re.M | re.S)
     if not match:
@@ -22,6 +25,29 @@ class LoginFlowChecks(unittest.TestCase):
             if position < 0:
                 self.fail(f"{name} failed at step {index + 1}")
             offset = position + len(step)
+
+    def test_session_storage(self):
+        for setting in ("private let transport: URLSession", "URLSessionConfiguration.ephemeral",
+                        "config.urlCache = nil", "config.urlCredentialStorage = nil"):
+            self.assertTrue(setting in API)
+        self.assertFalse(re.search(r"URLSession.shared|UserDefaults|SecItem|httpCookieStorage\s*=", API))
+        self.assertEqual(API.count("transport.data(for: req)"), 3)
+        self.assertFalse(re.search(r"UserDefaults.*(?:session|token|vcode|validate)", SOURCE, re.I))
+
+    def test_login_logs(self):
+        flow = " ".join(method(name) for name in ("sendCode", "login", "exchange"))
+        self.assertFalse(re.search(r"\b(?:print|debugPrint|NSLog|os_log|dump)\(", API + flow))
+        for argument in flow.split("append(")[1:]:
+            if argument.startswith("codeStatus)"):
+                continue
+            literal = re.match(r'"([^"]*)"\)', argument)
+            self.assertIsNotNone(literal)
+            for expression in re.findall(r"\\\(([^)]*)\)", literal.group(1)):
+                self.assertTrue(expression in ("response.status", "sent", "r.status", "swap.status"))
+
+    def test_logout_and_reset(self):
+        self.ordered("cancelLogin", "guard !busy else { return }", "clearLogin()")
+        self.ordered("resetDevice", "UserDefaults.standard.removeObject", "clearLogin()")
 
     def test_sms(self):
         self.ordered("sendCode", "guard !busy, showCaptcha, secondsLeft == 0",
