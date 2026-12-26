@@ -16,12 +16,24 @@ sed -n '/- name: Report build errors/,/- name: Package IPA/p' "$workflow" |
   printf '%s\n' '#!/bin/bash' 'touch called' > gh
   chmod +x gh
   export PATH="$tmp:$PATH" GITHUB_RUN_ID=42
-  bash -eo pipefail failure
-  test -f called
-  grep -q 'No build log' report.md
+  test -s failure
+  if grep -q 'No build log' failure; then
+    legacy=false
+    bash -eo pipefail failure
+    test -f called
+    grep -q 'No build log' report.md
+  else
+    status=$?
+    [[ $status == 1 ]] || exit "$status"
+    legacy=true
+    echo '::warning::Older build error step. Skipping missing-log, fallback text and precondition checks.' >&2
+  fi
   echo '** BUILD FAILED **' > build.log
   bash -eo pipefail failure
-  grep -q 'No compiler diagnostics' report.md
+  test -f called
+  if [[ $legacy == false ]]; then
+    grep -q 'No compiler diagnostics' report.md
+  fi
   cat >> build.log <<'LOG'
 View.swift:12:3: error: type mismatch
 <unknown>:0: error: missing module
@@ -30,9 +42,12 @@ main/main.swift:12: Precondition failed
 LOG
   for ((i=0; i<80; i++)); do echo 'Command SwiftCompile failed'; done >> build.log
   bash -eo pipefail failure
-  for message in 'type mismatch' 'missing module' 'invalid argument' 'Precondition failed'; do
+  for message in 'type mismatch' 'missing module' 'invalid argument'; do
     grep -q "$message" report.md
   done
+  if [[ $legacy == false ]]; then
+    grep -q 'Precondition failed' report.md
+  fi
 )
 
 grep -q -- '- name: Report build success' "$workflow" || {

@@ -1,0 +1,64 @@
+"""Offline source checks for app wiring outside the standalone Swift policy."""
+from pathlib import Path
+import re
+import unittest
+
+SOURCE = (Path(__file__).resolve().parents[1] / "ios-spike/KeyPresenceApp.swift").read_text()
+
+
+def method(name):
+    match = re.search(r"^    (?:private )?func " + name + r"\(.*?^    }", SOURCE, re.M | re.S)
+    if not match:
+        raise AssertionError("Missing login method")
+    return " ".join(match.group().split())
+
+
+class LoginFlowChecks(unittest.TestCase):
+    def ordered(self, name, *steps):
+        body = method(name)
+        offset = 0
+        for index, step in enumerate(steps):
+            position = body.find(step, offset)
+            if position < 0:
+                self.fail(f"{name} failed at step {index + 1}")
+            offset = position + len(step)
+
+    def test_sms(self):
+        self.ordered("sendCode", "guard !busy, showCaptcha, secondsLeft == 0",
+                     "response.reply?.sent == true", "guard sent else { return",
+                     "self.clearLogin()", "self.stage = .codeSent", "self.startCountdown()")
+
+    def test_code_consumed_on_error(self):
+        self.ordered("login", "guard stage.canLogin(code: vcode)", 'defer { vcode = "" }',
+                     "try await api.quickLogin", "let token = reply.credential else",
+                     "return append", "api.session.tspToken = token",
+                     "stage = .awaitingExchange", "try await exchange()")
+
+    def test_timeout_retry(self):
+        self.ordered("run", "defer { busy = false }", "try await work()",
+                     "stage.requestFailure(timedOut: (error as? URLError)?.code == .timedOut)")
+        for name in ["run", "login", "exchange"]:
+            self.assertFalse("clearLogin()" in method(name))
+
+    def test_exchange(self):
+        self.ordered("exchange", "guard stage == .awaitingExchange, !api.session.tspToken.isEmpty",
+                     "try await api.swapToken()", "guard acceptsSession(swap) else { return }",
+                     'if let swapToken = swap.reply?.string("swapToken") {',
+                     "api.session.tspToken = swapToken", "stage = .ready")
+        self.assertEqual(method("exchange").count("stage = "), 1)
+        self.assertEqual(method("exchange").count("api.session.tspToken = "), 1)
+
+    def test_expiry_and_forbidden(self):
+        self.ordered("acceptsSession", "if stage.sessionExpired(status: response.status) { clearLogin()",
+                     "return false", "if response.status == 403", "return false", "return true")
+        self.assertEqual(method("acceptsSession").count("clearLogin()"), 1)
+
+    def test_cleanup(self):
+        self.ordered("clearLogin", "countdown?.cancel()", "countdown = nil", "secondsLeft = 0",
+                     "clearKey()", "stage = .idle", 'vcode = ""', "api = RisingKeyAPI(")
+        self.ordered("clearKey", 'api.session.keyId = ""', 'api.session.vin = ""', "clearHandshake()")
+        self.ordered("clearHandshake", "handshake = nil", "keySession.k2 = nil", "keySession.iv = nil")
+
+
+if __name__ == "__main__":
+    unittest.main()

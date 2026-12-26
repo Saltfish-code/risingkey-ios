@@ -44,3 +44,122 @@ do {
     precondition(malformed?.string("swapToken") == nil)
     precondition(LoginReply(status: 401, body: #"{"data":{"isSend":true}}"#) == nil)
 }
+
+do {
+    // A retry must direct the user back to the failed step.
+    for timedOut in [true, false] {
+        let reason = timedOut ? "请求超时" : "请求失败，请检查网络"
+        precondition(LoginStage.codeSent.requestFailure(timedOut: timedOut) == reason + "，请重新输入验证码后重试")
+        precondition(LoginStage.awaitingExchange.requestFailure(timedOut: timedOut) == reason + "，请重试凭证交换")
+    }
+
+    func reply(_ payload: String, status: Int = 200) -> LoginReply? {
+        LoginReply(status: status, body: "{\"data\":\(payload)}")
+    }
+
+    precondition(reply(#"{"isSend":"TrUe"}"#)?.sent == true)
+    precondition(reply(#"{"isSend":"true "}"#)?.sent == false)
+    precondition(reply(#"{"isSend":true}"#, status: 504) == nil)
+    precondition(reply(#"{"loginData":{"isSend":true}}"#)?.sent == false)
+
+    let partial = reply(#"{"tenantCode":"fixture","userId":"fixture","swapToken":"fixture"}"#)
+    precondition(partial != nil && partial?.credential == nil)
+    let quick = reply(#"{"token":" ","loginData":{"accessToken":"fixture"}}"#)
+    precondition(quick?.credential == "fixture" && quick?.userId == nil && quick?.tenantCode == nil)
+    precondition(quick?.string("swapToken") == nil)
+    let invalid = reply(#"{"swapToken":"bad\nvalue","loginData":{"swapToken":"fixture"}}"#)
+    precondition(invalid != nil && invalid?.string("swapToken") == nil)
+    let exchanged = #"{"swapToken":"fixture"}"#
+    for status in [401, 403, 408, 503] {
+        precondition(reply(exchanged, status: status) == nil)
+    }
+    precondition(reply(exchanged)?.string("swapToken") == "fixture")
+}
+
+// The Foundation-only runner cannot instantiate the iOS model. Check ordering
+// within each production method separately from the runtime policy checks above.
+do {
+    let source = try String(contentsOfFile: "ios-spike/KeyPresenceApp.swift", encoding: .utf8)
+    func checkOrder(_ method: String, _ steps: [String]) {
+        guard let start = source.range(of: "func " + method + "("),
+              let end = source.range(of: "\n    }", range: start.upperBound..<source.endIndex) else {
+            preconditionFailure("Missing login method")
+        }
+        var rest = source[start.upperBound..<end.lowerBound]
+        for step in steps {
+            guard let match = rest.range(of: step) else {
+                preconditionFailure("Unexpected login transition in \(method)")
+            }
+            rest = rest[match.upperBound...]
+        }
+    }
+
+    checkOrder("sendCode", ["secondsLeft == 0", "try await sender.sendVCode", "guard sent else",
+                            "self.clearLogin()", "self.stage = .codeSent", "self.startCountdown()",
+                            "self.codeError((error as? URLError)?.code == .timedOut"])
+    checkOrder("run", ["guard !busy", "busy = true", "defer { busy = false }", "try await work()",
+                       "stage.requestFailure(timedOut: (error as? URLError)?.code == .timedOut)"])
+    checkOrder("login", ["guard stage.canLogin(code: vcode)", "defer { vcode = \"\" }",
+                         "try await api.quickLogin", "let token = reply.credential else",
+                         "api.session.tspToken = token", "stage = .awaitingExchange", "try await exchange()"])
+    checkOrder("exchange", ["guard stage == .awaitingExchange, !api.session.tspToken.isEmpty",
+                            "try await api.swapToken()", "guard acceptsSession(swap) else { return }",
+                            "if let swapToken = swap.reply?.string(\"swapToken\")",
+                            "api.session.tspToken = swapToken", "stage = .ready"])
+    checkOrder("acceptsSession", ["if stage.sessionExpired(status: response.status)", "clearLogin()",
+                                  "return false", "if response.status == 403", "return false", "return true"])
+    checkOrder("cancelLogin", ["guard !busy else { return }", "clearLogin()"])
+    checkOrder("clearLogin", ["countdown?.cancel()", "countdown = nil", "secondsLeft = 0",
+                              "clearKey()", "stage = .idle", "vcode = \"\"", "api = RisingKeyAPI("])
+    checkOrder("clearKey", ["api.session.keyId = \"\"", "api.session.vin = \"\"", "clearHandshake()"])
+    checkOrder("clearHandshake", ["handshake = nil", "keySession.k2 = nil", "keySession.iv = nil"])
+}
+
+do {
+    let phone = String(repeating: "0", count: 11)
+    precondition(LoginStage.validPhone(phone))
+    for invalid in [String(phone.dropLast()), phone + "0", " " + String(phone.dropFirst()),
+                    String(repeating: "０", count: 11)] {
+        precondition(!LoginStage.validPhone(invalid))
+    }
+    for stage in [LoginStage.idle, .codeSent, .awaitingExchange, .ready] {
+        precondition(stage.canLogin(code: "01") == (stage == .codeSent))
+    }
+    for invalid in ["", " ", "1\n", "1a", "０"] {
+        precondition(!LoginStage.codeSent.canLogin(code: invalid))
+    }
+    for timeout in [true, false] {
+        let reason = timeout ? "请求超时" : "请求失败，请检查网络"
+        precondition(LoginStage.codeSent.requestFailure(timedOut: timeout) == reason + "，请重新输入验证码后重试")
+        precondition(LoginStage.awaitingExchange.requestFailure(timedOut: timeout) == reason + "，请重试凭证交换")
+    }
+}
+
+do {
+    func reply(_ payload: String, status: Int = 200) -> LoginReply? {
+        LoginReply(status: status, body: "{\"data\":\(payload)}")
+    }
+
+    for flag in ["true", #""TrUe""#] {
+        precondition(reply("{\"isSend\":\(flag)}")?.sent == true)
+    }
+    for flag in ["false", "1", "null", #"" true ""#] {
+        precondition(reply("{\"isSend\":\(flag)}")?.sent == false)
+    }
+
+    let partial = reply(#"{"tenantCode":"x","token":" ","loginData":{"accessToken":"a\nb"}}"#)
+    precondition(partial != nil && partial?.credential == nil)
+    let quick = reply(#"{"accessToken":"a","loginData":{"token":"b","swapToken":"c"}}"#)
+    precondition(quick?.credential == "a" && quick?.string("swapToken") == nil)
+    precondition(reply(#"{"token":false,"loginData":{"accessToken":"b"}}"#)?.credential == "b")
+
+    let exchanged = reply(#"{"swapToken":"c"}"#, status: 299)
+    precondition(exchanged?.string("swapToken") == "c" && exchanged?.credential == nil)
+    for value in ["null", "1", #""a\rb""#, #"" ""#] {
+        let incomplete = reply("{\"swapToken\":\(value)}")
+        precondition(incomplete != nil && incomplete?.string("swapToken") == nil)
+    }
+    for status in [199, 300, 401, 403, 408, 500] {
+        precondition(reply(#"{"isSend":true,"token":"a","swapToken":"b"}"#, status: status) == nil)
+    }
+}

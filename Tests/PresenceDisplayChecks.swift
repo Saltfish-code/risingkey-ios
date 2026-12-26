@@ -13,4 +13,15 @@ do {
     precondition(PresenceDisplay.phase(stale: false, start: later, now: start) == .stale)
     precondition(PresenceDisplay.phase(stale: false, start: start, now: end) == .finished)
     precondition(PresenceDisplay.phase(stale: true, start: start, now: end.addingTimeInterval(1)) == .finished)
+
+    precondition(PresenceDisplay.statusText("") == "状态未知 · 请打开应用核对")
+    precondition(PresenceDisplay.statusText(" \n\t ") == "状态未知 · 请打开应用核对")
+    precondition(PresenceDisplay.statusText(" 计时已中断\n\n请核对 ") == "计时已中断 请核对")
+    precondition(PresenceDisplay.phase(stale: false, start: start, now: start) == .countdown(start...end))
+    precondition(PresenceDisplay.phase(stale: false, start: start, now: end.addingTimeInterval(-0.1)) == .countdown(start...end))
+    precondition(PresenceDisplay.phase(stale: false, start: nil, now: later, status: "已中断") == .interrupted)
+    precondition(PresenceDisplay.phase(stale: false, start: start, now: later, status: "计时中断") == .interrupted)
+    precondition(PresenceDisplay.phase(stale: true, start: start, now: later, status: "已中断") == .stale)
+    precondition(PresenceDisplay.phase(stale: false, start: start, now: end, status: "已中断") == .finished)
+    precondition(PresenceDisplay.phase(stale: true, start: start, now: end) == .finished)
 }
