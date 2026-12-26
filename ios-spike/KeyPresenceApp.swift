@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import ActivityKit
 import CoreBluetooth
 import Security
@@ -8,50 +9,37 @@ final class KeySession: IccdSessionKeyProvider {
     var iv: Data?
 }
 
-struct KeyPresenceAttributes: ActivityAttributes {
-    struct ContentState: Codable, Hashable {
-        var status: String
-    }
-    var mode: String
-}
-
 @main
 struct KeyPresenceApp: App {
+    @Environment(\.scenePhase) private var phase
     @StateObject private var model = PresenceModel()
 
     var body: some Scene {
         WindowGroup {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("凡凡车控 · iOS 验证版")
+                    Text("无感验证 0.4")
                         .font(.title2.bold())
 
-                    GroupBox("账号与车辆") {
+                    DisclosureGroup("账号与接口（扫描无需登录）") {
                         VStack(alignment: .leading, spacing: 8) {
                             TextField("手机号", text: $model.phone)
                                 .textFieldStyle(.roundedBorder)
                                 .keyboardType(.phonePad)
-                            TextField("短信验证码", text: $model.vcode)
+                            SecureField("短信验证码", text: $model.vcode)
                                 .textFieldStyle(.roundedBorder)
                                 .keyboardType(.numberPad)
                             TextField("VIN（17 位）", text: $model.vin)
                                 .textFieldStyle(.roundedBorder)
                                 .autocorrectionDisabled()
                                 .textInputAutocapitalization(.characters)
-                            TextField("车广播名后 12 位（可留空记录全部）", text: $model.suffix)
-                                .textFieldStyle(.roundedBorder)
-                                .autocorrectionDisabled()
-                                .textInputAutocapitalization(.characters)
                         }
-                        .padding(.vertical, 4)
-                    }
 
-                    GroupBox("接口验证") {
                         VStack(spacing: 8) {
                             HStack(spacing: 8) {
                                 Button("短信登录") { model.run { try await model.login() } }
-                                Button("token 交换") { model.run { _ = try await model.api.swapToken() } }
-                                Button("获取车辆") { model.run { _ = try await model.api.getUserVehicles() } }
+                                Button("token 交换") { model.run { _ = try await model.exchange() } }
+                                Button("获取车辆") { model.run { _ = try await model.fetchVehicles() } }
                             }
                             HStack(spacing: 8) {
                                 Button("白盒初始化") { model.run { try await model.whiteBoxInit() } }
@@ -60,14 +48,23 @@ struct KeyPresenceApp: App {
                             }
                             HStack(spacing: 8) {
                                 Button("时间同步") { model.run { try await model.timeSync() } }
-                                Button("重置设备号") { model.resetDevice() }
+                                Button("重置设备号") { model.confirmReset = true }
                             }
                         }
                         .buttonStyle(.bordered)
+                        .disabled(model.busy)
+                        .confirmationDialog("重置设备号将清除本次登录状态", isPresented: $model.confirmReset) {
+                            Button("确认重置", role: .destructive) { model.resetDevice() }
+                        }
                         .padding(.vertical, 4)
                     }
 
                     GroupBox("后台蓝牙") {
+                        TextField("广播名后 12 位，留空浏览", text: $model.suffix)
+                            .textFieldStyle(.roundedBorder)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.characters)
+                            .disabled(model.running)
                         VStack(spacing: 8) {
                             HStack {
                                 Button(model.running ? "停止扫描" : "开始验证") { model.toggle() }
@@ -78,6 +75,11 @@ struct KeyPresenceApp: App {
                             }
                             HStack(spacing: 8) {
                                 Button("连接 ICCE") { model.connectIccd() }
+                                Button("断开") { model.disconnect() }
+                            }
+                            .buttonStyle(.bordered)
+                            DisclosureGroup("报文测试（首次验证无需操作）") {
+                                Button("发状态通知") { model.sendAppStatus() }
                                 Button("RKE 挑战") { model.sendRkeChallenge() }
                                 Button("解锁") { model.sendRKE(.unlock) }
                                 Button("上锁") { model.sendRKE(.lock) }
@@ -87,10 +89,25 @@ struct KeyPresenceApp: App {
                         .padding(.vertical, 4)
                     }
 
+                    if !model.candidates.isEmpty {
+                        Text("附近广播（仅本机显示，截图时请遮挡）").font(.headline)
+                        ForEach(model.candidates.keys.sorted(), id: \.self) { name in
+                            Button {
+                                model.toggle()
+                                model.suffix = String(name.suffix(12))
+                            } label: {
+                                Text("\(name) · \(ScanPolicy.signal(model.candidates[name] ?? 127))")
+                            }
+                            .disabled(name.count < 12 || ScanPolicy.suffix(String(name.suffix(12))) == nil)
+                        }
+                        Text("点选已确认的车辆会停止浏览并填入后缀，再点开始验证。").font(.caption)
+                    }
+                    FieldTestView(model: model)
+                    ReportView(model: model)
                     Text("日志").font(.headline)
                     VStack(alignment: .leading, spacing: 4) {
-                        ForEach(model.logs, id: \.self) { line in
-                            Text(line)
+                        ForEach(Array(model.logs.enumerated()), id: \.offset) { entry in
+                            Text(entry.element)
                                 .font(.footnote.monospaced())
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -99,6 +116,8 @@ struct KeyPresenceApp: App {
                 }
                 .padding()
             }
+            .scrollDismissesKeyboard(.immediately)
+            .onChange(of: phase) { _, value in model.recordPhase(value) }
         }
     }
 }
@@ -109,11 +128,114 @@ final class PresenceModel: ObservableObject {
     @Published var vcode = ""
     @Published var vin = ""
     @Published var suffix = ""
+    @Published var candidates: [String: Int] = [:]
     @Published var running = false
     @Published var stateText = "未启动"
     @Published var logs: [String] = []
 
-    var api = RisingKeyAPI()
+    @Published var confirmReset = false
+    @Published var busy = false
+    private var lastSeen = Date.distantPast
+    private var expiry: Task<Void, Never>?
+    private var hits = 0
+    private var backgroundHits = 0
+    private var inBackground = false
+    private var lastCandidateLog = Date.distantPast
+    @Published private(set) var sample: SignalSample?
+    @Published private(set) var elapsed = 0
+    @Published private(set) var results: [String: SignalSample] = [:]
+    @Published private(set) var history = UserDefaults.standard.stringArray(forKey: "fieldReports") ?? []
+    private var sampling: Task<Void, Never>?
+    private var started = Date()
+    private var hasSnapshot = false
+    private var backgroundTotal = 0
+    private var backgroundStart: TimeInterval?
+    private var backgroundSeconds = 0
+
+    var report: String {
+        let date = started.formatted(date: .numeric, time: .standard)
+        var lines = ["\(date) · 无感验证 0.4 · iOS " + UIDevice.current.systemVersion,
+                     "目标回调 \(hits) 次，后台 \(backgroundTotal) 次，已结束的后台时段合计 \(backgroundSeconds) 秒"]
+        for key in SignalSample.positions {
+            guard let result = results[key] else { continue }
+            lines.append(result.summary)
+            lines.append("逐秒 dBm（– 表示无读数） " + result.series)
+        }
+        return (lines + Array(logs.reversed())).joined(separator: "\n")
+    }
+
+    private func archive() {
+        guard !suffix.isEmpty else { return }
+        var list = history
+        if hasSnapshot && !list.isEmpty { list.removeFirst() }
+        list.insert(report, at: 0)
+        history = Array(list.prefix(3))
+        hasSnapshot = true
+        UserDefaults.standard.set(history, forKey: "fieldReports")
+    }
+
+    func clearHistory() {
+        hasSnapshot = false
+        history = []
+        UserDefaults.standard.removeObject(forKey: "fieldReports")
+    }
+
+    func beginSample(_ position: String) {
+        guard running, !suffix.isEmpty, sample == nil else { return }
+        elapsed = 0
+        sample = SignalSample(position: position, start: ProcessInfo.processInfo.systemUptime)
+        append("开始标定 " + position)
+        sampling = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds: 250_000_000) } catch { return }
+                guard let self, let current = self.sample else { return }
+                let age = Int(ProcessInfo.processInfo.systemUptime - current.start)
+                if age >= SignalSample.duration {
+                    self.results[position] = current
+                    self.sample = nil
+                    self.append(current.summary)
+                    self.archive()
+                    return
+                }
+                if self.elapsed != age { self.elapsed = age }
+            }
+        }
+    }
+
+    func cancelSample() {
+        guard sample != nil else { return }
+        sampling?.cancel()
+        sample = nil
+        append("本档标定取消，保留已完成的结果")
+    }
+
+    func recordPhase(_ phase: ScenePhase) {
+        guard running else { return }
+        if phase == .background && !inBackground {
+            cancelSample()
+            backgroundStart = ProcessInfo.processInfo.systemUptime
+            inBackground = true
+            backgroundHits = 0
+            append("进入后台")
+            archive()
+        } else if phase == .active && inBackground {
+            inBackground = false
+            let now = ProcessInfo.processInfo.systemUptime
+            let seconds = Int(now - (backgroundStart ?? now))
+            backgroundSeconds += seconds
+            append("回到前台，后台 \(seconds) 秒，目标广播 \(backgroundHits) 次")
+            archive()
+        }
+    }
+
+    private static func deviceID() -> String {
+        if let saved = UserDefaults.standard.string(forKey: "installDeviceID"), !saved.isEmpty { return saved }
+        let id = CryptoUtils.randomUUID()
+        UserDefaults.standard.set(id, forKey: "installDeviceID")
+        return id
+    }
+
+    private lazy var api = RisingKeyAPI(deviceId: PresenceModel.deviceID())
     private let whitebox = PlaceholderWhitebox()
     private let keySession = KeySession()
     private var scanner: BlePresenceScanner?
@@ -128,47 +250,67 @@ final class PresenceModel: ObservableObject {
     }
 
     func run(_ work: @escaping @MainActor () async throws -> Void) {
+        guard !busy else { return }
+        busy = true
         Task {
+            defer { busy = false }
             do {
                 try await work()
+            } catch let error as IccdError {
+                append(error.localizedDescription)
             } catch {
-                append("失败: \(error.localizedDescription)")
+                append("失败: 错误码 \((error as NSError).code)")
             }
         }
     }
 
     func resetDevice() {
-        api = RisingKeyAPI()
-        append("已生成新 deviceId: \(api.session.deviceId)")
-        append("白盒 UUID: \(api.session.udid)")
+        UserDefaults.standard.removeObject(forKey: "installDeviceID")
+        api = RisingKeyAPI(deviceId: Self.deviceID())
+        append("已生成新设备号")
     }
 
     // MARK: - 接口步骤
 
     func login() async throws {
+        guard !phone.isEmpty, !vcode.isEmpty else { return append("请填写手机号和验证码") }
+        api = RisingKeyAPI(deviceId: Self.deviceID())
         let r = try await api.quickLogin(phone: phone, vcode: vcode)
-        append("短信登录 HTTP \(r.status): \(r.body)")
+        append("短信登录 HTTP \(r.status)")
+        guard (200..<300).contains(r.status) else { return }
         if let obj = try? JSONSerialization.jsonObject(with: Data(r.body.utf8)) as? [String: Any],
            let data = obj["data"] as? [String: Any] {
             if let token = data["token"] as? String { api.session.tspToken = token }
             if let access = data["accessToken"] as? String, api.session.tspToken.isEmpty { api.session.tspToken = access }
             if let tenant = data["tenantCode"] as? String { api.session.tenantCode = tenant }
-            append("已保存 token=\(api.session.tspToken.isEmpty ? "空" : "有") tenant=\(api.session.tenantCode)")
+            append("已保存 token=\(api.session.tspToken.isEmpty ? "空" : "有")")
         }
+        vcode = ""
+        try await exchange()
+    }
+
+    func fetchVehicles() async throws {
+        let r = try await api.getUserVehicles()
+        append("获取车辆 HTTP \(r.status)，响应 \(r.body.utf8.count) 字节")
+    }
+
+    func exchange() async throws {
+        guard !api.session.tspToken.isEmpty else { return append("尚未取得登录凭证，已跳过交换") }
         let swap = try await api.swapToken()
-        append("token 交换 HTTP \(swap.status): \(swap.body)")
-        if let obj = try? JSONSerialization.jsonObject(with: Data(swap.body.utf8)) as? [String: Any],
+        append("token 交换 HTTP \(swap.status)")
+        if (200..<300).contains(swap.status), let obj = try? JSONSerialization.jsonObject(with: Data(swap.body.utf8)) as? [String: Any],
            let data = obj["data"] as? [String: Any],
-           let swapToken = data["swapToken"] as? String {
+           let swapToken = data["swapToken"] as? String, !swapToken.isEmpty {
             api.session.tspToken = swapToken
             append("已使用 swapToken")
+        } else {
+            append("未取得交换凭证")
         }
     }
 
     func whiteBoxInit() async throws {
-        append("deviceId=\(api.session.deviceId) osType=ios udid=\(api.session.udid)")
         let r = try await api.whiteBoxInit()
-        append("whiteBoxInitalize HTTP \(r.status): \(r.body)")
+        append("whiteBoxInitalize HTTP \(r.status)")
         if let obj = try? JSONSerialization.jsonObject(with: Data(r.body.utf8)) as? [String: Any] {
             var whiteData: [String: Any]? = obj["data"] as? [String: Any]
             if whiteData == nil, let s = obj["data"] as? String,
@@ -181,29 +323,34 @@ final class PresenceModel: ObservableObject {
                 let ok = whitebox.setWhiteBoxInfo(symList: sym, asymList: asym)
                 append("WhiteResponse: sym=\(sym.count) asym=\(asym.count) 白盒层就绪=\(ok)")
             } else {
-                append("服务端响应: \(r.body.prefix(200))")
+                append("初始化响应缺少可解析的数据")
             }
         }
     }
 
     func queryKey() async throws {
+        api.session.keyId = ""
+        vin = vin.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard vin.count == 17 else { return append("请输入 17 位 VIN") }
+        api.session.vin = vin
         let r = try await api.queryKey(vin: vin.uppercased())
-        append("queryKey HTTP \(r.status): \(r.body)")
+        append("queryKey HTTP \(r.status)")
+        guard (200..<300).contains(r.status) else { return }
         if let obj = try? JSONSerialization.jsonObject(with: Data(r.body.utf8)) as? [String: Any],
            let data = obj["data"] as? [String: Any],
            let keyId = data["keyId"] as? String {
             api.session.keyId = keyId
-            append("keyId=\(keyId) status=\(data["status"] ?? "") ")
+            append("已收到钥匙编号")
         }
     }
 
     func downloadKey() async throws {
-        guard !api.session.keyId.isEmpty else {
+        guard !api.session.keyId.isEmpty, api.session.vin == vin.uppercased() else {
             append("请先查询钥匙拿到 keyId")
             return
         }
         let r = try await api.downloadKey(keyId: api.session.keyId)
-        append("downloadKey HTTP \(r.status): \(r.body)")
+        append("downloadKey HTTP \(r.status)")
         if let obj = try? JSONSerialization.jsonObject(with: Data(r.body.utf8)) as? [String: Any] {
             var keyJson: [String: Any]? = obj["data"] as? [String: Any]
             if keyJson == nil, let s = obj["data"] as? String {
@@ -212,28 +359,41 @@ final class PresenceModel: ObservableObject {
             if let k = keyJson, let ks = k["ks"] as? String, let krHex = k["krHex"] as? String,
                let kr = k["kr"] as? [String: Any], let kid = kr["keyId"] as? String {
                 handshake = IccdHandshake(ksHex: ks, keyId: kid, krHex: krHex)
-                append("已载入钥匙数据 keyId=\(kid) ks=\(ks.prefix(8))...，连接车辆后会自动走蓝牙认证")
+                append("已载入钥匙数据，连接车辆后自动走蓝牙认证")
             }
         }
     }
 
     func timeSync() async throws {
-        guard !api.session.keyId.isEmpty else {
+        guard !api.session.keyId.isEmpty, api.session.vin == vin.uppercased() else {
             append("请先查询钥匙拿到 keyId")
             return
         }
         let r = try await api.timeSync(keyId: api.session.keyId, rnd: CryptoUtils.randomNonce(length: 8))
-        append("timeSync HTTP \(r.status): \(r.body)")
+        append("timeSync HTTP \(r.status)")
     }
 
     // MARK: - ICCE 蓝牙握手
 
+    func disconnect() {
+        iccd?.disconnect()
+        append("已取消连接")
+    }
+
     func connectIccd() {
-        guard let p = targetPeripheral else {
+        guard running, ScanPolicy.fresh(Date().timeIntervalSince(lastSeen)), let p = targetPeripheral else {
             append("先开始扫描并靠近车辆，等发现车广播后再连接")
             return
         }
         iccd?.connect(to: p)
+    }
+
+    func sendAppStatus() {
+        let c = IccdCommands.appStatusNotify(0x07)
+        run {
+            _ = try self.iccd?.send(msgId: c.msgId, cmdId: c.cmdId, tlv: c.tlv,
+                                    encrypted: c.encrypted, isRequest: c.isRequest)
+        }
     }
 
     func sendRkeChallenge() {
@@ -260,19 +420,43 @@ final class PresenceModel: ObservableObject {
 
     func toggle() {
         if running {
+            append("本轮目标广播 \(hits) 次，附近名称 \(candidates.count) 个")
+            cancelSample()
+            expiry?.cancel()
+            iccd?.disconnect()
             scanner?.stop()
-            if let a = activity { Task { await a.end(dismissalPolicy: .immediate) } }
+            targetPeripheral = nil
+            candidates.removeAll()
+            if let a = activity { Task { await a.end(nil, dismissalPolicy: .immediate) } }
             activity = nil
             running = false
             stateText = "已停止"
+            archive()
         } else {
-            startLiveActivity()
+            guard let value = ScanPolicy.suffix(suffix) else {
+                return append("请输入 12 位英文、数字或可见 ASCII 字符，或留空浏览")
+            }
+            if hasSnapshot || !results.isEmpty {
+                logs.removeAll()
+                results.removeAll()
+            }
+            hasSnapshot = false
+            started = Date()
+            backgroundStart = nil
+            backgroundTotal = 0
+            backgroundSeconds = 0
+            suffix = value
+            hits = 0
+            inBackground = false
+            lastSeen = .distantPast
+            lastCandidateLog = .distantPast
+            targetPeripheral = nil
+            lastUpdate = .distantPast
             if scanner == nil {
                 scanner = BlePresenceScanner(
                     onLog: { [weak self] line in self?.append(line) },
-                    onTargetSeen: { [weak self] peripheral, name, rssi in
-                        self?.targetPeripheral = peripheral
-                        self?.updateLiveActivity("发现车辆 \(name) · \(rssi) dBm")
+                    onTargetSeen: { [weak self] peripheral, _, rssi in
+                        self?.receive(peripheral, rssi: rssi)
                     }
                 )
             }
@@ -281,7 +465,7 @@ final class PresenceModel: ObservableObject {
                 iccd?.keyProvider = keySession
                 iccd?.onFrame = { [weak self] flags, seq, payload in
                     guard let self = self else { return }
-                    self.append("收到 ICCE 帧 flags=0x\(String(flags, radix: 16)) seq=\(seq) payload=\(payload.hexString.prefix(120))")
+                    self.append("收到 ICCE 帧 flags=0x\(String(flags, radix: 16)) seq=\(seq) 字节数=\(payload.count)")
                     guard payload.count >= 2, payload[0] == 0x01, payload[1] == 0x01,
                           let handshake = self.handshake else { return }
                     do {
@@ -298,13 +482,63 @@ final class PresenceModel: ObservableObject {
                     }
                 }
             }
-            scanner?.start(suffix: suffix)
+            scanner?.onStatus = { [weak self] status, active in
+                guard let self, self.running else { return }
+                if !active {
+                    self.cancelSample()
+                    self.expiry?.cancel()
+                    self.targetPeripheral = nil
+                    self.candidates.removeAll()
+                }
+                self.updateLiveActivity(status, force: true)
+            }
+            scanner?.onCandidate = { [weak self] name, rssi in
+                guard let self, self.running else { return }
+                if self.candidates.count < 80 || self.candidates[name] != nil {
+                    if self.candidates[name] != rssi { self.candidates[name] = rssi }
+                    if Date().timeIntervalSince(self.lastCandidateLog) >= 10 {
+                        self.lastCandidateLog = Date()
+                        self.append("已发现 \(self.candidates.count) 个不同广播名")
+                    }
+                }
+            }
             running = true
-            stateText = "运行中，可锁屏走近车辆"
+            startLiveActivity()
+            scanner?.start(suffix: suffix)
+        }
+    }
+
+    private func receive(_ peripheral: CBPeripheral, rssi: Int) {
+        guard running else { return }
+        lastSeen = Date()
+        hits += 1
+        if inBackground {
+            backgroundHits += 1
+            backgroundTotal += 1
+        } else if sample != nil {
+            sample?.add(rssi, at: ProcessInfo.processInfo.systemUptime)
+        }
+        let first = targetPeripheral == nil
+        targetPeripheral = peripheral
+        updateLiveActivity("命中车辆广播 · " + ScanPolicy.signal(rssi), force: first)
+        guard first else { return }
+        expiry = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { return }
+                guard let self, self.running else { return }
+                if !ScanPolicy.fresh(Date().timeIntervalSince(self.lastSeen)) {
+                    self.targetPeripheral = nil
+                    self.updateLiveActivity("15 秒未收到目标广播", force: true)
+                    return
+                }
+            }
         }
     }
 
     private func startLiveActivity() {
+        for old in Activity<KeyPresenceAttributes>.activities {
+            Task { await old.end(nil, dismissalPolicy: .immediate) }
+        }
         guard ActivityAuthorizationInfo().areActivitiesEnabled else {
             append("Live Activity 未启用，后台扫描可能受限")
             return
@@ -312,17 +546,26 @@ final class PresenceModel: ObservableObject {
         do {
             activity = try Activity.request(
                 attributes: KeyPresenceAttributes(mode: "BLE 后台验证"),
-                contentState: KeyPresenceAttributes.ContentState(status: "等待车辆广播"),
+                content: ActivityContent(state: KeyPresenceAttributes.ContentState(status: "等待蓝牙就绪"), staleDate: nil),
                 pushType: nil
             )
             append("Live Activity 已启动")
         } catch {
-            append("Live Activity 启动失败: \(error.localizedDescription)")
+            append("Live Activity 启动失败: 错误码 \((error as NSError).code)")
         }
     }
 
-    private func updateLiveActivity(_ status: String) {
-        Task { await activity?.update(using: KeyPresenceAttributes.ContentState(status: status)) }
+    private var lastUpdate = Date.distantPast
+
+    private func updateLiveActivity(_ status: String, force: Bool = false) {
+        guard force || Date().timeIntervalSince(lastUpdate) >= 3 else { return }
+        lastUpdate = Date()
+        stateText = status
+        let content = ActivityContent(
+            state: KeyPresenceAttributes.ContentState(status: status),
+            staleDate: targetPeripheral == nil ? nil : lastSeen.addingTimeInterval(15)
+        )
+        Task { [activity] in await activity?.update(content) }
         append(status)
     }
 }
