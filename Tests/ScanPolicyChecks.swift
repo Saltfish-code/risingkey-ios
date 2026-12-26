@@ -261,13 +261,25 @@ do {
     test.context = "另一车库 · 口袋"
     var sample = Capture(mode: .unknown, trial: .screen)
     sample.seconds = 145
+    // BLE-FIELD-DATA-2026-12-26：直接回放秒格，+10…+130 共 121 秒无样本。
+    var detector = Approach()
+    var times: [Int] = []
+    var events: [Approach.Event] = []
     for (start, readings) in [(0, [-59,-77,-71,-69,-74,-82,-79,-86,-82,-82]),
                               (131, [-83,-94,-81,-78,-82,-84,-75,-68,-68,-72,-83,-63,-57,-58,-64])] {
         for (offset, rssi) in readings.enumerated() {
+            let second = start + offset
+            if let event = detector.observe(rssi, at: Double(second), band: test.band) {
+                times.append(second)
+                events.append(event)
+            }
+            if second == 131 { precondition(detector.zone == .unknown) }
             sample.add(testID, name: nil, rssi: rssi, elapsed: Double(start + offset) + 0.2)
             test.receive(testID, rssi: rssi, elapsed: Double(start + offset) + 0.2)
         }
     }
+    precondition(times == [5, 136, 145])
+    precondition(events == [.far, .far, .arrived])
     precondition(test.live.events.count == 1 && test.live.events.first?.time == 145.2)
     test.foregroundAt = 145.4
     precondition(test.liveSummary(sample).contains("临近切换"))
@@ -332,4 +344,35 @@ do {
     precondition(invalid.period?.pressures.first == "未知")
     precondition((try? GarageData.load(Data(repeating: 0, count: 65537))) == nil)
     print("Garage data and trip checks passed")
+}
+
+do {
+    precondition(LoginStage.validPhone(String(repeating: "0", count: 11)))
+    precondition(!LoginStage.validPhone(String(repeating: "0", count: 12)))
+    precondition(!LoginStage.idle.canLogin(code: "1"))
+    precondition(LoginStage.codeSent.canLogin(code: "1"))
+    precondition(!LoginStage.codeSent.canLogin(code: ""))
+    precondition(!LoginStage.codeSent.canLogin(code: "a"))
+    precondition(!LoginStage.awaitingExchange.canLogin(code: "1"))
+    precondition(!LoginStage.ready.canLogin(code: "1"))
+    precondition([60.0, 59.1, 0.1, 0, -5].map(LoginStage.remaining) == [60, 60, 1, 0, 0])
+
+    func reply(_ payload: String, status: Int = 200) -> LoginReply? {
+        LoginReply(status: status, body: "{\"data\":\(payload)}")
+    }
+    precondition(reply(#"{"isSend":true}"#)?.sent == true)
+    precondition(reply(#"{"isSend":"TRUE"}"#)?.sent == true)
+    precondition(reply(#"{"isSend":1}"#)?.sent == false)
+    precondition(reply(#"{"isSend":false}"#)?.sent == false)
+    precondition(reply(#"{"isSend":true}"#, status: 403) == nil)
+    precondition(reply("invalid") == nil)
+    precondition(reply(#"{"token":" ","accessToken":"fallback"}"#)?.credential == "fallback")
+    precondition(reply(#"{"token":"first","accessToken":"second"}"#)?.credential == "first")
+    precondition(reply(#"{"swapToken":""}"#)?.string("swapToken") == nil)
+    precondition(reply(#""{\"keyId\":\"a\"}""#)?.string("keyId") == "a")
+    let payload = #"{"kr":{"keyId":"a","vin":"V"},"ks":"00000000000000000000000000000000","krHex":"ab"}"#
+    precondition(reply(payload)?.keyMaterial(id: "a", vin: "V") != nil)
+    precondition(reply(payload)?.keyMaterial(id: "b", vin: "V") == nil)
+    precondition(reply(payload)?.keyMaterial(id: "a", vin: "W") == nil)
+    precondition(reply(payload, status: 500) == nil)
 }

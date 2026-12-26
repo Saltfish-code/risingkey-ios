@@ -76,20 +76,28 @@ struct AdvancedView: View {
                                 .autocorrectionDisabled()
                                 .textInputAutocapitalization(.characters)
                         }
+                        .disabled(model.busy)
 
                         VStack(spacing: 8) {
                             HStack(spacing: 8) {
                                 Button("短信登录") { model.run { try await model.login() } }
+                                    .disabled(!model.stage.canLogin(code: model.vcode))
                                 Button("token 交换") { model.run { _ = try await model.exchange() } }
+                                    .disabled(model.stage != .awaitingExchange)
                                 Button("获取车辆") { model.run { _ = try await model.fetchVehicles() } }
+                                    .disabled(model.stage != .ready)
                             }
                             HStack(spacing: 8) {
                                 Button("白盒初始化") { model.run { try await model.whiteBoxInit() } }
+                                    .disabled(model.stage != .ready)
                                 Button("查询钥匙") { model.run { try await model.queryKey() } }
+                                    .disabled(model.stage != .ready || model.normalizedVIN.count != 17)
                                 Button("下载钥匙") { model.run { try await model.downloadKey() } }
+                                    .disabled(!model.hasKeyID)
                             }
                             HStack(spacing: 8) {
                                 Button("时间同步") { model.run { try await model.timeSync() } }
+                                    .disabled(!model.hasKeyID)
                                 Button("重置设备号") { model.confirmReset = true }
                             }
                         }
@@ -172,9 +180,23 @@ final class PresenceModel: ObservableObject {
     @Published var showCaptcha = false
     @Published var secondsLeft = 0
     @Published var codeStatus = ""
-    @Published var phone = ""
+    @Published private(set) var stage = LoginStage.idle
+    @Published var phone = "" {
+        didSet {
+            if phone != oldValue {
+                clearLogin()
+                codeStatus = ""
+            }
+        }
+    }
     @Published var vcode = ""
-    @Published var vin = ""
+    @Published var vin = "" {
+        didSet { if vin != oldValue { clearKey() } }
+    }
+    var normalizedVIN: String { vin.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() }
+    var hasKeyID: Bool {
+        stage == .ready && !api.session.keyId.isEmpty && api.session.vin == normalizedVIN
+    }
     @Published var suffix = ""
     @Published var candidates: [String: Int] = [:]
     @Published var running = false
@@ -460,6 +482,8 @@ final class PresenceModel: ObservableObject {
             defer { busy = false }
             do {
                 try await work()
+            } catch RisingKeyAPI.APIError.sms(let message) {
+                codeStatus = message
             } catch let error as IccdError {
                 append(error.localizedDescription)
             } catch {
@@ -468,9 +492,29 @@ final class PresenceModel: ObservableObject {
         }
     }
 
+    private func clearHandshake() {
+        handshake = nil
+        keySession.k2 = nil
+        keySession.iv = nil
+    }
+
+    private func clearKey() {
+        api.session.keyId = ""
+        api.session.vin = ""
+        clearHandshake()
+    }
+
+    private func clearLogin() {
+        clearKey()
+        stage = .idle
+        vcode = ""
+        api = RisingKeyAPI(deviceId: Self.deviceID())
+    }
+
     func resetDevice() {
         UserDefaults.standard.removeObject(forKey: "installDeviceID")
-        api = RisingKeyAPI(deviceId: Self.deviceID())
+        clearLogin()
+        codeStatus = ""
         append("已生成新设备号")
     }
 
@@ -478,7 +522,7 @@ final class PresenceModel: ObservableObject {
 
     func requestCaptcha() {
         phone = phone.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard phone.utf8.count == 11, phone.utf8.allSatisfy({ (48...57).contains($0) }) else {
+        guard LoginStage.validPhone(phone) else {
             return codeError("请输入正确的 11 位手机号")
         }
         codeStatus = ""
@@ -488,20 +532,21 @@ final class PresenceModel: ObservableObject {
     func codeError(_ message: String) {
         showCaptcha = false
         codeStatus = message
-        append(message)
     }
 
     func sendCode(_ validate: String) {
         guard showCaptcha, secondsLeft == 0 else { return }
         showCaptcha = false
+        clearLogin()
         let mobile = phone
         codeStatus = "正在发送验证码…"
         run {
             do {
                 let response = try await self.api.sendVCode(phone: mobile, neCaptchaValidate: validate)
-                let result = response.smsResult
-                self.append("获取验证码 HTTP \(response.status)，isSend=\(result.sent)")
-                guard result.sent else { return self.codeError(result.message) }
+                let sent = response.reply?.sent == true
+                self.append("获取验证码 HTTP \(response.status)，isSend=\(sent)")
+                guard sent else { return self.codeError("验证码发送失败，请稍后重试") }
+                self.stage = .codeSent
                 self.codeStatus = "验证码已发送，请查收短信"
                 self.startCountdown()
             } catch RisingKeyAPI.APIError.sms(let message) {
@@ -518,26 +563,23 @@ final class PresenceModel: ObservableObject {
         Task { [weak self] in
             while let self, self.secondsLeft > 0 {
                 try? await Task.sleep(for: .seconds(1))
-                self.secondsLeft = max(0, Int(ceil(end.timeIntervalSinceNow)))
+                self.secondsLeft = LoginStage.remaining(end.timeIntervalSinceNow)
             }
         }
     }
 
     func login() async throws {
-        guard !phone.isEmpty, !vcode.isEmpty else { return append("请填写手机号和验证码") }
-        api = RisingKeyAPI(deviceId: Self.deviceID())
+        guard stage.canLogin(code: vcode) else { return append("请先获取并填写短信验证码") }
         defer { vcode = "" }
         let r = try await api.quickLogin(phone: phone, vcode: vcode)
         append("短信登录 HTTP \(r.status)")
-        guard (200..<300).contains(r.status) else { return }
-        if let obj = try? JSONSerialization.jsonObject(with: Data(r.body.utf8)) as? [String: Any],
-           let data = obj["data"] as? [String: Any] {
-            if let token = data["token"] as? String { api.session.tspToken = token }
-            if let access = data["accessToken"] as? String, api.session.tspToken.isEmpty { api.session.tspToken = access }
-            if let tenant = data["tenantCode"] as? String { api.session.tenantCode = tenant }
-            append("已保存 token=\(api.session.tspToken.isEmpty ? "空" : "有")")
+        guard let reply = r.reply, let token = reply.credential else {
+            return append("登录失败，未取得登录凭证")
         }
-        vcode = ""
+        api.session.tspToken = token
+        if let tenant = reply.string("tenantCode") { api.session.tenantCode = tenant }
+        stage = .awaitingExchange
+        codeStatus = ""
         try await exchange()
     }
 
@@ -547,16 +589,15 @@ final class PresenceModel: ObservableObject {
     }
 
     func exchange() async throws {
-        guard !api.session.tspToken.isEmpty else { return append("尚未取得登录凭证，已跳过交换") }
+        guard stage == .awaitingExchange, !api.session.tspToken.isEmpty else { return append("尚未取得登录凭证，已跳过交换") }
         let swap = try await api.swapToken()
-        append("token 交换 HTTP \(swap.status)")
-        if (200..<300).contains(swap.status), let obj = try? JSONSerialization.jsonObject(with: Data(swap.body.utf8)) as? [String: Any],
-           let data = obj["data"] as? [String: Any],
-           let swapToken = data["swapToken"] as? String, !swapToken.isEmpty {
+        append("凭证交换 HTTP \(swap.status)")
+        if let swapToken = swap.reply?.string("swapToken") {
             api.session.tspToken = swapToken
-            append("已使用 swapToken")
+            stage = .ready
+            append("凭证交换成功")
         } else {
-            append("未取得交换凭证")
+            append("未取得交换凭证，可点「token 交换」重试")
         }
     }
 
@@ -581,43 +622,33 @@ final class PresenceModel: ObservableObject {
     }
 
     func queryKey() async throws {
-        api.session.keyId = ""
-        vin = vin.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard stage == .ready else { return append("请先完成登录和凭证交换") }
+        clearKey()
+        vin = normalizedVIN
         guard vin.count == 17 else { return append("请输入 17 位 VIN") }
         api.session.vin = vin
-        let r = try await api.queryKey(vin: vin.uppercased())
+        let r = try await api.queryKey(vin: vin)
         append("queryKey HTTP \(r.status)")
-        guard (200..<300).contains(r.status) else { return }
-        if let obj = try? JSONSerialization.jsonObject(with: Data(r.body.utf8)) as? [String: Any],
-           let data = obj["data"] as? [String: Any],
-           let keyId = data["keyId"] as? String {
-            api.session.keyId = keyId
-            append("已收到钥匙编号")
-        }
+        guard let id = r.reply?.string("keyId") else { return append("查询失败，未取得钥匙编号") }
+        api.session.keyId = id
+        append("已收到钥匙编号")
     }
 
     func downloadKey() async throws {
-        guard !api.session.keyId.isEmpty, api.session.vin == vin.uppercased() else {
-            append("请先查询钥匙拿到 keyId")
-            return
-        }
-        let r = try await api.downloadKey(keyId: api.session.keyId)
+        guard hasKeyID else { return append("请先查询钥匙拿到 keyId") }
+        let id = api.session.keyId
+        clearHandshake()
+        let r = try await api.downloadKey(keyId: id)
         append("downloadKey HTTP \(r.status)")
-        if let obj = try? JSONSerialization.jsonObject(with: Data(r.body.utf8)) as? [String: Any] {
-            var keyJson: [String: Any]? = obj["data"] as? [String: Any]
-            if keyJson == nil, let s = obj["data"] as? String {
-                keyJson = try? JSONSerialization.jsonObject(with: Data(s.utf8)) as? [String: Any]
-            }
-            if let k = keyJson, let ks = k["ks"] as? String, let krHex = k["krHex"] as? String,
-               let kr = k["kr"] as? [String: Any], let kid = kr["keyId"] as? String {
-                handshake = IccdHandshake(ksHex: ks, keyId: kid, krHex: krHex)
-                append("已载入钥匙数据，连接车辆后自动走蓝牙认证")
-            }
+        guard let key = r.reply?.keyMaterial(id: id, vin: normalizedVIN) else {
+            return append("下载失败，钥匙数据无效或与查询不符")
         }
+        handshake = IccdHandshake(ksHex: key.ks, keyId: id, krHex: key.krHex)
+        append("已载入钥匙数据，连接车辆后自动走蓝牙认证")
     }
 
     func timeSync() async throws {
-        guard !api.session.keyId.isEmpty, api.session.vin == vin.uppercased() else {
+        guard hasKeyID else {
             append("请先查询钥匙拿到 keyId")
             return
         }

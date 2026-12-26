@@ -21,17 +21,18 @@ final class RisingKeyAPI {
     struct Response {
         let status: Int
         let body: String
+        var reply: LoginReply? { LoginReply(status: status, body: body) }
     }
 
     enum APIError: LocalizedError {
         case sms(String)
         case invalidURL
-        case http(Int, String)
+        case http(Int)
         var errorDescription: String? {
             switch self {
             case .sms(let message): return message
             case .invalidURL: return "URL 无效"
-            case .http(let code, let body): return "HTTP \(code): \(body)"
+            case .http(let code): return "HTTP \(code)"
             }
         }
     }
@@ -109,7 +110,7 @@ final class RisingKeyAPI {
     func sendVCode(phone: String, neCaptchaValidate: String) async throws -> Response {
         let mobile = phone.trimmingCharacters(in: .whitespacesAndNewlines)
         let validate = neCaptchaValidate.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard mobile.count >= 11 else { throw APIError.sms("请输入正确的 11 位手机号") }
+        guard LoginStage.validPhone(mobile) else { throw APIError.sms("请输入正确的 11 位手机号") }
         guard !validate.isEmpty else { throw APIError.sms("请先完成安全滑块验证") }
         guard let encrypted = CryptoUtils.aesCBCEncryptWithIVPrefix(mobile, key: NativeConfig.capiAesKey) else {
             throw APIError.sms("手机号加密失败")
@@ -120,7 +121,9 @@ final class RisingKeyAPI {
     }
 
     func quickLogin(phone: String, vcode: String) async throws -> Response {
-        let encPhone = CryptoUtils.aesCBCEncryptWithIVPrefix(phone, key: NativeConfig.capiAesKey) ?? ""
+        guard let encPhone = CryptoUtils.aesCBCEncryptWithIVPrefix(phone, key: NativeConfig.capiAesKey) else {
+            throw APIError.sms("手机号加密失败")
+        }
         let payload: [String: Any] = [
             "appPlatform": "Android",
             "appType": "mp4NRapp",
@@ -267,26 +270,5 @@ final class RisingKeyAPI {
     private func pct(_ s: String) -> String {
         s.addingPercentEncoding(withAllowedCharacters: .alphanumerics
             .union(CharacterSet(charactersIn: "-_.~"))) ?? s
-    }
-}
-
-extension RisingKeyAPI.Response {
-    var smsResult: (sent: Bool, message: String) {
-        let object = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any]
-        let data = object?["data"] as? [String: Any]
-        let flag = data?["isSend"]
-        let boolean = (flag as? NSNumber).map { CFGetTypeID($0) == CFBooleanGetTypeID() && $0.boolValue }
-        let sent = (flag as? String)?.lowercased() == "true" || boolean == true
-        if (200..<300).contains(status), sent { return (true, "") }
-
-        // 只允许简短中文提示，避免记录服务端回显的手机号、验证码或凭证。
-        let messages = ["err_message", "err_msg", "message", "msg"].compactMap { object?[$0] as? String }
-        for message in messages + [data?["errMsg"] as? String].compactMap({ $0 }) {
-            let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
-            if text.range(of: "^[一-鿿，。！？、：]{1,80}$", options: .regularExpression) != nil {
-                return (false, text)
-            }
-        }
-        return (false, "验证码发送失败，请稍后重试")
     }
 }
