@@ -46,7 +46,7 @@ final class IccdHandshake {
             // Step 1：GetProcessDataRequest，TLV 9F37 里是车端 vrnd
             guard let body = Data(hexStr: bodyHex) else { throw IccdError.noSessionKey }
             guard let vrnd = parseTag9F37(body) else { throw IccdError.noSessionKey }
-            let prnd = randomBytes(8)
+            let prnd = Self.randomBytes(8)
             self.vrnd = vrnd
             self.prnd = prnd
 
