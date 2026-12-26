@@ -12,7 +12,7 @@ struct R7View: View {
         NavigationStack {
             Form {
                 Section {
-                    Text("2024 款飞凡 R7 · 无感验证 0.8").font(.headline)
+                    Text("2024 款飞凡 R7 · 无感验证 0.9").font(.headline)
                     Text("只观察广播，不登录、不连接车辆。先在飞凡汽车查看蓝牙钥匙状态，返回后手动选组。").font(.subheadline)
                     Button(session.running ? "停止观察" : "开始观察") {
                         if session.running { session.stop() } else { session.scan() }

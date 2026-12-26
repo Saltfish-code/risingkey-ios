@@ -163,3 +163,13 @@ var silent = Capture(mode: .unknown, trial: .screen)
 silent.seconds = 90
 precondition(Visit(rows: [anomaly,silent]).usable(.unknown,.screen) == nil)
 print("Screen regression checks passed")
+
+var timingCheck = Capture(mode: .unknown, trial: .screen)
+timingCheck.seconds = 150
+precondition(timingCheck.lastCallback == nil && !timingCheck.usable)
+for t in 0..<198 { timingCheck.add(testID, name: nil, rssi: -78, elapsed: Double(t)/40) }
+precondition(timingCheck.total == 198 && timingCheck.lastCallback! < 5)
+precondition(timingCheck.missingSegments && !timingCheck.usable)
+timingCheck.add(testID, name: nil, rssi: -80, elapsed: 148)
+precondition(timingCheck.largestGap > 143 && !timingCheck.usable)
+print("Callback timing checks passed")

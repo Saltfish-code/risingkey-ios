@@ -1,10 +1,10 @@
-# RisingKey iOS · 无感验证 0.8
+# RisingKey iOS · 无感验证 0.9
 
 面向 Windows + iPhone 的个人蓝牙验证项目。首轮测试可离线扫描，不用填账号或 VIN。带好实体钥匙，车辆停稳后测试。
 
 **[下载构建](https://github.com/Saltfish-code/risingkey-ios/actions/workflows/build-ios.yml) · [Windows 安装与排错](docs/02-无Mac构建与安装.md) · [现场操作与反馈清单](docs/03-真机测试与反馈.md)**
 
-在 Actions 选择 main 最新成功构建，下载 KeyPresence-ipa。解压外层 ZIP，用 Sideloadly 签名安装，保留扩展。打开后应显示「无感验证 0.8」。
+在 Actions 选择 main 最新成功构建，下载 KeyPresence-ipa。解压外层 ZIP，用 Sideloadly 签名安装，保留扩展。打开后应显示「无感验证 0.9」。
 
 ## 2024 款飞凡 R7 · 首次现场测试
 

@@ -37,6 +37,14 @@ struct Capture {
     static let lockLimit = 150
     var seconds = 0
     var wallSeconds = 0
+    var firstCallback: TimeInterval?
+    var lastCallback: TimeInterval?
+    private(set) var largestGap: TimeInterval = 0
+    var timing: String {
+        guard let firstCallback, let lastCallback else { return "没有后台回调" }
+        let gap = max(firstCallback, largestGap, max(0, Double(seconds) - lastCallback))
+        return String(format: "首条 %.1fs · 末条 %.1fs · 最长空窗约 %.1fs", firstCallback, lastCallback, gap)
+    }
     var before = 0
     var after = 0
     var secondsBefore = 0
@@ -64,7 +72,7 @@ struct Capture {
         }
         let n = perSecond[range].filter { $0 > 0 }.count
         let control = "锁前 \(secondsBefore)s/\(before) 次 · 实际后台 \(wallSeconds)s · 回前台 \(secondsAfter)s/\(after) 次"
-        return control + "\n每 15 秒回调（末段可能不足）[" + bins.joined(separator: ",") + "]，有回调 \(n)/\(range.count) 秒"
+        return control + "\n" + timing + "\n每 15 秒回调（末段可能不足）[" + bins.joined(separator: ",") + "]，有回调 \(n)/\(range.count) 秒"
     }
     var total = 0
     var unnamed = 0
@@ -76,6 +84,9 @@ struct Capture {
         let limit = trial == .screen ? Self.lockLimit : 20
         guard elapsed >= 0, elapsed < Double(limit) else { return }
         total += 1
+        if firstCallback == nil { firstCallback = elapsed }
+        if let lastCallback { largestGap = max(largestGap, elapsed - lastCallback) }
+        lastCallback = elapsed
         perSecond[Int(elapsed)] += 1
         let named = !(name ?? "").isEmpty
         if !named { unnamed += 1 }

@@ -177,9 +177,11 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
 
     @Published private(set) var monitored = false
     var report: String {
-        var output = ["飞凡 R7 2024 · 0.8 · iOS " + UIDevice.current.systemVersion,
+        var output = ["飞凡 R7 2024 · 0.9 · iOS " + UIDevice.current.systemVersion,
                       began.formatted() + " · 官方状态由用户标记",
                       visit.comparison, "逐秒首个有效 RSSI，– 为缺失"]
+        let sdk = Bundle.main.object(forInfoDictionaryKey: "DTSDKName") as? String ?? "未提供"
+        output.append("SDK " + sdk + " · 低电量模式 " + (ProcessInfo.processInfo.isLowPowerModeEnabled ? "开" : "关"))
         for mode in KeyMode.allCases where visit.rows.contains(where: { $0.mode == mode }) {
             output.append(mode.rawValue + " · " + visit.quality(mode) + " · " + visit.replay(mode))
         }
@@ -388,7 +390,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
                 let t = Date()
                 current?.secondsBefore = min(6, max(0, Int(t.timeIntervalSince(preflight ?? t))))
                 start = t
-                showActivity(mode.rawValue + " · 后台观察中", validFor: 180)
+                showActivity(mode.rawValue + " · 后台观察中", validFor: nil)
                 snapshot("进入后台")
             } else if active != nil { finish(interrupted: true) }
         } else if phase == .active {
@@ -422,6 +424,9 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
         if let activity, activity.activityState == .ended || activity.activityState == .dismissed {
             self.activity = nil
         }
+        if activity?.activityState == .stale {
+            showActivity("R7 · 准备观察", validFor: 240)
+        }
         guard activity == nil else { return }
         guard ActivityAuthorizationInfo().areActivitiesEnabled else {
             activityStatus = "实时活动未授权"; note(activityStatus); return
@@ -435,10 +440,10 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
         note(activityStatus)
     }
 
-    private func showActivity(_ text: String, validFor: TimeInterval = 100) {
+    private func showActivity(_ text: String, validFor: TimeInterval? = 100) {
         let state = KeyPresenceAttributes.ContentState(status: text)
         Task { [activity] in
-            await activity?.update(ActivityContent(state: state, staleDate: Date().addingTimeInterval(validFor)))
+            await activity?.update(ActivityContent(state: state, staleDate: validFor.map { Date().addingTimeInterval($0) }))
         }
     }
 
