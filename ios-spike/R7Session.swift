@@ -110,6 +110,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
     @Published var pocket = true
     private var manager: CBCentralManager?
     private var activity: Activity<KeyPresenceAttributes>?
+    private let entryCoordinator = EntryCoordinator()
     private var current: Capture?
     private var start: Date?
     private var ticker: Task<Void, Never>?
@@ -652,7 +653,24 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
         let elapsed = now.timeIntervalSince(start)
         current?.add(id, name: name, rssi: RSSI.intValue, elapsed: elapsed, hasService: !services.isEmpty)
         if background && returnTime == nil {
+            let previous = current?.road?.live.events.count
             current?.road?.receive(id, rssi: RSSI.intValue, elapsed: elapsed)
+            if let road = current?.road, road.live.events.count != previous,
+               let event = road.live.events.last, current?.truncated == false {
+                let request = EntryRequest(id: UUID(), target: id, action: event.action, time: ProcessInfo.processInfo.systemUptime)
+                let trialID = road.id
+                Task { [weak self] in
+                    guard let self, self.background, self.returnTime == nil, self.current?.road?.id == trialID else { return }
+                    let outcome = await self.entryCoordinator.handle(request)
+                    let line = String(format: "+%.2fs ", event.time) + outcome.rawValue
+                    if self.current?.road?.id == trialID {
+                        self.current?.road?.decisions.append(line)
+                    } else if let index = self.visit.rows.firstIndex(where: { $0.road?.id == trialID }) {
+                        self.visit.rows[index].road?.decisions.append(line)
+                        self.persist()
+                    }
+                }
+            }
         }
     }
 
@@ -713,6 +731,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
     }
 
     func finish(interrupted: Bool = false) {
+        entryCoordinator.invalidate()
         ticker?.cancel()
         pulseTask?.cancel()
         guard var row = current else { return }
@@ -744,6 +763,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
 
     func comingBack() {
         guard running, active == .screen, start != nil, returnTime == nil else { return }
+        entryCoordinator.invalidate()
         returnTime = Date()
         if let start, let returnTime { current?.road?.foregroundAt = returnTime.timeIntervalSince(start) }
         checkConnection("返回")

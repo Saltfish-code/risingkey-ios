@@ -9,6 +9,7 @@ enum DoorObservation: String, CaseIterable {
 }
 
 struct RoadTrial {
+    var decisions: [String] = []
     var context = "环境未标记"
     var doors = DoorObservation.unknown
     let id = UUID()
@@ -90,7 +91,7 @@ struct RoadTrial {
                 "目标锁前 \(baseline) 次，回前台 \(after) 次 · 后台有效 \(values.count) 个秒格",
                 "目标 dBm（后台起算）" + trace.joined(separator: "，"),
                 "系统按服务查询同标识（未见不代表断开）" + (system.isEmpty ? "未查询" : system.joined(separator: "，")),
-                steps, motion, liveSummary(row), "事后回放 · " + verdict(row),
+                steps, motion, liveSummary(row), decisions.joined(separator: "，"), "事后回放 · " + verdict(row),
                 "仅模拟。未读取官方认证或车锁状态，未发车控请求。"]
             .filter { !$0.isEmpty }.joined(separator: "\n")
     }
@@ -100,7 +101,8 @@ struct RoadTrial {
 struct LiveSignal {
     struct Candidate {
         let time: Double
-        let title: String
+        let action: EntryRequest.Action
+        var title: String { action == .unlock ? "模拟解锁候选" : "模拟落锁候选" }
     }
     private var detector = Approach()
     private var lastSlot = -1
@@ -118,6 +120,6 @@ struct LiveSignal {
         guard let event = detector.observe(value, at: Double(slot), band: band),
               event == .arrived || event == .departed, elapsed >= cooldownUntil else { return }
         cooldownUntil = elapsed + 30
-        events.append(Candidate(time: elapsed, title: event == .arrived ? "模拟解锁候选" : "模拟落锁候选"))
+        events.append(Candidate(time: elapsed, action: event == .arrived ? .unlock : .lock))
     }
 }

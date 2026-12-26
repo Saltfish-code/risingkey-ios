@@ -176,6 +176,7 @@ struct R7View: View {
                 }.disabled(session.active != nil || session.preparing)
                 Text(road.liveSummary(row)).font(.footnote)
                 Text("事后回放 · " + road.verdict(row)).font(.caption)
+                if !road.decisions.isEmpty { Text(road.decisions.joined(separator: "，")).font(.footnote) }
                 Text(road.steps).font(.footnote)
                 DisclosureGroup("时间线详情") { Text(road.report(row)).font(.footnote) }
             }

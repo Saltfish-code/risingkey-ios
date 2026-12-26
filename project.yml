@@ -26,7 +26,9 @@ targets:
           export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
           test -s ios-spike/ScanPolicy.swift
           test -s Tests/ScanPolicyChecks.swift
-          cat ios-spike/ScanPolicy.swift ios-spike/SignalSample.swift ios-spike/Approach.swift ios-spike/RoadTrial.swift ios-spike/Coexistence.swift ios-spike/Watch.swift ios-spike/ParkingPolicy.swift Tests/ScanPolicyChecks.swift | xcrun --sdk macosx swift -
+          cat ios-spike/ScanPolicy.swift ios-spike/SignalSample.swift ios-spike/Approach.swift ios-spike/PassiveEntry.swift ios-spike/RoadTrial.swift ios-spike/Coexistence.swift ios-spike/Watch.swift ios-spike/ParkingPolicy.swift Tests/ScanPolicyChecks.swift | xcrun --sdk macosx swift -
+          xcrun --sdk macosx swiftc -parse-as-library ios-spike/PassiveEntry.swift Tests/EntryChecks.swift -o "$TEMP_DIR/EntryChecks"
+          "$TEMP_DIR/EntryChecks"
         basedOnDependencyAnalysis: false
     dependencies:
       - target: PresenceWidget
@@ -41,7 +43,7 @@ targets:
         CFBundleDisplayName: 无感验证
         CFBundleIdentifier: com.risingkey.presence
         CFBundleShortVersionString: "0.13"
-        CFBundleVersion: "15"
+        CFBundleVersion: "16"
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
@@ -71,6 +73,6 @@ targets:
       properties:
         CFBundleDisplayName: 无感验证
         CFBundleShortVersionString: "0.13"
-        CFBundleVersion: "15"
+        CFBundleVersion: "16"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
