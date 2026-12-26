@@ -142,3 +142,24 @@ watchBlock(87, -50)
 precondition(live.approaches == 2)
 precondition(live.observe(127, at: 94, background: false) == nil && live.lastSignal == -50)
 print("Watch checks passed")
+
+var anomaly = Capture(mode: .unknown, trial: .screen)
+anomaly.seconds = 90
+anomaly.wallSeconds = 121
+precondition(!anomaly.usable && anomaly.diagnostic.contains("121s"))
+precondition(anomaly.diagnostic.contains("[0,0,0,0,0,0]"))
+for t in 0..<19 { anomaly.add(testID, name: nil, rssi: -50, elapsed: Double(t)) }
+precondition(!anomaly.usable && anomaly.missingSegments)
+for t in 19..<90 { anomaly.add(testID, name: nil, rssi: -50, elapsed: Double(t)) }
+precondition(anomaly.usable)
+anomaly.seconds = 120
+anomaly.add(testID, name: nil, rssi: -50, elapsed: 105)
+precondition(!anomaly.usable && anomaly.total == 91)
+anomaly.add(testID, name: nil, rssi: -50, elapsed: 90)
+precondition(anomaly.usable && anomaly.diagnostic.contains("[15,15,15,15,15,15,1,1]"))
+anomaly.add(testID, name: nil, rssi: -50, elapsed: 150)
+precondition(anomaly.total == 92)
+var silent = Capture(mode: .unknown, trial: .screen)
+silent.seconds = 90
+precondition(Visit(rows: [anomaly,silent]).usable(.unknown,.screen) == nil)
+print("Screen regression checks passed")

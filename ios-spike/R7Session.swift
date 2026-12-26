@@ -27,6 +27,15 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
     private var log: [String] = []
     private var began = Date()
     private var background = false
+    private var preflight: Date?
+    private var returnTime: Date?
+    @Published private(set) var lockHint = ""
+    private func snapshot(_ title: String) {
+        let enabled = ActivityAuthorizationInfo().areActivitiesEnabled
+        let state = activity.map { String(describing: $0.activityState) } ?? "无"
+        let scan = manager?.isScanning == true ? "开" : "关"
+        note("\(title) · 扫描\(scan) · 实时活动系统开关 \(enabled) · 状态 \(state)")
+    }
 
     @Published private(set) var watch: Watch?
     @Published private(set) var watchLine = ""
@@ -168,7 +177,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
 
     @Published private(set) var monitored = false
     var report: String {
-        var output = ["飞凡 R7 2024 · 0.7 · iOS " + UIDevice.current.systemVersion,
+        var output = ["飞凡 R7 2024 · 0.8 · iOS " + UIDevice.current.systemVersion,
                       began.formatted() + " · 官方状态由用户标记",
                       visit.comparison, "逐秒首个有效 RSSI，– 为缺失"]
         for mode in KeyMode.allCases where visit.rows.contains(where: { $0.mode == mode }) {
@@ -176,6 +185,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
         }
         for row in visit.rows {
             output.append(row.summary(visit.target))
+            if row.trial == .screen { output.append(row.diagnostic) }
             let line = row.series(visit.target)
             if !line.isEmpty { output.append(line) }
         }
@@ -234,11 +244,11 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         guard running, !suspended else { return }
         if central.state == .poweredOn {
+            startActivity()
             if !central.isScanning {
                 setScanPolicy()
             }
             status = "正在被动观察 · 不连接、不发车控报文"
-            startActivity()
         } else {
             engine?.clear()
             if engine != nil { present("蓝牙不可用，清除方向判断") }
@@ -285,6 +295,16 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
                 candidates = seen
             }
         }
+        if active == .screen {
+            if let returned = returnTime {
+                if now.timeIntervalSince(returned) < 6 { current?.after += 1 }
+                return
+            }
+            if start == nil {
+                if let preflight, now.timeIntervalSince(preflight) < 6 { current?.before += 1 }
+                return
+            }
+        }
         guard let start, let active, background == (active == .screen) else { return }
         current?.add(id, name: name, rssi: RSSI.intValue, elapsed: now.timeIntervalSince(start))
     }
@@ -296,9 +316,22 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
         active = trial
         note("\(mode.rawValue) \(trial.rawValue) · \(environment) · " + (pocket ? "口袋" : "手持"))
         if trial == .screen {
-            remaining = 0
-            status = "现在锁屏走远再返回，至少 30 秒，最多记录 90 秒"
-            showActivity("待锁屏 · 往返 45 秒")
+            startActivity()
+            // 在前台、请求实时活动之后重新发起单次扫描，避免沿用旧扫描状态。
+            setScanPolicy()
+            preflight = Date()
+            returnTime = nil
+            status = "保持亮屏，先检查前台回调"
+            snapshot("锁前")
+            lockHint = "请亮屏等 6 秒，看到提示再锁屏"
+            ticker = Task { [weak self] in
+                do { try await Task.sleep(nanoseconds: 6_000_000_000) } catch { return }
+                guard let self, self.active == .screen, self.start == nil else { return }
+                let count = self.current?.before ?? 0
+                self.status = "锁前 6 秒收到 \(count) 次"
+                self.lockHint = count == 0 ? "前台无回调，请检查蓝牙后重试" : "现在锁屏。室内等 2 分钟，车旁往返约 45 秒。"
+                self.showActivity("待锁屏 · 若询问请允许", validFor: 240)
+            }
             return
         }
         start = Date()
@@ -318,8 +351,14 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
     func finish(interrupted: Bool = false) {
         ticker?.cancel()
         guard var row = current else { return }
-        let duration = row.trial == .screen ? 90 : 20
-        row.seconds = min(duration, max(0, Int(Date().timeIntervalSince(start ?? Date()))))
+        let duration = row.trial == .screen ? Capture.lockLimit : 20
+        let stopTime = returnTime ?? Date()
+        row.wallSeconds = max(0, Int(stopTime.timeIntervalSince(start ?? stopTime)))
+        row.seconds = min(duration, row.wallSeconds)
+        if let returnTime { row.secondsAfter = min(6, max(0, Int(Date().timeIntervalSince(returnTime)))) }
+        preflight = nil
+        returnTime = nil
+        lockHint = ""
         row.interrupted = interrupted || start == nil
         current = nil
         start = nil
@@ -332,15 +371,25 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
         persist()
     }
 
+    func comingBack() {
+        guard running, active == .screen, start != nil, returnTime == nil else { return }
+        returnTime = Date()
+        snapshot("即将回到前台")
+    }
+
     func phase(_ phase: ScenePhase) {
         if phase == .background && !background {
             background = true
             guard running else { return }
             if engine != nil { note("持续观察进入后台"); persist(); return }
             if active == .screen {
-                start = Date()
-                showActivity(mode.rawValue + " · 后台观察中")
-                note("进入后台")
+                if returnTime != nil { finish(interrupted: true); return }
+                ticker?.cancel()
+                let t = Date()
+                current?.secondsBefore = min(6, max(0, Int(t.timeIntervalSince(preflight ?? t))))
+                start = t
+                showActivity(mode.rawValue + " · 后台观察中", validFor: 180)
+                snapshot("进入后台")
             } else if active != nil { finish(interrupted: true) }
         } else if phase == .active {
             let returned = background
@@ -351,7 +400,18 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
                 healthCheck()
                 return
             }
-            if returned && active == .screen { finish() }
+            if returned && active == .screen {
+                comingBack()
+                lockHint = "已结束后台计时，保持亮屏 6 秒后分享"
+                ticker = Task { [weak self] in
+                    do { try await Task.sleep(nanoseconds: 6_000_000_000) } catch { return }
+                    guard let self, self.active == .screen else { return }
+                    self.snapshot("前台复核")
+                    self.finish()
+                    if self.manager?.isScanning == false { self.setScanPolicy() }
+                }
+                return
+            }
             if let manager, manager.state == .poweredOn, !manager.isScanning {
                 centralManagerDidUpdateState(manager)
             }
@@ -359,6 +419,9 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
     }
 
     private func startActivity() {
+        if let activity, activity.activityState == .ended || activity.activityState == .dismissed {
+            self.activity = nil
+        }
         guard activity == nil else { return }
         guard ActivityAuthorizationInfo().areActivitiesEnabled else {
             activityStatus = "实时活动未授权"; note(activityStatus); return

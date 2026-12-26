@@ -34,7 +34,38 @@ struct Observation {
 struct Capture {
     let mode: KeyMode
     let trial: Trial
+    static let lockLimit = 150
     var seconds = 0
+    var wallSeconds = 0
+    var before = 0
+    var after = 0
+    var secondsBefore = 0
+    var secondsAfter = 0
+    var perSecond = [Int](repeating: 0, count: lockLimit)
+
+    var missingSegments: Bool {
+        guard trial == .screen else { return false }
+        let complete = min(Self.lockLimit, seconds) / 15
+        return (0..<complete).contains { i in
+            perSecond[(i*15)..<(i*15+15)].allSatisfy { $0 == 0 }
+        }
+    }
+
+    var usable: Bool {
+        !interrupted && !truncated && seconds >= (trial == .screen ? 30 : 20) &&
+            (trial != .screen || (total > 0 && !missingSegments))
+    }
+
+    var diagnostic: String {
+        guard trial == .screen else { return "" }
+        let range = 0..<min(Self.lockLimit, seconds)
+        let bins = stride(from: 0, to: range.count, by: 15).map { i in
+            String(perSecond[i..<min(i+15,range.count)].reduce(0,+))
+        }
+        let n = perSecond[range].filter { $0 > 0 }.count
+        let control = "锁前 \(secondsBefore)s/\(before) 次 · 实际后台 \(wallSeconds)s · 回前台 \(secondsAfter)s/\(after) 次"
+        return control + "\n每 15 秒回调（末段可能不足）[" + bins.joined(separator: ",") + "]，有回调 \(n)/\(range.count) 秒"
+    }
     var total = 0
     var unnamed = 0
     var buckets: [UUID: Observation] = [:]
@@ -42,9 +73,10 @@ struct Capture {
     var interrupted = false
 
     mutating func add(_ id: UUID, name: String?, rssi: Int, elapsed: TimeInterval) {
-        let limit = trial == .screen ? 90 : 20
+        let limit = trial == .screen ? Self.lockLimit : 20
         guard elapsed >= 0, elapsed < Double(limit) else { return }
         total += 1
+        perSecond[Int(elapsed)] += 1
         let named = !(name ?? "").isEmpty
         if !named { unnamed += 1 }
         guard buckets[id] != nil || buckets.count < 250 else { truncated = true; return }
@@ -55,6 +87,8 @@ struct Capture {
         var s = "\(mode.rawValue) · \(trial.rawValue) · \(seconds) 秒 · 共 \(total) 次，匿名 \(unnamed)"
         if interrupted { s += " · 中断" }
         if truncated { s += " · 设备数超限" }
+        if trial == .screen && total == 0 { s += " · 后台无回调，需排查" }
+        else if missingSegments { s += " · 存在整段无回调" }
         if trial == .screen && seconds < 30 { s += " · 后台不足 30 秒" }
         guard let target else { return s + " · 未选目标" }
         guard let value = buckets[target] else { return s + " · 未观测到同一设备标识" }
@@ -76,8 +110,9 @@ struct Visit {
     var skipped = false
 
     func usable(_ mode: KeyMode, _ trial: Trial) -> Capture? {
-        rows.last { $0.mode == mode && $0.trial == trial && !$0.interrupted && !$0.truncated &&
-            $0.seconds >= (trial == .screen ? 30 : 20) }
+        let latest = rows.last { $0.mode == mode && $0.trial == trial }
+        guard latest?.usable == true else { return nil }
+        return latest
     }
 
     func quality(_ mode: KeyMode) -> String {

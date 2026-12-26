@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct R7View: View {
     @Environment(\.scenePhase) private var phase
@@ -11,13 +12,18 @@ struct R7View: View {
         NavigationStack {
             Form {
                 Section {
-                    Text("2024 款飞凡 R7 · 无感验证 0.7").font(.headline)
+                    Text("2024 款飞凡 R7 · 无感验证 0.8").font(.headline)
                     Text("只观察广播，不登录、不连接车辆。先在飞凡汽车查看蓝牙钥匙状态，返回后手动选组。").font(.subheadline)
                     Button(session.running ? "停止观察" : "开始观察") {
                         if session.running { session.stop() } else { session.scan() }
                     }.buttonStyle(.borderedProminent)
                     Text(session.status).font(.subheadline)
-                    if session.running { Text(session.activityStatus).font(.caption) }
+                    if session.running {
+                        Text(session.activityStatus).font(.caption)
+                        if let row = session.visit.rows.last, row.trial == .screen {
+                            Text(row.diagnostic).font(.caption.monospacedDigit())
+                        }
+                    }
                 }
                 if session.running && session.watch == nil {
                     options
@@ -36,6 +42,9 @@ struct R7View: View {
             }
             .navigationTitle("蓝牙共存测试")
             .navigationBarTitleDisplayMode(.inline)
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+                session.comingBack()
+            }
             .onChange(of: phase) { _, value in session.phase(value) }
         }
     }
@@ -58,7 +67,7 @@ struct R7View: View {
         Section("2 · 同一侧站定后逐档点按") {
             if let trial = session.active {
                 if trial == .screen {
-                    Text("现在锁屏，走远再靠近，约 45 秒后解锁返回。")
+                    Text(session.lockHint).font(.headline)
                 } else {
                     ProgressView(value: Double(20 - session.remaining), total: 20)
                     Text("\(trial.rawValue) · 保持亮屏，还剩 \(session.remaining) 秒").monospacedDigit()

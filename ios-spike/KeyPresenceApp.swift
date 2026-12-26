@@ -36,7 +36,7 @@ struct AdvancedView: View {
                         if model.running { model.toggle() }
                         advanced = false
                     }
-                    Text("无感验证 0.7")
+                    Text("无感验证 0.8")
                         .font(.title2.bold())
 
                     DisclosureGroup("账号与接口（扫描无需登录）") {
@@ -323,7 +323,7 @@ final class PresenceModel: ObservableObject {
 
     var report: String {
         let date = started.formatted(date: .numeric, time: .standard)
-        var lines = ["\(date) · 无感验证 0.7 · iOS " + UIDevice.current.systemVersion,
+        var lines = ["\(date) · 无感验证 0.8 · iOS " + UIDevice.current.systemVersion,
                      "目标回调 \(hits) 次，后台 \(backgroundTotal) 次，已结束的后台时段合计 \(backgroundSeconds) 秒"]
         for key in SignalSample.positions {
             guard let result = results[key] else { continue }
