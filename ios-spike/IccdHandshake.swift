@@ -1,26 +1,25 @@
 import Foundation
 import CommonCrypto
 
-/// 按 com.uaes.key.DigitalKeySDK 的蓝牙认证流程复刻。
-/// 唯一依赖白盒原生库的一步是把本地钥匙数据里的 ks 解密出来（DoCrypto / bangcle wbsk）；
-/// 其余 k2、s1、s2、s3 都是标准 AES-128-CBC/NoPadding + 80 00 填充与 SHA-256。
-enum IccdHandshake {
+/// 按 com.uaes.key.DigitalKeySDK / BleAuthManager / CommandCenter 复刻的 ICCE 蓝牙认证。
+/// 关键点：downloadKey 返回的 ActiveKeyJson 里 ks 直接就是 16 字节十六进制 IV 种子，
+/// k2 用「全零 AES-128 密钥 + iv=ks」加密 vrnd||prnd 取后 16 字节得到；
+/// 整个认证链只依赖标准 AES-128-CBC/NoPadding + 80 00 填充与 SHA-256，不需要白盒 so。
+final class IccdHandshake {
 
-    /// 蓝牙认证 step2：k2 = AES(zeroKey, iv=ks, vrnd||prnd) 的最后 16 字节
-    static func deriveK2(ksHex: String, vrnd: Data, prnd: Data) throws -> Data {
-        guard let ks = Data(hexStr: ksHex) else { throw IccdError.noSessionKey }
-        let zeroKey = Data(repeating: 0, count: 16)
-        let enc = try CryptoUtils.aesCBCCryptICCE(vrnd + prnd, key: zeroKey, iv: ks, encrypt: true)
-        return Data(enc.suffix(16))
-    }
+    private var ksHex: String
+    private var keyId: String
+    private var krHex: String
+    var vrnd: Data?
+    var prnd: Data?
+    var k2: Data?
+    var cardiv: Data?
+    var authenticated = false
 
-    /// getS1(k2, atc, vrnd, prnd)：cardiv = vrnd||prnd，明文 = TLV 9F36(atc) + TLV 9F37(vrnd)
-    static func computeS1(k2: Data, atc: Data = Data(hexStr: "00000001")!,
-                          vrnd: Data, prnd: Data) throws -> (s1: Data, cardiv: Data) {
-        let cardiv = vrnd + prnd
-        let plain = tlv2(0x36, atc) + tlv2(0x37, vrnd)
-        let s1 = try CryptoUtils.aesCBCCryptICCE(plain, key: k2, iv: cardiv, encrypt: true)
-        return (s1, cardiv)
+    init(ksHex: String, keyId: String, krHex: String) {
+        self.ksHex = ksHex
+        self.keyId = keyId
+        self.krHex = krHex
     }
 
     /// EMV 两字节标签 9Fxx：9F <subtag> <len> <value>
@@ -28,7 +27,92 @@ enum IccdHandshake {
         Data([0x9F, subtag, UInt8(value.count)]) + value
     }
 
-    /// 认证 step2 发给车的 GetProcessDataResponse TLV（BleAuthManager.sendGetProcessDataResponse）
+    private static func sha256(_ data: Data) -> Data {
+        var digest = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
+        data.withUnsafeBytes { buf in
+            _ = CC_SHA256(buf.baseAddress, CC_LONG(data.count), &digest)
+        }
+        return Data(digest)
+    }
+
+    /// 收到车端 msgId=01 cmdId=01 的 APDU（含 80CA / 8080 前缀）时调用。
+    /// 返回需要发回车的 APDU payload，以及认证是否已最后完成。
+    func handleCarAPDU(_ apduHex: String) throws -> (payload: Data, done: Bool) {
+        guard apduHex.count >= 10 else { throw IccdError.noSessionKey }
+        let tag = String(apduHex.prefix(4))
+        let bodyHex = String(apduHex.dropFirst(10))
+
+        if tag == "80CA" {
+            // Step 1：GetProcessDataRequest，TLV 9F37 里是车端 vrnd
+            guard let body = Data(hexStr: bodyHex) else { throw IccdError.noSessionKey }
+            guard let vrnd = parseTag9F37(body) else { throw IccdError.noSessionKey }
+            let prnd = randomBytes(8)
+            self.vrnd = vrnd
+            self.prnd = prnd
+
+            let k2 = try Self.deriveK2(ksHex: ksHex, vrnd: vrnd, prnd: prnd)
+            let cardiv = vrnd + prnd
+            self.k2 = k2
+            self.cardiv = cardiv
+            let s1 = try Self.computeS1(k2: k2, vrnd: vrnd, cardiv: cardiv)
+            let payload = Self.buildGetProcessDataResponse(keyId: keyId, prnd: prnd, krHex: krHex, s1: s1)
+            return (payload, false)
+        }
+
+        if tag == "8080" {
+            // Step 2：AuthRequest，TLV 77 里的值去掉前两字节后是 s2
+            guard let body = Data(hexStr: bodyHex), body.count >= 4 else { throw IccdError.noSessionKey }
+            guard let k2 = k2, let cardiv = cardiv, let vrnd = vrnd else { throw IccdError.noSessionKey }
+            let t77len = Int(body[1])
+            guard body.count >= 2 + t77len else { throw IccdError.noSessionKey }
+            let s2 = body[4..<(2 + t77len)]   // 跳过 77 + len + 000100
+            let payload = try Self.buildAuthResponse(s2: Data(s2), k2: k2, cardiv: cardiv, vrnd: vrnd)
+            authenticated = true
+            return (payload, true)
+        }
+
+        throw IccdError.noSessionKey
+    }
+
+    private func parseTag9F37(_ data: Data) -> Data? {
+        var i = 0
+        while i + 3 <= data.count {
+            if data[i] == 0x9F && data[i + 1] == 0x37 {
+                let len = Int(data[i + 2])
+                guard i + 3 + len <= data.count else { return nil }
+                return data[(i + 3)..<(i + 3 + len)]
+            }
+            if data[i] == 0x9F && i + 3 < data.count {
+                i += 3 + Int(data[i + 2])
+            } else if i + 2 <= data.count {
+                i += 2 + Int(data[i + 1])
+            } else { break }
+        }
+        return nil
+    }
+
+    private static func randomBytes(_ count: Int) -> Data {
+        var bytes = [UInt8](repeating: 0, count: count)
+        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        return Data(bytes)
+    }
+
+    /// k2 = AES(zeroKey16, iv=ks, vrnd||prnd with 80/00 padding) 的最后 16 字节
+    static func deriveK2(ksHex: String, vrnd: Data, prnd: Data) throws -> Data {
+        guard let ks = Data(hexStr: ksHex), ks.count == 16 else { throw IccdError.noSessionKey }
+        let zeroKey = Data(repeating: 0, count: 16)
+        let enc = try CryptoUtils.aesCBCCryptICCE(vrnd + prnd, key: zeroKey, iv: ks, encrypt: true)
+        return Data(enc.suffix(16))
+    }
+
+    /// getS1：cardiv = vrnd||prnd，明文 = TLV 9F36(atc) + TLV 9F37(vrnd)
+    static func computeS1(k2: Data, atc: Data = Data(hexStr: "00000001")!,
+                          vrnd: Data, cardiv: Data) throws -> Data {
+        let plain = tlv2(0x36, atc) + tlv2(0x37, vrnd)
+        return try CryptoUtils.aesCBCCryptICCE(plain, key: k2, iv: cardiv, encrypt: true)
+    }
+
+    /// GetProcessDataResponse（BleAuthManager.sendGetProcessDataResponse）
     static func buildGetProcessDataResponse(keyId: String, prnd: Data,
                                             krHex: String, s1: Data) -> Data {
         let t5A = IccdFramer.tlv(tag: 0x5A, value: Data(repeating: 0, count: 8))
@@ -38,21 +122,19 @@ enum IccdHandshake {
         let t73 = IccdFramer.tlv(tag: 0x73, value: s1)
         let inner = t5A + t9F3B + t9F3E + t9F05 + t73
         let t77 = Data([0x77, UInt8(inner.count)]) + inner
-        let body = Data(hexStr: "000100")! + Data([0x01, UInt8(t77.count + 2)]) + t77 + Data(hexStr: "9000")!
-        return body
+        let apdu = Data(hexStr: "000100")! + Data([0x01, UInt8(t77.count + 2)]) + t77 + Data(hexStr: "9000")!
+        return apdu
     }
 
-    /// 认证 step3：用车端 s2 解出 readerAuthParameter，SHA-256 后用 k2 加密作为 AuthResponse
-    static func buildAuthResponse(fromEncryptedS2 s2: Data, k2: Data, cardiv: Data) throws -> Data {
+    /// AuthResponse（DigitalKeySDK 1783-1787 + CommandCenter.createAuthResponseCmd）
+    static func buildAuthResponse(s2: Data, k2: Data, cardiv: Data, vrnd: Data) throws -> Data {
         let decrypted = try CryptoUtils.aesCBCCryptICCE(s2, key: k2, iv: cardiv, encrypt: false)
         guard decrypted.count >= 42 else { throw IccdError.noSessionKey }
         let readerAuth = decrypted[10..<42]
-        var sha = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
-        readerAuth.withUnsafeBytes { buf in
-            _ = CC_SHA256(buf.baseAddress, CC_LONG(readerAuth.count), &sha)
-        }
-        let s3 = try CryptoUtils.aesCBCCryptICCE(Data(sha), key: k2, iv: cardiv, encrypt: true)
-        let inner = IccdFramer.tlv(tag: 0x77, value: s3) + Data(hexStr: "000100")! + Data(hexStr: "9000")!
-        return Data([0x01, UInt8(inner.count)]) + inner
+        let sha = sha256(tlv2(0x0A, Data(readerAuth)) + tlv2(0x37, vrnd))
+        let s3 = try CryptoUtils.aesCBCCryptICCE(sha, key: k2, iv: cardiv, encrypt: true)
+        let t77 = Data([0x77, UInt8(s3.count)]) + s3
+        let apdu = Data(hexStr: "000100")! + Data([0x01, UInt8(t77.count + 2)]) + t77 + Data(hexStr: "9000")!
+        return apdu
     }
 }
