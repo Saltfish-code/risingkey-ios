@@ -1,5 +1,6 @@
 import Foundation
 
+// Fictional offline imports only. No live vehicle connection.
 do {
     func load(_ json: String) throws -> (VehicleSnapshot, GarageData) {
         try GarageData.load(Data(json.utf8))
@@ -51,7 +52,92 @@ do {
     let (invalid, _) = try load(#"{"isConnected":2,"lock":false,"period":{"vehSpeed":0}}"#)
     precondition(invalid.online == nil && invalid.lock == nil)
 
-    for fragment in ["", "{", "[]", "null", #"{"isOnLine":1,"trips":["#, #"{"period":{}}"#,
+    // Null and absent fields stay unknown alongside a valid zero.
+    let (sparse, readings) = try load("""
+    {"isOnLine":null,"lock":null,"period":{"vehOdo":0,"frontLeftWindowPosition":null},
+     "door":{"frontLeftDoorStatus":null},"trips":null}
+    """)
+    precondition(sparse.online == nil && sparse.lock == nil && sparse.ac == nil)
+    precondition(readings.updateTime == nil && readings.seat == nil && readings.period?.vehOdo == 0)
+    precondition(readings.period?.windows == Array(repeating: "未知", count: 4))
+    precondition(readings.door?.values == Array(repeating: "未知", count: 6))
+    precondition(readings.trips == nil && readings.charges == nil)
+    precondition(readings.recordedDistance(since: epoch, through: epoch) == nil)
+
+    let (_, units) = try load("""
+    {"period":{"frontLeftTirePressure":"252","frontRightTirePressure":0,
+      "rearLeftTirePressure":1000,"bmsPackVol":400,"bmsPackCrnt":"-12.5"}}
+    """)
+    precondition(units.period?.pressures == ["2.52 bar", "未知", "未知", "未知"])
+    precondition(units.period?.power == 5) // Absolute kW from volts and signed amps.
+
+    let (bad, numbers) = try load("""
+    {"isOnLine":"1.5","updateTime":"9223372036854775808","ac":{"acStatus":1},
+     "period":{"vehOdo":"12 km","vehSpeed":" ","bmsPackVol":"1e999","bmsPackCrnt":10,
+       "imcuVehElecRng":"1,000","outsideCarTemperature":"-Infinity"}}
+    """)
+    precondition(bad.online == nil && numbers.updateTime == nil && bad.ac?.acStatus == 1)
+    precondition(numbers.period?.vehOdo == nil && numbers.period?.vehSpeed == nil)
+    precondition(numbers.period?.bmsPackVol == nil && numbers.period?.power == nil)
+    precondition(bad.period?.imcuVehElecRng == nil && bad.period?.outsideCarTemperature == nil)
+
+    // A recent file update must not refresh the historical lock event.
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    for (eventMs, age) in [
+        (1_799_999_940_001, "不到 1 分钟前"),
+        (1_799_999_940_000, "1 分钟前"),
+        (1_799_913_600_000, "1440 分钟前"),
+        (1_484_424_000_000, "锁状态时间未知"),
+        (1_800_000_000_001, "锁状态时间未知")
+    ] {
+        let (history, _) = try load("""
+        {"updateTime":1800000000000,"lock":{"vehLockingState":2,"eventTime":\(eventMs)}}
+        """)
+        let summary = history.summary(now: now)
+        precondition(summary.contains("历史车锁 · 已锁 · \(age)\n"))
+        precondition(summary.hasSuffix("实时车锁与把手状态未知"))
+    }
+
+    // Check filtered records, including the last allowed millisecond before 2100.
+    let (_, edges) = try load("""
+    {"trips":[
+      {"startTimeMs":1500,"endTimeMs":1501,"distanceKm":0,"startSoc":100,"endSoc":0},
+      {"startTimeMs":0,"endTimeMs":1,"distanceKm":1},
+      {"startTimeMs":1,"endTimeMs":1,"distanceKm":1},
+      {"startTimeMs":2,"endTimeMs":1,"distanceKm":1},
+      {"startTimeMs":3,"endTimeMs":4,"distanceKm":-0.01},
+      {"startTimeMs":4,"endTimeMs":5,"distanceKm":5000.01},
+      {"startTimeMs":5,"endTimeMs":null,"distanceKm":1},
+      {"startTimeMs":6,"endTimeMs":7,"distanceKm":"NaN"},
+      {"startTimeMs":4102444799999,"endTimeMs":4102444800000,"distanceKm":1},
+      {"startTimeMs":2500,"endTimeMs":3000,"distanceKm":"5000","startSoc":-1},
+      {"startTimeMs":2000,"endTimeMs":2100,"distanceKm":0.25}],
+     "charges":[
+      {"startTimeMs":1,"endTimeMs":2,"addedKwh":0},
+      {"startTimeMs":-1,"endTimeMs":1,"addedKwh":1},
+      {"startTimeMs":2,"endTimeMs":2,"addedKwh":1},
+      {"startTimeMs":4,"endTimeMs":3,"addedKwh":1},
+      {"startTimeMs":4,"endTimeMs":5,"addedKwh":-0.01},
+      {"startTimeMs":5,"endTimeMs":6,"addedKwh":300.01},
+      {"startTimeMs":6,"endTimeMs":7,"addedKwh":null},
+      {"endTimeMs":8,"addedKwh":1},
+      {"startTimeMs":8,"endTimeMs":9},
+      {"startTimeMs":4102444799999,"endTimeMs":4102444800000,"addedKwh":1},
+      {"startTimeMs":4102444799998,"endTimeMs":4102444799999,"addedKwh":"300"}]}
+    """)
+    precondition(edges.journeys.map(\.distanceKm) == [5000, 0.25, 0])
+    precondition(edges.journeys.first?.startSoc == nil && edges.journeys.first?.endSoc == nil)
+    precondition(edges.journeys.last?.startSoc == 100 && edges.journeys.last?.endSoc == 0)
+    precondition(edges.sessions.map(\.addedKwh) == [300, 0])
+    let firstStart = epoch.addingTimeInterval(1.5)
+    let lastStart = epoch.addingTimeInterval(2.5)
+    precondition(edges.recordedDistance(since: firstStart, through: firstStart) == 0)
+    precondition(edges.recordedDistance(since: firstStart, through: lastStart) == 5000.25)
+    precondition(edges.recordedDistance(since: epoch.addingTimeInterval(2.75), through: epoch.addingTimeInterval(3)) == nil)
+
+    for fragment in [#"{"updateTime":3000,"lock":null,"period":{"vehOdo":null}}"#,
+                     #"{"charges":[{"startTimeMs":1,"endTimeMs":2,"addedKwh":301}]}"#,
+                     "", "{", "[]", "null", #"{"isOnLine":1,"trips":["#, #"{"period":{}}"#,
                      #"{"trips":[],"charges":null}"#, #"{"trips":[{"distanceKm":0}]}"#,
                      #"{"isOnLine":"99999999999999999999999999"}"#] {
         precondition((try? load(fragment)) == nil)
