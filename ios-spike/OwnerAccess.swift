@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 
 /// Only opaque, session-scoped handles belong here. Vendor UI owns SMS and human verification.
 /// Never accept an account, vehicle ID or key from a BLE name or an imported status file.
@@ -10,6 +11,7 @@ struct VehicleGrant: Equatable {
     let session: UUID
     let vehicle: UUID
     let permitted: Bool
+    var label: String = ""
 }
 struct KeyGrant: Equatable {
     let session: UUID
@@ -27,7 +29,7 @@ protocol OwnerService: AnyObject {
 }
 
 @MainActor
-final class OwnerAccess {
+final class OwnerAccess: ObservableObject {
     enum Stage: Equatable {
         case unavailable, signedOut, signingIn, choosing, binding, ready, expired, denied
     }
@@ -36,7 +38,7 @@ final class OwnerAccess {
     private var owner: OwnerGrant?
     private var key: KeyGrant?
     private(set) var vehicles: [VehicleGrant] = []
-    private(set) var stage: Stage
+    @Published private(set) var stage: Stage
     init(service: OwnerService? = nil) {
         self.service = service
         stage = service == nil ? .unavailable : .signedOut
@@ -94,6 +96,11 @@ final class OwnerAccess {
             key = result
             stage = .ready
         } catch { if revision == attempt { clear(.denied) } }
+    }
+
+    func validateCurrent() {
+        if let key { _ = hasGrant(for: key.vehicle) }
+        else if let owner, owner.expiresAt <= Date() { clear(.expired) }
     }
 
     func hasGrant(for vehicle: UUID, now: Date = Date()) -> Bool {

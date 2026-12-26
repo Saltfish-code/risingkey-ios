@@ -13,7 +13,10 @@ struct R7View: View {
         NavigationStack {
             Form {
                 if session.watch == nil { roadPanel }
-                if !session.running { HomeCheck(owner: session.ownerAvailable, provider: session.providerInstalled) }
+                if !session.running {
+                    AccountPanel(access: session.ownerAccess)
+                    HomeCheck(owner: session.ownerAvailable, provider: session.providerInstalled)
+                }
                 if !session.preparing && session.active == nil && session.visit.rows.last?.road != nil { results }
                 Section {
                     Text("手动观察与标定").font(.headline)

@@ -29,11 +29,7 @@ struct HomeCheck: View {
                             Button("重新检查") { report = inspect() }
                             ShareLink(item: report) { Label("分享检查摘要", systemImage: "square.and.arrow.up") }
                         }
-                        Section("厂商支持") {
-                            Text("请确认 2024 款飞凡 R7 进阶版在 iPhone 17 上的蓝牙近车解锁和离车上锁兼容性。车机两项已开，触碰可解锁，靠近未弹出。请核对当前版本的启用条件、手机钥匙配置与可用的车主授权接入方式。")
-                                .textSelection(.enabled)
-                            Link("上汽车主手册入口", destination: URL(string: "https://www.roewe.com.cn/manual/")!)
-                        }
+
                     }.navigationTitle("接入检查")
                     .toolbar { Button("完成") { showing = false } }
                 }

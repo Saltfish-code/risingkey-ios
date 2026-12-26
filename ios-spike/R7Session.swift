@@ -111,7 +111,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
     private var manager: CBCentralManager?
     private var activity: Activity<KeyPresenceAttributes>?
     private let entryCoordinator = EntryCoordinator()
-    private let ownerAccess = OwnerAccess()
+    let ownerAccess = OwnerAccess()
     var ownerAvailable: Bool { ownerAccess.stage != .unavailable }
     var providerInstalled: Bool { entryCoordinator.installed }
     private var current: Capture?
@@ -780,6 +780,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
     func phase(_ phase: ScenePhase) {
         if phase == .active {
             parking.refresh()
+            ownerAccess.validateCurrent()
             if !preparing && active == nil && CMPedometer.authorizationStatus() == .authorized { motionHint = "运动已授权" }
         }
         if phase == .background && !background {
