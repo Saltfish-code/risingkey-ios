@@ -12,6 +12,7 @@ final class BlePresenceScanner: NSObject, CBCentralManagerDelegate {
     private var targetSuffix: String?
     private var scanning = false
     private var requested = false
+    var onStatus: ((String, Bool) -> Void)?
     var onCandidate: ((String, Int) -> Void)?
 
     var onLog: (String) -> Void
@@ -30,19 +31,14 @@ final class BlePresenceScanner: NSObject, CBCentralManagerDelegate {
     }
 
     func start(suffix: String?) {
-        let value = (suffix ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard value.isEmpty || value.count == 12 else {
+        guard let value = ScanPolicy.suffix(suffix ?? "") else {
             stop()
             onLog("后缀必须是 12 位")
             return
         }
         targetSuffix = value.isEmpty ? nil : value.uppercased()
         requested = true
-        if central.state == .poweredOn {
-            startScan()
-        } else {
-            onLog("蓝牙状态: \(central.state.rawValue)")
-        }
+        syncState()
     }
 
     func stop() {
@@ -68,12 +64,25 @@ final class BlePresenceScanner: NSObject, CBCentralManagerDelegate {
     }
 
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
-        onLog("蓝牙状态变化: \(central.state.rawValue)")
-        if central.state == .poweredOn {
+        syncState()
+    }
+
+    private func syncState() {
+        guard requested else { return }
+        let message: String
+        switch central.state {
+        case .poweredOn:
             startScan()
-        } else if scanning {
-            scanning = false
+            onStatus?(targetSuffix == nil ? "浏览附近广播" : "等待车辆广播", true)
+            return
+        case .poweredOff: message = "请打开系统蓝牙"
+        case .unauthorized: message = "请在设置 → 隐私与安全性 → 蓝牙中授权"
+        case .unsupported: message = "设备不支持蓝牙扫描"
+        case .resetting: message = "蓝牙正在重置"
+        default: message = "等待系统蓝牙就绪"
         }
+        scanning = false
+        onStatus?(message, false)
     }
 
     func centralManager(_ central: CBCentralManager, willRestoreState dict: [String : Any]) {
@@ -91,11 +100,7 @@ final class BlePresenceScanner: NSObject, CBCentralManagerDelegate {
                         advertisementData: [String : Any],
                         rssi RSSI: NSNumber) {
         guard requested, scanning, let name = advertisementData[CBAdvertisementDataLocalNameKey] as? String else { return }
-        let upper = name.uppercased()
-        let matched = targetSuffix.map { upper.hasSuffix($0) } ?? false
-
-        if matched {
-            onLog("命中车辆广播 rssi=\(RSSI)")
+        if ScanPolicy.matches(name, target: targetSuffix) {
             onTargetSeen(peripheral, name, RSSI.intValue)
         } else if targetSuffix == nil {
             onCandidate?(name, RSSI.intValue)

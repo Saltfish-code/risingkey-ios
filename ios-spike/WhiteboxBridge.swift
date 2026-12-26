@@ -22,15 +22,11 @@ enum WhiteboxError: LocalizedError {
 
 /// 占位实现：让工程可编译、可跑网络验证；正式握手前需替换成 Swift/C 移植版。
 final class PlaceholderWhitebox: WhiteboxEngine {
-    private(set) var isReady = false
-    private var sym: [[String: String]] = []
-    private var asym: [[String: String]] = []
+    var isReady: Bool { false }
 
     func setWhiteBoxInfo(symList: [[String: String]], asymList: [[String: String]]) -> Bool {
-        self.sym = symList
-        self.asym = asymList
-        self.isReady = !symList.isEmpty || !asymList.isEmpty
-        return isReady
+        // 占位引擎既不保留服务端材料，也不报告已就绪。
+        return false
     }
 
     func encrypt(_ data: Data, keyName: String) throws -> Data {

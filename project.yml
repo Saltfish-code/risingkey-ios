@@ -17,6 +17,14 @@ targets:
     sources:
       - path: ios-spike
       - path: Shared
+    preBuildScripts:
+      - name: Check scan rules
+        script: |
+          set -eu
+          cd "$SRCROOT"
+          cat ios-spike/ScanPolicy.swift Tests/ScanPolicyChecks.swift > "$DERIVED_FILE_DIR/ScanChecks.swift"
+          SDKROOT="$(xcrun --sdk macosx --show-sdk-path)" xcrun --sdk macosx swift "$DERIVED_FILE_DIR/ScanChecks.swift"
+        basedOnDependencyAnalysis: false
     dependencies:
       - target: PresenceWidget
         embed: true
@@ -29,8 +37,8 @@ targets:
         CFBundleName: KeyPresence
         CFBundleDisplayName: 无感验证
         CFBundleIdentifier: com.risingkey.presence
-        CFBundleShortVersionString: "0.2"
-        CFBundleVersion: "2"
+        CFBundleShortVersionString: "0.3"
+        CFBundleVersion: "3"
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
         UIBackgroundModes: [bluetooth-central]
@@ -51,7 +59,7 @@ targets:
       path: PresenceWidget/Info.plist
       properties:
         CFBundleDisplayName: 无感验证
-        CFBundleShortVersionString: "0.2"
-        CFBundleVersion: "2"
+        CFBundleShortVersionString: "0.3"
+        CFBundleVersion: "3"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
