@@ -4,6 +4,20 @@ enum Design {
     static let background = Color(red: 0.035, green: 0.055, blue: 0.085)
     static let panel = Color(red: 0.09, green: 0.13, blue: 0.18)
     static let accent = Color(red: 0.40, green: 0.90, blue: 0.86)
+    static let success = Color.mint
+    static let warning = Color.orange
+    static let danger = Color.red
+    static let unknown = Color(white: 0.75)
+    static let secondaryText = Color(white: 0.82)
+
+    static let title = Font.title.bold()
+    static let headline = Font.headline
+    static let body = Font.body
+    static let caption = Font.caption
+
+    static let compact: CGFloat = 4
+    static let small: CGFloat = 8
+    static let large: CGFloat = 24
     static let gap: CGFloat = 16
     static let radius: CGFloat = 22
 }
@@ -14,8 +28,48 @@ extension View {
             .background(Design.panel, in: RoundedRectangle(cornerRadius: Design.radius))
     }
 
+    func secondaryAction() -> some View {
+        buttonStyle(.bordered).controlSize(.large).tint(Design.accent)
+    }
+
+    func dangerAction() -> some View {
+        buttonStyle(.bordered).controlSize(.large).tint(Design.danger)
+    }
+
     func primaryAction() -> some View {
         buttonStyle(.borderedProminent).controlSize(.large).foregroundStyle(Design.background)
+    }
+}
+
+struct StatusBadge: View {
+    let text: String
+    let color: Color
+
+    var body: some View {
+        Text(text).font(Design.headline).foregroundStyle(color)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.vertical, Design.compact).padding(.horizontal, Design.small)
+            .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: Design.small))
+            .accessibilityLabel(Text(text))
+    }
+}
+
+struct EmptyStateView: View {
+    let icon: String
+    let title: String
+    let detail: String
+
+    var body: some View {
+        VStack(spacing: Design.small) {
+            Image(systemName: icon).font(Design.title).foregroundStyle(Design.accent)
+                .accessibilityHidden(true)
+            Text(title).font(Design.headline)
+            Text(detail).font(Design.body).foregroundStyle(Design.secondaryText)
+        }
+        .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity).padding(.vertical, Design.large)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(title + "。" + detail))
     }
 }
 
@@ -34,11 +88,11 @@ struct VehicleHero: View {
                 ForEach(["门锁", "车门", "电量", "续航"], id: \.self) { name in
                     VStack(alignment: .leading, spacing: 6) {
                         Text(name).font(.subheadline)
-                        Text("未知").font(.title3.bold())
+                        StatusBadge(text: "未知", color: Design.unknown)
                     }.panel().accessibilityElement(children: .combine)
                 }
             }
-            HStack(spacing: 56) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 120, maximum: 160))], spacing: Design.gap) {
                 ForEach(["上锁", "解锁"], id: \.self) { action in
                     Button { explaining = true } label: {
                         VStack {
@@ -50,7 +104,6 @@ struct VehicleHero: View {
                 }
             }
             Text("车控未接通 · 未读取实时车况").font(.subheadline)
-            Label("无感解锁未接通 · 仅支持蓝牙实测", systemImage: "key").panel()
         }.alert("车控未接通", isPresented: $explaining) {
             Button("知道了", role: .cancel) {}
         } message: { Text("未发送指令。请通过官方钥匙操作并现场确认门锁。") }
