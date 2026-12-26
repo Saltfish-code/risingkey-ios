@@ -97,7 +97,7 @@ struct FieldGuide {
         if let background { lines.append("后台 " + background.ISO8601Format()) }
         if let returned { lines.append("前台 " + returned.ISO8601Format()) }
         lines.append("时长 \(row.wallSeconds)s · 回调 \(row.total) · 目标 \(signal?.callbacks ?? 0)")
-        if leg != .near { lines.append(row.diagnostic) }
+        if leg != .near { lines.append(FieldReport.diagnostic(row)) }
         lines.append("逐秒 dBm " + row.series(target))
         if let issue { lines.append(issue) }
         reports.append(lines.joined(separator: "\n"))
@@ -123,5 +123,32 @@ struct FieldGuide {
             if secondCarry { stage = .done }
             else { secondCarry = true; pocket.toggle(); leg = .near }
         }
+    }
+}
+
+enum FieldReport {
+    static func diagnostic(_ row: Capture) -> String {
+        // Exclude parking proximity and location bins from both report types.
+        var bluetooth = row
+        bluetooth.paired = false
+        return bluetooth.diagnostic
+    }
+
+    // Older archives mix measurements with arbitrary, timestamped application logs.
+    // Accept only complete measurement lines, including when reading history.
+    static func calibration(_ raw: String) -> String {
+        let signal = #"(?:-?[0-9]{1,3} dBm|信号未知)"#
+        let patterns = [
+            #"目标回调 [0-9]{1,9} 次，后台 [0-9]{1,9} 次，已结束的后台时段合计 [0-9]{1,9} 秒"#,
+            #"(?:0\.5|3|10) 米 · [0-9]{1,2}/20 秒有读数 · (?:样本不足，建议重测|中位数 -?[0-9]{1,3}\.[05] dBm)"#,
+            #"逐秒 dBm（– 表示无读数） (?:-?[0-9]{1,3}|–)(?:,(?:-?[0-9]{1,3}|–)){19}"#,
+            #"靠近 ≥ -?[0-9]{1,3}\.[0-9] · 远离 ≤ -?[0-9]{1,3}\.[0-9] dBm"#,
+            #"秒/前后台/信号 [0-9]{1,9}/[前后]/"# + signal + #"(?: [0-9]{1,9}/[前后]/"# + signal + ")*"
+        ]
+        let pattern = #"\A(?:"# + patterns.joined(separator: "|") + #")\z"#
+        let measurements = raw.components(separatedBy: .newlines).filter { line in
+            line.range(of: pattern, options: .regularExpression) != nil
+        }
+        return (["无感验证 · 蓝牙信号"] + measurements).joined(separator: "\n")
     }
 }

@@ -19,6 +19,7 @@ struct FieldHub: View {
                         if session.running || session.preparing { Text("请先在蓝牙工具中结束测试并停止观察。") }
                     }.panel()
                     if !last.isEmpty {
+                        Text("含精确到秒的 UTC 时间和信号。").font(.footnote)
                         ShareLink(item: last) { Label("分享最近的引导记录", systemImage: "square.and.arrow.up").panel() }
                         Button("清除本机引导副本", role: .destructive) { last = "" }.frame(minHeight: 44)
                     }
@@ -68,7 +69,7 @@ private struct GuidedRound: View {
                     }
                     if !guide.reports.isEmpty && guide.stage != .recording {
                         ShareLink(item: guide.export) { Label("分享本次全部记录", systemImage: "square.and.arrow.up").panel() }
-                        Text("仅保留最近一次引导副本。含时间和信号，不含广播名、坐标或账号。").font(.footnote)
+                        Text("仅保留最近一次引导副本。含精确到秒的 UTC 时间和信号，不含广播名、坐标或账号。").font(.footnote)
                     }
                 }.padding(Design.gap)
             }

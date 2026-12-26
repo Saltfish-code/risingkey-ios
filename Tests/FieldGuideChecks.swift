@@ -74,5 +74,43 @@ do {
         precondition(retry.issue != nil && !retry.canAdvance)
         retry.retry()
     }
+
+    let sentinels = ["account-fixture", "password-fixture", "token-fixture", "00000000000",
+                     "VINTEST0000000000", "BLE-fixture", target.uuidString, "12.34567", "-98.76543"]
+    let injected = sentinels.joined(separator: "\n")
+    var privacy = FieldGuide()
+    privacy.start(zero)
+    privacy.finish(nearRow, target: target, environment: "地库\n" + injected)
+    privacy.advance()
+    privacy.start(zero)
+    privacy.phase(active: false, at: zero.addingTimeInterval(6))
+    privacy.phase(active: true, at: zero.addingTimeInterval(51))
+    var paired = Capture(mode: .unknown, trial: .screen)
+    paired.paired = true
+    paired.secondsBefore = 6
+    paired.wallSeconds = 45
+    paired.seconds = 45
+    paired.positioning.record(at: 1, good: true, area: .inside)
+    paired.add(target, name: injected, rssi: -67, elapsed: 1, hasService: true)
+    privacy.finish(paired, target: target, environment: "室外")
+    precondition(privacy.export.contains("未记录") && privacy.export.contains("逐秒 dBm –,-67"))
+    precondition(paired.diagnostic.contains("停车区内"))
+    precondition(!privacy.export.contains("停车区") && !privacy.export.contains("定位"))
+    precondition(privacy.export.contains("后台 1970-01-01T00:00:06Z"))
+    precondition(privacy.export.contains("前台 1970-01-01T00:00:51Z"))
+
+    let measurements = [
+        "目标回调 5 次，后台 1 次，已结束的后台时段合计 45 秒",
+        "0.5 米 · 5/20 秒有读数 · 中位数 -61.0 dBm",
+        "逐秒 dBm（– 表示无读数） " + nearRow.series(target),
+        "靠近 ≥ -62.0 · 远离 ≤ -72.0 dBm",
+        "秒/前后台/信号 1/前/-61 dBm 2/后/信号未知"
+    ].joined(separator: "\n")
+    let mixed = "12:34:56 " + injected + "\n" + measurements + "\n" + measurements.components(separatedBy: "\n")[0] + " token-fixture"
+    let shared = FieldReport.calibration(mixed)
+    precondition(shared == "无感验证 · 蓝牙信号\n" + measurements)
+    for value in sentinels {
+        precondition(!privacy.export.contains(value) && !shared.contains(value))
+    }
     print("FieldGuide checks passed")
 }

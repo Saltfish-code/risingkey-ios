@@ -44,17 +44,17 @@ struct ReportView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ShareLink(item: model.report) {
-                Label("分享脱敏日志", systemImage: "square.and.arrow.up")
+            ShareLink(item: FieldReport.calibration(model.report)) {
+                Label("分享信号报告", systemImage: "square.and.arrow.up")
             }.buttonStyle(.borderedProminent)
             Text("本机保存最近 3 轮已归档的报告。分享前可先复制到备忘录核对。")
                 .font(.caption).foregroundStyle(.secondary)
             if !model.history.isEmpty {
                 DisclosureGroup("历史报告") {
                     ForEach(model.history.indices, id: \.self) { index in
-                        let report = model.history[index]
+                        let report = FieldReport.calibration(model.history[index])
                         ShareLink(item: report) {
-                            Label(String(report.prefix(while: { !$0.isNewline })), systemImage: "doc.text")
+                            Label("历史报告 \(index + 1)", systemImage: "doc.text")
                         }.padding(.vertical, 5)
                     }
                     Button("清空本机历史报告", role: .destructive) { confirm = true }

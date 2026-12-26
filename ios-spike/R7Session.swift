@@ -27,12 +27,10 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
             guard let self else { return }
             self.geoEvent = line
             self.geoRecorded = true
-            self.note(line)
             self.persist()
         }
         parking.onLimit = { [weak self] timedOut in
             guard let self, self.current?.paired == true else { return }
-            self.note(timedOut ? "步行联测达到 5 分钟上限" : "步行联测定位权限失效")
             self.finish(interrupted: !timedOut)
         }
         parking.onFix = { [weak self] good, area in
@@ -46,18 +44,16 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
     private func regionEvent(_ inside: Bool) {
         guard running, !suspended, parking.enabled else { return }
         geoQuiet = !inside
-        guard active == nil else { note("采集中，不改变本轮扫描方式"); return }
+        guard active == nil else { return }
         if !inside {
             closeBurst()
             setScanPolicy()
-            note("区外合并重复广播")
             persist()
             return
         }
         guard ParkingPolicy.shouldRestart(enabled: parking.enabled, running: running, paused: suspended,
             testing: active != nil, inside: inside, elapsed: Date().timeIntervalSince(lastGeoScan)) else {
             setScanPolicy()
-            note("区域事件冷却中，仅恢复常规扫描")
             return
         }
         closeBurst()
@@ -67,7 +63,6 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
         geoFirst = nil
         setScanPolicy()
         geoEvent = "进入停车区，已请求蓝牙扫描"
-        note(geoEvent + (background ? "（后台）" : "（前台）"))
         persist()
         geoEnd = Task { [weak self] in
             do { try await Task.sleep(nanoseconds: 45_000_000_000) } catch { return }
@@ -81,7 +76,6 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
         geoStart = nil
         let first = geoFirst.map { String(format: "%.1f 秒", $0) } ?? "未收到"
         geoEvent = "区域事件后最多 45 秒 · 全部蓝牙回调 \(geoResponses) 次 · 首条 " + first
-        note(geoEvent)
         persist()
     }
 
@@ -108,9 +102,12 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
     @Published var active: Trial?
     @Published var remaining = 0
     @Published var candidates: [UUID: String] = [:]
-    @Published var saved = UserDefaults.standard.string(forKey: "r7LastReport") ?? ""
+    @Published var saved = UserDefaults.standard.string(forKey: "r7LastReport.v2") ?? ""
     @Published var label = "未选目标"
     @Published var environment = "地库"
+    private var reportEnvironment: String {
+        ["地库", "另一车库", "室外", "室内自检"].contains(environment) ? environment : "未记录"
+    }
     @Published var pocket = true
     private var manager: CBCentralManager?
     private var activity: Activity<KeyPresenceAttributes>?
@@ -245,7 +242,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
         guard active == .screen else { return }
         current?.road = RoadTrial(target: id, band: local ?? RoadTrial.garageBand(), calibrated: local != nil)
         current?.road?.steps = movement ? "计步等待返回" : motionHint
-        current?.road?.context = environment + " · " + (pocket ? "口袋" : "手持")
+        current?.road?.context = reportEnvironment + " · " + (pocket ? "口袋" : "手持")
         note(motionHint)
         note(filter ? "自动实测 · 目标广播服务过滤" : "自动实测 · 目标近期无服务，使用全量")
         checkConnection("锁前")
@@ -479,7 +476,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
     @Published private(set) var monitored = false
     var report: String {
         var output = ["飞凡 R7 2024 · 0.15 · iOS " + UIDevice.current.systemVersion,
-                      began.formatted() + " · 官方状态由用户标记",
+                      began.formatted(date: .numeric, time: .omitted) + " · 官方状态由用户标记",
                       "逐秒首个有效 RSSI，– 为缺失"]
         if visit.rows.contains(where: { $0.road == nil }) { output.append(visit.comparison) }
         let sdk = Bundle.main.object(forInfoDictionaryKey: "DTSDKName") as? String ?? "未提供"
@@ -491,7 +488,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
         for row in visit.rows {
             output.append(row.summary(row.road?.target ?? visit.target))
             if let road = row.road { output.append(road.report(row)) }
-            if row.trial == .screen { output.append(row.diagnostic) }
+            if row.trial == .screen { output.append(FieldReport.diagnostic(row)) }
             let line = row.road == nil ? row.series(visit.target) : ""
             if !line.isEmpty { output.append(line) }
         }
@@ -507,7 +504,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
     func persist() {
         guard archiveDiagnostics, monitored || geoRecorded || !visit.rows.isEmpty else { return }
         saved = report
-        UserDefaults.standard.set(saved, forKey: "r7LastReport")
+        UserDefaults.standard.set(saved, forKey: "r7LastReport.v2")
     }
 
     func reset() {
@@ -530,6 +527,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
         mode = .unknown
         began = Date()
         UserDefaults.standard.removeObject(forKey: "r7LastReport")
+        UserDefaults.standard.removeObject(forKey: "r7LastReport.v2")
     }
 
     func select(_ id: UUID?) {
@@ -611,7 +609,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
             let delay = Date().timeIntervalSince(geoStart)
             if delay < 45 {
                 geoResponses += 1
-                if geoFirst == nil { geoFirst = delay; note("区域事件后首次蓝牙回调"); persist() }
+                if geoFirst == nil { geoFirst = delay; persist() }
             } else { closeBurst() }
         }
         let id = peripheral.identifier
@@ -700,7 +698,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
         current?.filterCount = scanServices?.count ?? 0
         active = trial
         if trial != .screen && parking.enabled { setScanPolicy() }
-        note("\(mode.rawValue) \(trial.rawValue) · \(environment) · " + (pocket ? "口袋" : "手持"))
+        note("\(mode.rawValue) \(trial.rawValue) · \(reportEnvironment) · " + (pocket ? "口袋" : "手持"))
         if trial == .screen {
             startActivity()
             // 在前台、请求实时活动之后重新发起单次扫描，避免沿用旧扫描状态。
@@ -708,7 +706,7 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
             preflight = Date()
             returnTime = nil
             status = "保持亮屏，先检查前台回调"
-            note(current?.strategy ?? "扫描")
+            if !paired { note(current?.strategy ?? "扫描") }
             snapshot("锁前")
             lockHint = "请亮屏等 6 秒，看到提示再锁屏"
             ticker = Task { [weak self] in
