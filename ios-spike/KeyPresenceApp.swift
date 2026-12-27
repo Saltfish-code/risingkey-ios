@@ -713,7 +713,7 @@ final class PresenceModel: ObservableObject {
                     return
                 }
                 let smsShape = LoginReply.shape(response.body)
-                recordLogin("短信响应键 " + smsShape)
+                self.recordLogin("短信响应键 " + smsShape)
                 guard sent else { return self.unconfirmedSend(outcome) }
                 self.clearLogin()
                 self.api = sender
