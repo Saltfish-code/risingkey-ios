@@ -142,16 +142,49 @@ class LoginFlowChecks(unittest.TestCase):
         self.assertEqual(method("sendCode").count("self.api = sender"), 1)
 
     def test_link_state_transitions(self):
-        # B03: local completion only after the response send succeeds; failure clears it.
-        send = SOURCE.find("try iccd.send(msgId: 0x01, cmdId: 0x01, tlv: result.payload")
-        done = SOURCE.find("if result.done { self.authDone = true }")
-        self.assertTrue(0 < send < done)
-        self.assertIn('} catch {\n                        self.authDone = false\n                        self.append("ICCE 认证失败', SOURCE)
-        self.ordered("disconnect", "authDone = false", "iccd?.disconnect()")
-        self.ordered("sendRKE", "guard linkUp, authDone", "iccd.startRKE")
-        # R01: scanner becoming inactive revokes freshness and local auth.
+        # E03: local completion only after the send succeeds; async failures revoke it; late frames ignored.
+        frame = method("handleIccdFrame")
+        send = frame.find("try iccd.send(msgId: 0x01, cmdId: 0x01, tlv: result.payload")
+        done = frame.find("if result.done {")
+        ack = frame.find("field.localResponseReturned()")
+        self.assertTrue(0 < send < done < ack)
+        self.assertIn("guard running, linkUp, !authFailed, !fieldSnap.ended", frame)
+        catch = frame.split("} catch {", 1)[1]
+        self.assertIn("authDone = false", catch)
+        self.assertIn("authFailed = true", catch)
+        self.assertIn("field.asyncFailure(domain: \"本地\"", catch)
+        failure = method("handleIccdFailure")
+        self.assertIn("phase == \"写入\" && fieldSnap.localResponseSent", failure)
+        self.assertIn("field.asyncFailure(domain: domain ?? \"异步\", code: code)", failure)
+        self.assertIn("field.disconnect(domain: domain, code: code)", failure)
+        self.ordered("disconnect", "authDone = false", "field.userCancelledConnection()", "iccd?.disconnect()")
+        self.ordered("sendRKE", "guard canRKE", "iccd.startRKE")
+        self.ordered("sendRkeChallenge", "guard canRKE", "iccd.startRKE")
+        # R01: scanner becoming inactive revokes freshness and local auth and records the system state.
         self.assertIn("self.targetFresh = false", SOURCE)
         self.assertIn("self.targetFresh = false\n                    self.authDone = false", SOURCE)
+        self.assertIn("self.field.bluetooth(available: false)", SOURCE)
+        self.assertIn("self.field.permissionLost()", SOURCE)
+        # E04: single connect request, cancel entry while connecting, no green check for local send.
+        connect = method("connectIccd")
+        self.assertIn("guard canConnectIccd", connect)
+        self.assertIn("guard let client = iccd, !connecting, !linkUp, !fieldSnap.ended", connect)
+        self.assertIn("guard field.requestConnect() else", connect)
+        self.assertIn(".disabled(!model.canConnectIccd)", SOURCE)
+        self.assertIn('Button(model.connecting ? "取消连接" : "断开连接") { model.disconnect() }', SOURCE)
+        self.assertNotIn('step(3, "连接并完成蓝牙认证", ok: model.linkUp && model.authDone', SOURCE)
+        self.assertIn("if model.linkUp && model.authDone { return .pending }", SOURCE)
+        self.assertIn(".onDisappear { model.noteGuideClosed() }", SOURCE)
+        self.assertIn("关闭本页不会停止扫描或断开连接", SOURCE)
+        self.assertIn('Button("停止并保存后关闭"', SOURCE)
+        self.assertIn('Button("继续运行并关闭")', SOURCE)
+        # E01/E02: engine calls exist for target, failures, stop, background and escalation.
+        for call in ("field.startRound(keyMaterialReady: handshakeLoaded)", "field.userStop()",
+                     "field.markTargetSeen()", "field.markTargetStale()", "field.markTargetAmbiguous()",
+                     "field.linkReady()", "field.userCancelledConnection()", "field.appBackground()",
+                     "field.appForeground()", "field.logout()", "field.noteGuideDismissed()"):
+            self.assertIn(call, SOURCE)
+        self.assertIn("FieldDiagnosticsView(model: model)", SOURCE)
 
     def test_cleanup(self):
         self.ordered("clearLogin", "countdown?.cancel()", "countdown = nil", "secondsLeft = 0",
