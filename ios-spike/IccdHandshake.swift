@@ -38,9 +38,12 @@ final class IccdHandshake {
     /// 收到车端 msgId=01 cmdId=01 的 APDU（含 80CA / 8080 前缀）时调用。
     /// 返回需要发回车的 APDU payload，以及认证是否已最后完成。
     func handleCarAPDU(_ apduHex: String) throws -> (payload: Data, done: Bool) {
-        guard apduHex.count >= 10 else { throw IccdError.noSessionKey }
-        let tag = String(apduHex.prefix(4))
-        let bodyHex = String(apduHex.dropFirst(10))
+        // Incoming payload is [01 01] + APDU hex (lowercase); normalize.
+        var apdu = apduHex.uppercased()
+        if apdu.hasPrefix("0101") { apdu = String(apdu.dropFirst(4)) }
+        guard apdu.count >= 10 else { throw IccdError.noSessionKey }
+        let tag = String(apdu.prefix(4))
+        let bodyHex = String(apdu.dropFirst(10))
 
         if tag == "80CA" {
             // Step 1：GetProcessDataRequest，TLV 9F37 里是车端 vrnd
@@ -60,13 +63,21 @@ final class IccdHandshake {
         }
 
         if tag == "8080" {
-            // Step 2：AuthRequest，TLV 77 里的值去掉前两字节后是 s2
+            // Step 2：AuthRequest，TLV 77 的值去掉 000100 前缀后是 s2（docs/04）。
             guard let body = Data(hexStr: bodyHex), body.count >= 4 else { throw IccdError.noSessionKey }
             guard let k2 = k2, let cardiv = cardiv, let vrnd = vrnd else { throw IccdError.noSessionKey }
-            let t77len = Int(body[1])
-            guard body.count >= 2 + t77len else { throw IccdError.noSessionKey }
-            let s2 = body[4..<(2 + t77len)]   // 跳过 77 + len + 000100
-            let payload = try Self.buildAuthResponse(s2: Data(s2), k2: k2, cardiv: cardiv, vrnd: vrnd)
+            var value = body
+            if body[0] == 0x77, body.count >= 2, Int(body[1]) + 2 <= body.count {
+                value = Data(body[2..<(2 + Int(body[1]))])
+            }
+            var s2 = value.starts(with: [0x00, 0x01, 0x00]) ? Data(value.dropFirst(3)) : value
+            if s2.count % 16 != 0 {
+                // Fallbacks seen in official implementations: full TLV value, or skip 2 bytes.
+                if value.count % 16 == 0 { s2 = value }
+                else if value.count > 2, Data(value.dropFirst(2)).count % 16 == 0 { s2 = Data(value.dropFirst(2)) }
+            }
+            guard s2.count % 16 == 0, !s2.isEmpty else { throw IccdError.noSessionKey }
+            let payload = try Self.buildAuthResponse(s2: s2, k2: k2, cardiv: cardiv, vrnd: vrnd)
             authenticated = true
             return (payload, true)
         }

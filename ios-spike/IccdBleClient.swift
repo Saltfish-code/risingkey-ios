@@ -139,8 +139,9 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         }
         let frames = IccdFramer.frames(msgId: msgId, cmdId: cmdId, payload: body,
                                        encrypted: encrypted, isRequest: isRequest, isAsync: isAsync)
+        let writeType: CBCharacteristicWriteType = writeChar.properties.contains(.write) ? .withResponse : .withoutResponse
         for f in frames {
-            peripheral.writeValue(f, for: writeChar, type: .withResponse)
+            peripheral.writeValue(f, for: writeChar, type: writeType)
         }
         onLog("发送 \(frames.count) 帧 msgId=\(msgId) cmdId=\(cmdId) enc=\(encrypted)")
     }
@@ -201,7 +202,7 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
               notify.properties.contains(.notify) || notify.properties.contains(.indicate) else {
             return fail("未找到所需特征或不支持通知")
         }
-        writeChar = write.properties.contains(.write) ? write : nil
+        writeChar = (write.properties.contains(.write) || write.properties.contains(.writeWithoutResponse)) ? write : nil
         notifyChar = notify
         peripheral.setNotifyValue(true, for: notify)
     }
@@ -216,7 +217,7 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
             guard ready else { return fail("钥匙服务不支持写入") }
             report?(.connected, "仅蓝牙链路，钥匙未认证")
         }
-        onLog(ready ? "GATT 就绪，通知已订阅（未认证）" : "已订阅，仅接收，不支持带响应写入")
+        onLog(ready ? "GATT 就绪，通知已订阅（未认证）" : "已订阅，但写特征不可写")
     }
 
     func peripheral(_ peripheral: CBPeripheral, didModifyServices invalidatedServices: [CBService]) {
