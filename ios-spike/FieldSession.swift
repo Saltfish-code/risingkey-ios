@@ -1,0 +1,903 @@
+import Foundation
+
+struct FieldRunInfo: Codable, Equatable {
+    var appVersion: String
+    var build: String
+    var shortCommit: String
+    var platform: String
+    var formatVersion: Int
+
+    init(appVersion: String, build: String, shortCommit: String, platform: String,
+         formatVersion: Int = FieldPrivacy.formatVersion) {
+        self.appVersion = appVersion
+        self.build = build
+        self.shortCommit = shortCommit
+        self.platform = platform
+        self.formatVersion = formatVersion
+    }
+
+    var label: String { "\(appVersion) (\(build)) · \(shortCommit)" }
+}
+
+struct FieldErrorRecord: Codable, Equatable {
+    var domain: String
+    var code: Int?
+    var hasSystemError: Bool
+    var phase: String
+    var atMs: Int64
+    var seq: Int
+    var isTimeout: Bool
+    var isLate: Bool
+    var afterStop: Bool
+    var attribution: String
+}
+
+struct FieldKeyEvent: Codable, Equatable {
+    var seq: Int
+    var atMs: Int64
+    var name: String
+    var phase: String
+    var detail: String
+}
+
+struct FieldRoundReport: Codable, Equatable {
+    var formatVersion: Int
+    var appVersion: String
+    var build: String
+    var shortCommit: String
+    var platform: String
+    var roundId: String
+    var roundIndex: Int
+    var startedAtWall: String
+    var startedAtMs: Int64
+    var lastEventAtMs: Int64
+    var status: String
+    var phase: String
+    var lastReliablePhase: String
+    var firstCause: FieldErrorRecord?
+    var laterErrors: [FieldErrorRecord]
+    var events: [FieldKeyEvent]
+    var droppedEvents: Int
+    var totalEvents: Int
+    var lastSeq: Int
+    var saveSeq: Int
+    var saveSeqPersisted: Int
+    var ended: Bool
+    var interrupted: Bool
+    var userStopRequested: Bool
+    var stopReason: String?
+    var disconnectAfterStop: Bool
+    var targetSeen: Bool
+    var targetFresh: Bool
+    var lastSeenMs: Int64?
+    var conflict: Bool
+    var linkState: String
+    var logicalAttempts: Int
+    var connectRequests: Int
+    var duplicateTaps: Int
+    var localResponseSent: Bool
+    var vehicleConfirmed: Bool
+    var authFailed: Bool
+    var bluetoothStates: [String]
+    var appState: String
+    var recheckGapMs: Int64?
+    var network: String
+    var keyMaterialReady: Bool
+    var officialStatus: String?
+    var pairingPrompt: String?
+    var pairingAccepted: Bool
+    var permissionsRequested: Int
+    var saveFailed: Bool
+    var saveNotice: String?
+    var recoveryNotice: String?
+    var uiFlags: [String]
+    var ignoredForeignEvents: Int
+}
+
+struct FieldSnapshot: Equatable {
+    var roundIndex: Int
+    var roundId: String
+    var status: String
+    var phase: String
+    var lastReliablePhase: String
+    var targetFresh: Bool
+    var targetSeen: Bool
+    var conflict: Bool
+    var linkUp: Bool
+    var connecting: Bool
+    var localResponseSent: Bool
+    var authFailed: Bool
+    var vehicleConfirmed: Bool
+    var canConnect: Bool
+    var canCancelConnect: Bool
+    var canSendRKE: Bool
+    var saveFailed: Bool
+    var saveNotice: String?
+    var lastPersistedSeq: Int
+    var recoveryNotice: String?
+    var ended: Bool
+    var hasReport: Bool
+
+    static let empty = FieldSnapshot(
+        roundIndex: 0, roundId: "", status: "未开始", phase: "空闲", lastReliablePhase: "空闲",
+        targetFresh: false, targetSeen: false, conflict: false, linkUp: false, connecting: false,
+        localResponseSent: false, authFailed: false, vehicleConfirmed: false, canConnect: false,
+        canCancelConnect: false, canSendRKE: false, saveFailed: false, saveNotice: nil,
+        lastPersistedSeq: 0, recoveryNotice: nil, ended: false, hasReport: false)
+}
+
+/// 现场单次实测的状态机与脱敏摘要。纯 Foundation，App 与离线用例共用同一份逻辑。
+final class FieldSession {
+    let info: FieldRunInfo
+    let store: FieldReportStore
+    var nowMs: () -> Int64
+    var wallNow: () -> Date
+    var onChange: ((FieldSnapshot) -> Void)?
+
+    private(set) var report: FieldRoundReport?
+    private(set) var snapshot: FieldSnapshot = .empty
+    private(set) var observationToken = 0
+    private(set) var ignoredForeignEventCount = 0
+    private(set) var shareCancelledCount = 0
+    /// 本轮从未发送车辆动作；保留计数替身给离线测试断言为 0。
+    private(set) var vehicleActionsSent = 0
+
+    private var roundStartMs: Int64 = 0
+    private var maxElapsed: Int64 = 0
+    private var backgroundAtClock: Int64?
+    private var pendingUIFlags: [String] = []
+
+    static let terminalStatuses: Set<String> = [
+        "用户已停止", "未看到目标", "失败", "未确认", "超时", "断开", "权限不足",
+        "目标不明确", "已退出", "本轮中断", "恢复受限", "已取消"
+    ]
+
+    init(info: FieldRunInfo, store: FieldReportStore,
+         nowMs: (() -> Int64)? = nil,
+         wallNow: (() -> Date)? = nil) {
+        self.info = info
+        self.store = store
+        self.nowMs = nowMs ?? { Int64(ProcessInfo.processInfo.systemUptime * 1000) }
+        self.wallNow = wallNow ?? { Date() }
+    }
+
+    // MARK: - 启动恢复
+
+    @discardableResult
+    func recoverOnLaunch() -> FieldLoadResult {
+        let result = store.loadLatest()
+        switch result {
+        case .empty:
+            report = nil
+            publish()
+        case .loaded(var r):
+            r.keyMaterialReady = false
+            r.targetFresh = false
+            if !r.ended {
+                r.interrupted = true
+                r.ended = true
+                r.status = "本轮中断"
+                r.phase = "中断"
+                r.linkState = "未连接"
+                r.localResponseSent = false
+                r.vehicleConfirmed = false
+                r.recoveryNotice = "上次运行中断；仅恢复脱敏摘要，不恢复钥匙或连接"
+                report = r
+                recordEvent("recoveredInterrupted", detail: "fromDisk") { rr, _, _ in
+                    rr.interrupted = true
+                    rr.linkState = "未连接"
+                    rr.localResponseSent = false
+                    rr.ended = true
+                }
+            } else {
+                if r.linkState == "已就绪" || r.linkState == "本地已发送" || r.linkState == "连接中" {
+                    r.linkState = "未连接"
+                }
+                r.localResponseSent = false
+                r.recoveryNotice = r.recoveryNotice ?? "已从本机恢复上次摘要"
+                report = r
+                publish()
+            }
+        case .restricted(let previous):
+            if var r = previous {
+                r.keyMaterialReady = false
+                r.targetFresh = false
+                r.localResponseSent = false
+                r.linkState = "未连接"
+                r.recoveryNotice = "最近记录不可读，已读取上一份"
+                r.status = "恢复受限"
+                r.phase = "恢复受限"
+                r.ended = true
+                report = r
+            } else {
+                var r = blankReport(index: 0, id: "none")
+                r.keyMaterialReady = false
+                r.status = "恢复受限"
+                r.phase = "恢复受限"
+                r.recoveryNotice = "最近记录不可读，且无更早的有效报告"
+                r.ended = true
+                report = r
+            }
+            publish()
+        }
+        return result
+    }
+
+    // MARK: - 轮次与目标观察
+
+    func startRound(keyMaterialReady: Bool = false) {
+        if let old = report, old.roundIndex > 0, !isTerminal(old) {
+            var archived = old
+            archived.ended = true
+            archived.status = "已取消"
+            archived.phase = "已取消"
+            archived.targetFresh = false
+            archived.localResponseSent = false
+            archived.linkState = "未连接"
+            archived.saveSeq += 1
+            archived.saveSeqPersisted = archived.saveSeq
+            _ = store.save(archived)
+        }
+        let index = store.maxRoundIndex() + 1
+        let id = FieldSession.makeRoundId()
+        roundStartMs = nowMs()
+        maxElapsed = 0
+        observationToken = 0
+        backgroundAtClock = nil
+        let label = index > 1 ? "新轮搜索中" : "搜索中"
+        let wall = ISO8601DateFormatter().string(from: wallNow())
+        var r = blankReport(index: index, id: id)
+        r.startedAtWall = wall
+        r.status = label
+        r.phase = "搜索中"
+        r.lastReliablePhase = "搜索中"
+        r.keyMaterialReady = keyMaterialReady
+        r.uiFlags = pendingUIFlags
+        report = r
+        recordEvent("startRound", detail: "round#\(index)") { _, _, _ in }
+        _ = observationToken
+    }
+
+    func markTargetSeen() {
+        guard let r = report, !isTerminal(r) else { return }
+        observationToken += 1
+        let token = observationToken
+        recordEvent("targetSeen", detail: "obs=\(token)") { rr, _, t in
+            rr.targetSeen = true
+            rr.targetFresh = true
+            rr.lastSeenMs = t
+            rr.conflict = false
+            if ["搜索中", "信号已过期", "等待新事件", "后台恢复待复核", "已取消"].contains(rr.phase) {
+                rr.status = "本轮已看到"
+                rr.phase = "已看到目标"
+                if ["搜索中", "已看到目标", "后台恢复待复核"].contains(rr.lastReliablePhase) {
+                    rr.lastReliablePhase = "已看到目标"
+                }
+            }
+        }
+    }
+
+    /// 过期计时器携带创建时的观察代号；旧代号不能撤销较新的观察。
+    func markTargetStale(generation: Int? = nil) {
+        if let generation, generation != observationToken { return }
+        guard let r = report, !isTerminal(r), r.targetFresh else { return }
+        recordEvent("targetStale", detail: "obs=\(observationToken)") { rr, _, _ in
+            rr.targetFresh = false
+            rr.phase = "信号已过期"
+            if rr.linkState == "未连接" {
+                rr.status = "信号已过期"
+                rr.localResponseSent = false
+            }
+        }
+    }
+
+    func markTargetAmbiguous() {
+        guard let r = report, !isTerminal(r) else { return }
+        recordEvent("targetAmbiguous", detail: "conflict", ended: true) { rr, seq, t in
+            rr.conflict = true
+            rr.targetFresh = false
+            rr.status = "目标不明确"
+            rr.phase = "目标不明确"
+            rr.linkState = "未连接"
+            rr.localResponseSent = false
+            rr.authFailed = false
+            rr.ended = true
+            let err = FieldErrorRecord(domain: "无", code: nil, hasSystemError: false,
+                                       phase: "目标不明确", atMs: t, seq: seq, isTimeout: false,
+                                       isLate: false, afterStop: rr.userStopRequested, attribution: "未知")
+            if rr.firstCause == nil { rr.firstCause = err }
+        }
+    }
+
+    // MARK: - 链路事件
+
+    @discardableResult
+    func requestConnect() -> Bool {
+        guard let r = report, !isTerminal(r) else { return false }
+        if r.linkState == "连接中" || r.linkState == "已就绪" || r.linkState == "本地已发送" {
+            recordEvent("connectTapIgnored", detail: "inProgress", persist: false) { rr, _, _ in
+                rr.duplicateTaps += 1
+            }
+            return false
+        }
+        if r.logicalAttempts >= 1 {
+            recordEvent("connectTapIgnored", detail: "attemptClosed", persist: false) { rr, _, _ in
+                rr.duplicateTaps += 1
+            }
+            return false
+        }
+        guard r.targetFresh, !r.conflict else {
+            recordEvent("connectRejected", detail: "noFreshTarget", persist: false) { rr, _, _ in
+                rr.logicalAttempts += 1
+            }
+            return false
+        }
+        recordEvent("connecting", detail: "request=1") { rr, _, _ in
+            rr.logicalAttempts += 1
+            rr.connectRequests += 1
+            rr.linkState = "连接中"
+            rr.status = "连接中"
+            rr.phase = "连接中"
+            rr.lastReliablePhase = "连接中"
+            rr.recheckGapMs = nil
+        }
+        return true
+    }
+
+    func userCancelledConnection() {
+        guard let r = report, !isTerminal(r) else { return }
+        recordEvent("connectCancelled", detail: "localIntent") { rr, _, _ in
+            rr.linkState = "未连接"
+            rr.localResponseSent = false
+            rr.authFailed = false
+            rr.logicalAttempts = 0
+            rr.duplicateTaps = 0
+            rr.phase = rr.targetFresh ? "已看到目标" : "搜索中"
+            rr.status = rr.targetFresh ? "本轮已看到" : (rr.roundIndex > 1 ? "新轮搜索中" : "搜索中")
+        }
+    }
+
+    func linkReady() {
+        guard let r = report, !isTerminal(r), r.linkState == "连接中" || r.linkState == "未连接" else { return }
+        recordEvent("linkReady", detail: "gatt=ready") { rr, _, _ in
+            rr.linkState = "已就绪"
+            rr.status = "已连接（未认证）"
+            rr.phase = "已连接"
+            rr.lastReliablePhase = "已连接"
+        }
+    }
+
+    func localResponseReturned() {
+        guard let r = report, !isTerminal(r), r.linkState == "已就绪" || r.linkState == "连接中" else { return }
+        recordEvent("localResponseReturned", detail: "external=unknown") { rr, _, _ in
+            rr.linkState = "本地已发送"
+            rr.localResponseSent = true
+            rr.vehicleConfirmed = false
+            rr.authFailed = false
+            rr.status = "本地已发送（未确认）"
+            rr.phase = "本地已发送"
+            rr.lastReliablePhase = "本地已发送"
+        }
+    }
+
+    /// 系统断开或异步写入/订阅失败；error 为 nil 时错误域记“无”，不伪造 0 或 -1。
+    func disconnect(domain: String?, code: Int?) {
+        guard let r = report, r.roundIndex > 0 else { return }
+        let dom = FieldPrivacy.domain(domain)
+        let hasSystemError = dom != "无"
+        let wasTerminal = isTerminal(r)
+        recordEvent("disconnect", detail: "domain=\(dom) code=\(FieldPrivacy.codeText(code))", ended: true) { rr, seq, t in
+            let err = FieldErrorRecord(domain: dom, code: code, hasSystemError: hasSystemError,
+                                       phase: rr.lastReliablePhase, atMs: t, seq: seq, isTimeout: false,
+                                       isLate: false, afterStop: rr.userStopRequested, attribution: "未知")
+            if rr.userStopRequested {
+                rr.disconnectAfterStop = true
+                appendLaterError(&rr, err)
+                rr.linkState = "未连接"
+                rr.localResponseSent = false
+                rr.targetFresh = false
+                return
+            }
+            if wasTerminal {
+                appendLaterError(&rr, err)
+                rr.linkState = "未连接"
+                rr.localResponseSent = false
+                return
+            }
+            if rr.firstCause == nil { rr.firstCause = err } else { appendLaterError(&rr, err) }
+            rr.linkState = "未连接"
+            rr.localResponseSent = false
+            rr.authFailed = false
+            rr.targetFresh = false
+            rr.status = "断开"
+            rr.phase = "断开"
+            rr.ended = true
+        }
+    }
+
+    func asyncFailure(domain: String? = "异步", code: Int? = nil) {
+        guard let r = report, !isTerminal(r) else { return }
+        let dom = FieldPrivacy.domain(domain ?? "异步")
+        recordEvent("asyncFailure", detail: "domain=\(dom) code=\(FieldPrivacy.codeText(code))", ended: true) { rr, seq, t in
+            let err = FieldErrorRecord(domain: dom, code: code, hasSystemError: true,
+                                       phase: rr.lastReliablePhase, atMs: t, seq: seq, isTimeout: false,
+                                       isLate: false, afterStop: rr.userStopRequested, attribution: "未知")
+            if rr.firstCause == nil { rr.firstCause = err } else { appendLaterError(&rr, err) }
+            rr.authFailed = true
+            rr.localResponseSent = false
+            rr.linkState = "未连接"
+            rr.targetFresh = false
+            rr.status = "失败"
+            rr.phase = "异步失败"
+            rr.ended = true
+        }
+    }
+
+    func deadline() {
+        guard let r = report, !isTerminal(r) else { return }
+        switch r.phase {
+        case "搜索中":
+            recordEvent("deadline", detail: "searchTimeout", ended: true) { rr, seq, t in
+                recordFirstTimeout(&rr, seq: seq, t: t)
+                rr.status = "未看到目标"
+                rr.phase = "搜索超时"
+                rr.targetFresh = false
+                rr.linkState = "未连接"
+                rr.ended = true
+            }
+        case "连接中":
+            recordEvent("deadline", detail: "connectTimeout", ended: true) { rr, seq, t in
+                recordFirstTimeout(&rr, seq: seq, t: t)
+                rr.status = "超时"
+                rr.phase = "连接超时"
+                rr.linkState = "未连接"
+                rr.localResponseSent = false
+                rr.ended = true
+            }
+        case "本地已发送", "已连接":
+            recordEvent("deadline", detail: "confirmTimeout", ended: true) { rr, seq, t in
+                recordFirstTimeout(&rr, seq: seq, t: t)
+                rr.status = "未确认"
+                rr.phase = "等待外部确认超时"
+                rr.ended = true
+            }
+        default:
+            recordEvent("deadline", detail: "noop", persist: false) { _, _, _ in }
+        }
+    }
+
+    func userStop() {
+        guard let r = report, r.roundIndex > 0 else { return }
+        if isTerminal(r) {
+            recordEvent("stop", detail: "afterTerminal", ended: true) { rr, _, _ in
+                rr.userStopRequested = true
+                if rr.stopReason == nil { rr.stopReason = "用户停止" }
+            }
+            return
+        }
+        recordEvent("stop", detail: "user", ended: true) { rr, _, _ in
+            rr.userStopRequested = true
+            rr.stopReason = "用户停止"
+            rr.status = "用户已停止"
+            rr.phase = "已停止"
+            rr.targetFresh = false
+            rr.conflict = false
+            rr.linkState = "未连接"
+            rr.localResponseSent = false
+            rr.authFailed = false
+            rr.ended = true
+        }
+    }
+
+    func cancelRound() {
+        guard let r = report, r.roundIndex > 0 else { return }
+        if isTerminal(r) {
+            recordEvent("cancel", detail: "afterTerminal", persist: false) { _, _, _ in }
+            return
+        }
+        recordEvent("cancel", detail: "userCancelled", ended: true) { rr, _, _ in
+            rr.status = "已取消"
+            rr.phase = "已取消"
+            rr.targetFresh = false
+            rr.linkState = "未连接"
+            rr.localResponseSent = false
+            rr.ended = true
+        }
+    }
+
+    func permissionLost() {
+        guard let r = report, !isTerminal(r) else { return }
+        recordEvent("permissionLost", detail: "stoppedNoPrompt", ended: true) { rr, seq, t in
+            let err = FieldErrorRecord(domain: "无", code: nil, hasSystemError: false,
+                                       phase: rr.lastReliablePhase, atMs: t, seq: seq, isTimeout: false,
+                                       isLate: false, afterStop: rr.userStopRequested, attribution: "系统权限撤销")
+            if rr.firstCause == nil { rr.firstCause = err }
+            rr.status = "权限不足"
+            rr.phase = "权限不足"
+            rr.targetFresh = false
+            rr.linkState = "未连接"
+            rr.localResponseSent = false
+            rr.ended = true
+        }
+    }
+
+    func logout() {
+        guard let r = report, r.roundIndex > 0 else { return }
+        if isTerminal(r) {
+            recordEvent("logout", detail: "afterTerminal", persist: false) { _, _, _ in }
+            return
+        }
+        recordEvent("logout", detail: "sessionCleared", ended: true) { rr, _, _ in
+            rr.status = "已退出"
+            rr.phase = "已退出"
+            rr.keyMaterialReady = false
+            rr.targetFresh = false
+            rr.linkState = "未连接"
+            rr.localResponseSent = false
+            rr.authFailed = false
+            rr.stopReason = "退出登录"
+            rr.ended = true
+        }
+    }
+
+    // MARK: - 环境与条件
+
+    func bluetooth(available: Bool) {
+        guard report != nil else { return }
+        if available {
+            recordEvent("bluetoothAvailable", detail: "systemState=on") { rr, _, _ in
+                if rr.bluetoothStates.last != "可用" { rr.bluetoothStates.append("可用") }
+                rr.targetFresh = false
+                if !isTerminal(rr) {
+                    rr.status = "等待新事件"
+                    rr.phase = "等待新事件"
+                }
+            }
+        } else {
+            recordEvent("bluetoothUnavailable", detail: "systemState=off") { rr, _, _ in
+                if rr.bluetoothStates.last != "不可用" { rr.bluetoothStates.append("不可用") }
+                rr.targetFresh = false
+                rr.localResponseSent = false
+                if rr.linkState != "未连接" { rr.linkState = "未连接" }
+                if !isTerminal(rr) {
+                    rr.status = "等待新事件"
+                    rr.phase = "等待新事件"
+                }
+            }
+        }
+    }
+
+    func appBackground() {
+        guard let r = report, !isTerminal(r) else { return }
+        backgroundAtClock = nowMs()
+        recordEvent("appBackground", detail: "scene=background") { rr, _, _ in
+            rr.appState = "后台"
+        }
+    }
+
+    func appForeground() {
+        guard let r = report, !isTerminal(r) else { return }
+        let bg = backgroundAtClock
+        let clock = nowMs()
+        let gap = bg.map { max(0, clock - $0) } ?? 0
+        backgroundAtClock = nil
+        recordEvent("appForeground", detail: "gapMs=\(gap)") { rr, _, _ in
+            rr.appState = "前台"
+            if gap > 15000 {
+                rr.recheckGapMs = gap
+                rr.targetFresh = false
+                rr.status = "状态待复核"
+                rr.phase = "后台恢复待复核"
+            }
+        }
+    }
+
+    func noteWallClockChange() {
+        guard report != nil else { return }
+        recordEvent("wallClockAdjusted", detail: "monotonicUnchanged", persist: false) { _, _, _ in }
+    }
+
+    func setOffline(_ offline: Bool) {
+        guard let r = report, r.roundIndex > 0 else { return }
+        if r.phase == "恢复受限" {
+            report?.network = offline ? "离线" : "在线"
+            publish()
+            return
+        }
+        recordEvent(offline ? "networkOffline" : "networkOnline", detail: offline ? "network=offline" : "network=online") { rr, _, _ in
+            rr.network = offline ? "离线" : "在线"
+        }
+    }
+
+    func setLargeText(_ on: Bool) {
+        if on {
+            if !pendingUIFlags.contains("largeText") { pendingUIFlags.append("largeText") }
+        } else {
+            pendingUIFlags.removeAll { $0 == "largeText" }
+        }
+        guard let r = report, r.roundIndex > 0, r.phase != "恢复受限" else { return }
+        recordEvent("uiLargeText", detail: on ? "on" : "off", persist: false) { rr, _, _ in
+            if on {
+                if !rr.uiFlags.contains("largeText") { rr.uiFlags.append("largeText") }
+            } else {
+                rr.uiFlags.removeAll { $0 == "largeText" }
+            }
+        }
+    }
+
+    // MARK: - 备注、噪声与隐私哨兵
+
+    func noteOfficialUnknown() {
+        guard let r = report, r.roundIndex > 0, r.phase != "恢复受限" else { return }
+        recordEvent("officialStatusUnknown", detail: "userMarked=unknown") { rr, _, _ in
+            rr.officialStatus = "未知"
+        }
+    }
+
+    func noteSystemPrompt() {
+        guard let r = report, r.roundIndex > 0, r.phase != "恢复受限" else { return }
+        recordEvent("systemPromptUnconfirmed", detail: "pairingPrompt=unknown") { rr, _, _ in
+            rr.pairingPrompt = "系统弹窗（未确认）"
+            rr.pairingAccepted = false
+        }
+    }
+
+    func notePairingDismissed() {
+        guard let r = report, r.roundIndex > 0, r.phase != "恢复受限" else { return }
+        recordEvent("systemPromptDismissed", detail: "accepted=false") { rr, _, _ in
+            rr.pairingAccepted = false
+        }
+    }
+
+    func noteGuideDismissed() {
+        guard let r = report, r.roundIndex > 0, r.phase != "恢复受限" else { return }
+        recordEvent("guideDismissed", detail: "scanStateUnchanged") { _, _, _ in }
+    }
+
+    func noteGuideReopened() {
+        guard let r = report, r.roundIndex > 0, r.phase != "恢复受限" else { return }
+        recordEvent("guideReopened", detail: "stateKept", persist: false) { _, _, _ in }
+    }
+
+    func noteNoise(_ count: Int) {
+        guard count > 0, var r = report else { return }
+        r.totalEvents += count
+        r.droppedEvents += count
+        report = r
+        publish()
+    }
+
+    /// 只统计被拦截的输入，不把任何自由文本写入内存报告或磁盘。
+    func notePrivateFields(_ fields: [String]) {
+        guard report != nil else { return }
+        let blocked = fields.filter { FieldPrivacy.isSensitive($0) }.count
+        recordEvent("privateFieldsBlocked", detail: "blocked=\(blocked) total=\(fields.count)", persist: true) { rr, _, _ in
+            let flag = "privacySentinelsBlocked"
+            if !rr.uiFlags.contains(flag) { rr.uiFlags.append(flag) }
+        }
+    }
+
+    func cleanupAfterTerminal() {
+        guard let r = report, r.roundIndex > 0 else { return }
+        recordEvent("cleanup", detail: "noop", persist: r.ended) { _, _, _ in }
+    }
+
+    func noteShareCancelled() {
+        shareCancelledCount += 1
+    }
+
+    func lateSuccess() {
+        guard report != nil else { return }
+        recordEvent("lateSuccessIgnored", detail: "noStateChange", persist: false) { _, _, _ in }
+    }
+
+    func lateLinkCallback() {
+        guard report != nil else { return }
+        recordEvent("lateLinkCallbackIgnored", detail: "noStateChange", persist: false) { _, _, _ in }
+    }
+
+    func foreignEvent(roundId: String, kind: String) {
+        guard let r = report, roundId != r.roundId else { return }
+        ignoredForeignEventCount += 1
+    }
+
+    // MARK: - 摘要导出
+
+    func exportSummary() -> String {
+        guard let r = report else {
+            return "RisingKey 现场摘要 · 格式 \(FieldPrivacy.formatVersion)\n版本 \(info.label)\n尚无记录"
+        }
+        return FieldSession.summary(for: r, info: info)
+    }
+
+    func latestStoredSummary() -> String {
+        switch store.loadLatest() {
+        case .empty:
+            return "本机还没有保存的现场摘要。"
+        case .loaded(let r):
+            return "来源：本机上一次记录\n" + FieldSession.summary(for: r, info: info)
+        case .restricted(let previous):
+            if let previous {
+                return "最近记录不可读，已读取上一份。\n" + FieldSession.summary(for: previous, info: info)
+            }
+            return "最近记录不可读，且没有更早的有效报告。"
+        }
+    }
+
+    func clearHistory() {
+        store.clearAll()
+        report = nil
+        recordReset()
+    }
+
+    private func recordReset() {
+        roundStartMs = 0
+        maxElapsed = 0
+        observationToken = 0
+        backgroundAtClock = nil
+        publish()
+    }
+
+    static func summary(for r: FieldRoundReport, info: FieldRunInfo) -> String {
+        var lines: [String] = []
+        let shown = r.saveFailed ? "保存失败" : r.status
+        lines.append("RisingKey 现场摘要 · 格式 \(r.formatVersion)")
+        lines.append("版本 \(r.appVersion) (\(r.build)) · 提交 \(r.shortCommit) · 平台 \(r.platform) · 开始 \(r.startedAtWall)")
+        lines.append("轮次 #\(r.roundIndex) · 编号 \(r.roundId) · 结果 \(shown) · 阶段 \(r.phase)")
+        if let c = r.firstCause {
+            lines.append("首因: 阶段 \(c.phase) · 错误域 \(c.domain) · 码 \(FieldPrivacy.codeText(c.code)) · 系统错误 \(c.hasSystemError ? "有" : "无") · 超时 \(c.isTimeout ? "是" : "否") · 停止后 \(c.afterStop ? "是" : "否") · 归因 \(c.attribution) · t=\(c.atMs)ms seq=\(c.seq)")
+        } else {
+            lines.append("首因: 无")
+        }
+        for (index, e) in r.laterErrors.enumerated() {
+            lines.append("后续错误\(index + 1): 阶段 \(e.phase) · 错误域 \(e.domain) · 码 \(FieldPrivacy.codeText(e.code)) · 系统错误 \(e.hasSystemError ? "有" : "无") · 超时 \(e.isTimeout ? "是" : "否") · 停止后 \(e.afterStop ? "是" : "否") · 归因 \(e.attribution) · t=\(e.atMs)ms seq=\(e.seq)")
+        }
+        lines.append("最后可靠阶段 \(r.lastReliablePhase) · 链路 \(r.linkState) · 本地响应已发 \(r.localResponseSent ? "是" : "否") · 车辆确认 否（未知）")
+        lines.append("时间(单调ms): 开始 \(r.startedAtMs) · 最后 \(r.lastEventAtMs) · 事件 \(r.totalEvents) · 丢弃 \(r.droppedEvents)")
+        let lastSeen = r.lastSeenMs.map { " · 最后见目标 \($0)ms" } ?? ""
+        let gap = r.recheckGapMs.map { " · 后台空窗 \($0)ms" } ?? ""
+        lines.append("观察: 曾见目标 \(r.targetSeen ? "是" : "否") · 当前新鲜 \(r.targetFresh ? "是" : "否") · 冲突 \(r.conflict ? "是" : "否")\(lastSeen)\(gap)")
+        let bt = r.bluetoothStates.isEmpty ? "无" : r.bluetoothStates.joined(separator: "→")
+        lines.append("条件: 蓝牙 \(bt) · 前后台 \(r.appState) · 网络 \(r.network) · 低电量 未知 · 权限请求 \(r.permissionsRequested) 次")
+        lines.append("意图: 用户停止 \(r.userStopRequested ? "是" : "否") · 原因 \(r.stopReason ?? "无") · 停止后断开 \(r.disconnectAfterStop ? "是" : "否") · 逻辑尝试 \(r.logicalAttempts) · 重复点按 \(r.duplicateTaps) · 连接请求 \(r.connectRequests)")
+        lines.append("保存: 序号 \(r.saveSeqPersisted) · 写盘失败 \(r.saveFailed ? "是" : "否")\(r.saveNotice.map { " · \($0)" } ?? "")")
+        if let n = r.recoveryNotice { lines.append("恢复: \(n)") }
+        if let o = r.officialStatus { lines.append("官方状态: \(o)（用户标记）") }
+        if let p = r.pairingPrompt { lines.append("系统弹窗: \(p) · 已接受 \(r.pairingAccepted ? "是" : "否")") }
+        let events = r.events.map { "\($0.seq)@\($0.atMs)ms \($0.name)\($0.detail.isEmpty ? "" : "(\($0.detail))")" }.joined(separator: " | ")
+        lines.append("事件: \(events)")
+        return FieldPrivacy.scrub(lines.joined(separator: "\n"))
+    }
+
+    // MARK: - 内部
+
+    private func recordEvent(_ name: String, detail: String = "", persist shouldPersist: Bool = true,
+                             ended: Bool? = nil,
+                             _ body: ((inout FieldRoundReport, Int, Int64) -> Void)? = nil) {
+        guard var r = report else { return }
+        let t = elapsed()
+        let seq = r.lastSeq + 1
+        r.lastEventAtMs = t
+        if let body { body(&r, seq, t) }
+        r.lastSeq = seq
+        r.totalEvents += 1
+        let safeDetail = FieldPrivacy.isSensitive(detail) ? "已过滤" : detail
+        let ev = FieldKeyEvent(seq: seq, atMs: t, name: name, phase: r.phase, detail: safeDetail)
+        r.events.append(ev)
+        if r.events.count > 80 {
+            r.events.removeFirst()
+            r.droppedEvents += 1
+        }
+        if let ended {
+            r.ended = ended
+        } else if FieldSession.terminalStatuses.contains(r.status) {
+            r.ended = true
+        }
+        report = r
+        if shouldPersist { persist() } else { publish() }
+    }
+
+    private func persist() {
+        guard var r = report, r.roundIndex > 0 else { publish(); return }
+        if r.phase == "恢复受限" { publish(); return }
+        let next = r.saveSeq + 1
+        r.saveSeq = next
+        report = r
+        switch store.save(r) {
+        case .saved(let seq):
+            report?.saveSeqPersisted = seq
+            report?.saveFailed = false
+            report?.saveNotice = nil
+        case .staleRejected:
+            report?.saveSeq = max(0, next - 1)
+        case .failed(let code, let domain):
+            report?.saveSeq = max(0, next - 1)
+            report?.saveFailed = true
+            report?.saveNotice = "写盘失败 \(domain)/\(FieldPrivacy.codeText(code))"
+        }
+        publish()
+    }
+
+    private func publish() {
+        guard let r = report else {
+            snapshot = .empty
+            onChange?(snapshot)
+            return
+        }
+        let linkUp = r.linkState == "已就绪" || r.linkState == "本地已发送"
+        let connecting = r.linkState == "连接中"
+        let terminal = isTerminal(r)
+        let shown = r.saveFailed ? "保存失败" : r.status
+        var s = FieldSnapshot(
+            roundIndex: r.roundIndex,
+            roundId: r.roundId,
+            status: shown,
+            phase: r.phase,
+            lastReliablePhase: r.lastReliablePhase,
+            targetFresh: r.targetFresh,
+            targetSeen: r.targetSeen,
+            conflict: r.conflict,
+            linkUp: linkUp,
+            connecting: connecting,
+            localResponseSent: r.localResponseSent && !r.authFailed,
+            authFailed: r.authFailed,
+            vehicleConfirmed: false,
+            canConnect: !terminal && !linkUp && !connecting && r.targetFresh && !r.conflict,
+            canCancelConnect: connecting && !terminal,
+            canSendRKE: !terminal && linkUp && r.localResponseSent && !r.authFailed,
+            saveFailed: r.saveFailed,
+            saveNotice: r.saveNotice,
+            lastPersistedSeq: r.saveSeqPersisted,
+            recoveryNotice: r.recoveryNotice,
+            ended: r.ended,
+            hasReport: r.roundIndex > 0)
+        s.vehicleConfirmed = false
+        snapshot = s
+        onChange?(s)
+    }
+
+    private func elapsed() -> Int64 {
+        let raw = nowMs() - roundStartMs
+        let clamped = raw < 0 ? 0 : raw
+        if clamped > maxElapsed { maxElapsed = clamped }
+        return maxElapsed
+    }
+
+    private func isTerminal(_ r: FieldRoundReport) -> Bool {
+        r.ended || FieldSession.terminalStatuses.contains(r.status)
+    }
+
+    private func appendLaterError(_ rr: inout FieldRoundReport, _ err: FieldErrorRecord) {
+        rr.laterErrors.append(err)
+        if rr.laterErrors.count > 20 { rr.laterErrors.removeFirst() }
+    }
+
+    private func recordFirstTimeout(_ rr: inout FieldRoundReport, seq: Int, t: Int64) {
+        let err = FieldErrorRecord(domain: "无", code: nil, hasSystemError: false,
+                                   phase: rr.lastReliablePhase, atMs: t, seq: seq, isTimeout: true,
+                                   isLate: false, afterStop: rr.userStopRequested, attribution: "未知")
+        if rr.firstCause == nil { rr.firstCause = err } else { appendLaterError(&rr, err) }
+    }
+
+    private func blankReport(index: Int, id: String) -> FieldRoundReport {
+        FieldRoundReport(
+            formatVersion: info.formatVersion, appVersion: info.appVersion, build: info.build,
+            shortCommit: info.shortCommit, platform: info.platform, roundId: id, roundIndex: index,
+            startedAtWall: "", startedAtMs: 0, lastEventAtMs: 0, status: "未开始", phase: "空闲",
+            lastReliablePhase: "空闲", firstCause: nil, laterErrors: [], events: [],
+            droppedEvents: 0, totalEvents: 0, lastSeq: 0, saveSeq: 0, saveSeqPersisted: 0,
+            ended: false, interrupted: false, userStopRequested: false, stopReason: nil,
+            disconnectAfterStop: false, targetSeen: false, targetFresh: false, lastSeenMs: nil,
+            conflict: false, linkState: "未连接", logicalAttempts: 0, connectRequests: 0,
+            duplicateTaps: 0, localResponseSent: false, vehicleConfirmed: false, authFailed: false,
+            bluetoothStates: [], appState: "前台", recheckGapMs: nil, network: "未知",
+            keyMaterialReady: false, officialStatus: nil, pairingPrompt: nil, pairingAccepted: false,
+            permissionsRequested: 0, saveFailed: false, saveNotice: nil, recoveryNotice: nil,
+            uiFlags: [], ignoredForeignEvents: 0)
+    }
+
+    private static func makeRoundId() -> String {
+        let raw = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        return String(raw.prefix(8))
+    }
+}
