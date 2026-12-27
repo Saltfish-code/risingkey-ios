@@ -392,19 +392,19 @@ final class FieldSession {
                                        isLate: false, afterStop: rr.userStopRequested, attribution: "未知")
             if rr.userStopRequested {
                 rr.disconnectAfterStop = true
-                appendLaterError(&rr, err)
+                self.appendLaterError(&rr, err)
                 rr.linkState = "未连接"
                 rr.localResponseSent = false
                 rr.targetFresh = false
                 return
             }
             if wasTerminal {
-                appendLaterError(&rr, err)
+                self.appendLaterError(&rr, err)
                 rr.linkState = "未连接"
                 rr.localResponseSent = false
                 return
             }
-            if rr.firstCause == nil { rr.firstCause = err } else { appendLaterError(&rr, err) }
+            if rr.firstCause == nil { rr.firstCause = err } else { self.appendLaterError(&rr, err) }
             rr.linkState = "未连接"
             rr.localResponseSent = false
             rr.authFailed = false
@@ -422,7 +422,7 @@ final class FieldSession {
             let err = FieldErrorRecord(domain: dom, code: code, hasSystemError: true,
                                        phase: rr.lastReliablePhase, atMs: t, seq: seq, isTimeout: false,
                                        isLate: false, afterStop: rr.userStopRequested, attribution: "未知")
-            if rr.firstCause == nil { rr.firstCause = err } else { appendLaterError(&rr, err) }
+            if rr.firstCause == nil { rr.firstCause = err } else { self.appendLaterError(&rr, err) }
             rr.authFailed = true
             rr.localResponseSent = false
             rr.linkState = "未连接"
@@ -438,7 +438,7 @@ final class FieldSession {
         switch r.phase {
         case "搜索中":
             recordEvent("deadline", detail: "searchTimeout", ended: true) { rr, seq, t in
-                recordFirstTimeout(&rr, seq: seq, t: t)
+                self.recordFirstTimeout(&rr, seq: seq, t: t)
                 rr.status = "未看到目标"
                 rr.phase = "搜索超时"
                 rr.targetFresh = false
@@ -447,7 +447,7 @@ final class FieldSession {
             }
         case "连接中":
             recordEvent("deadline", detail: "connectTimeout", ended: true) { rr, seq, t in
-                recordFirstTimeout(&rr, seq: seq, t: t)
+                self.recordFirstTimeout(&rr, seq: seq, t: t)
                 rr.status = "超时"
                 rr.phase = "连接超时"
                 rr.linkState = "未连接"
@@ -456,7 +456,7 @@ final class FieldSession {
             }
         case "本地已发送", "已连接":
             recordEvent("deadline", detail: "confirmTimeout", ended: true) { rr, seq, t in
-                recordFirstTimeout(&rr, seq: seq, t: t)
+                self.recordFirstTimeout(&rr, seq: seq, t: t)
                 rr.status = "未确认"
                 rr.phase = "等待外部确认超时"
                 rr.ended = true
@@ -548,7 +548,7 @@ final class FieldSession {
             recordEvent("bluetoothAvailable", detail: "systemState=on") { rr, _, _ in
                 if rr.bluetoothStates.last != "可用" { rr.bluetoothStates.append("可用") }
                 rr.targetFresh = false
-                if !isTerminal(rr) {
+                if !self.isTerminal(rr) {
                     rr.status = "等待新事件"
                     rr.phase = "等待新事件"
                 }
@@ -559,7 +559,7 @@ final class FieldSession {
                 rr.targetFresh = false
                 rr.localResponseSent = false
                 if rr.linkState != "未连接" { rr.linkState = "未连接" }
-                if !isTerminal(rr) {
+                if !self.isTerminal(rr) {
                     rr.status = "等待新事件"
                     rr.phase = "等待新事件"
                 }
@@ -876,7 +876,7 @@ final class FieldSession {
         let err = FieldErrorRecord(domain: "无", code: nil, hasSystemError: false,
                                    phase: rr.lastReliablePhase, atMs: t, seq: seq, isTimeout: true,
                                    isLate: false, afterStop: rr.userStopRequested, attribution: "未知")
-        if rr.firstCause == nil { rr.firstCause = err } else { appendLaterError(&rr, err) }
+        if rr.firstCause == nil { rr.firstCause = err } else { self.appendLaterError(&rr, err) }
     }
 
     private func blankReport(index: Int, id: String) -> FieldRoundReport {
