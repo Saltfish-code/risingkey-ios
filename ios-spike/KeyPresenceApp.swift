@@ -777,23 +777,17 @@ final class PresenceModel: ObservableObject {
     }
 
     func sendRkeChallenge() {
-        let c = IccdCommands.rkeChallenge()
-        run {
-            _ = try self.iccd?.send(msgId: c.msgId, cmdId: c.cmdId, tlv: c.tlv,
-                                    encrypted: c.encrypted, isRequest: c.isRequest)
+        guard let iccd, let vrnd = handshake?.vrnd else {
+            return append("请先连接并完成蓝牙认证")
         }
+        iccd.startRKE(nil, authenticationRandom: vrnd)
     }
 
     func sendRKE(_ action: IccdCommands.RKEAction) {
-        guard let rnd = handshake?.vrnd else {
-            append("先完成蓝牙认证（车端发来 vrnd）后再发 RKE 指令")
-            return
+        guard let iccd, let vrnd = handshake?.vrnd else {
+            return append("请先连接并完成蓝牙认证")
         }
-        let c = IccdCommands.rke(action: action, rnd: rnd)
-        run {
-            _ = try self.iccd?.send(msgId: c.msgId, cmdId: c.cmdId, tlv: c.tlv,
-                                    encrypted: c.encrypted, isRequest: c.isRequest)
-        }
+        iccd.startRKE(action, authenticationRandom: vrnd)
     }
 
     // MARK: - 后台蓝牙扫描 + Live Activity
