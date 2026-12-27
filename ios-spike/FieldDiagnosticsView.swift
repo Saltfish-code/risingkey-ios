@@ -22,6 +22,24 @@ struct FieldDiagnosticsView: View {
                 Text(notice).font(.caption).foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("官方 App（副卡）蓝牙钥匙状态（只读记录）").font(.subheadline)
+                Text("当前：\(model.fieldSnap.officialKeyState)").font(.caption).foregroundStyle(.secondary)
+                Text("来源：用户目视官方 App 页面；切换账号或车辆后自动重置为未知。出现替换/解绑提示时停止操作，不点确认。").font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Button("未知") { model.noteOfficialKeyState("unknown") }
+                    Button("未激活") { model.noteOfficialKeyState("notActivated") }
+                }
+                HStack {
+                    Button("已激活未连接") { model.noteOfficialKeyState("activatedNotConnected") }
+                    Button("已连接") { model.noteOfficialKeyState("connected") }
+                }
+                Button("提示替换/解绑（已停止）") { model.noteOfficialKeyState("replacePrompt") }
+                Text("官方显示已连接不代表自研 App 车辆确认或可执行 RKE。").font(.caption2).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.vertical, 4)
             ShareLink(item: model.fieldSummaryText) {
                 Label("保存 / 分享安全摘要（可存储到「文件」）", systemImage: "square.and.arrow.up")
             }

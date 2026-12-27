@@ -647,6 +647,63 @@ do {
     expect(s.snapshot.status == "本轮已看到" && s.report?.firstCause == nil, "E02", "用户取消后旧连接的迟到失败不得改成断开")
 }
 
+// E07 官方副卡状态合成检查：白名单枚举、来源、不改变车辆确认/RKE、切账号/换车重置、旧版缺字段报告仍可读。
+do {
+    let fs = MemoryFieldFileSystem()
+    let store = FieldReportStore(directory: "/offline/e07", fs: fs)
+    var clock: Int64 = 0
+    let s = FieldSession(info: info, store: store, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
+    s.startRound(keyMaterialReady: true)
+    expect(s.snapshot.officialKeyState == "未知（未核对）", "E07", "默认应为未知（未核对）")
+    expect(s.exportSummary().contains("官方副卡状态: 未知（未核对）"), "E07", "摘要应显示默认未知")
+    let keyCases: [(String, String)] = [
+        ("notActivated", "未激活"), ("activatedNotConnected", "已激活，当前未连接"),
+        ("connected", "已连接"), ("replacePrompt", "官方提示替换/解绑/覆盖")
+    ]
+    for (token, prefix) in keyCases {
+        clock += 10
+        s.noteOfficialKeyState(token: token)
+        expect(s.snapshot.officialKeyState.hasPrefix(prefix), "E07", "token \(token) 文案不符：\(s.snapshot.officialKeyState)")
+        expect(s.report?.officialKeySource == "用户目视官方App页面", "E07", "应标来源用户目视")
+        expect(s.snapshot.vehicleConfirmed == false && s.snapshot.canSendRKE == false, "E07", "官方状态不得给自研确认或启用 RKE")
+        expect(s.exportSummary().contains("来源 用户目视官方App页面"), "E07", "摘要应标来源")
+    }
+    let keep = s.snapshot.officialKeyState
+    s.noteOfficialKeyState(token: "arbitrary")
+    expect(s.snapshot.officialKeyState == keep, "E07", "非白名单 token 应被忽略")
+    s.noteOfficialKeyState(token: "connected")
+    s.resetOfficialKeyState(reason: "accountChanged")
+    expect(s.snapshot.officialKeyState == "未知（未核对）" && s.report?.officialKeySource == nil, "E07", "切账号应重置为未知且来源为空")
+    s.noteOfficialKeyState(token: "connected")
+    s.resetOfficialKeyState(reason: "vehicleChanged")
+    expect(s.snapshot.officialKeyState == "未知（未核对）", "E07", "换车应重置为未知")
+    s.noteOfficialKeyState(token: "replacePrompt")
+    let restored = FieldSession(info: info, store: store)
+    _ = restored.recoverOnLaunch()
+    expect(restored.snapshot.officialKeyState.hasPrefix("官方提示替换/解绑/覆盖"), "E07", "重启后应恢复已记录状态")
+    expect(restored.snapshot.vehicleConfirmed == false, "E07", "恢复后车辆确认仍为否")
+    var stripped = false
+    for (path, data) in fs.files {
+        if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            var dict = obj
+            dict.removeValue(forKey: "officialKeyState")
+            dict.removeValue(forKey: "officialKeySource")
+            if let nd = try? JSONSerialization.data(withJSONObject: dict) {
+                fs.files[path] = nd
+                stripped = true
+            }
+        }
+    }
+    expect(stripped, "E07", "应找到可改写的旧格式报告")
+    let legacy = FieldSession(info: info, store: store)
+    let legacyResult = legacy.recoverOnLaunch()
+    if case .loaded = legacyResult {
+        expect(legacy.snapshot.officialKeyState == "未知（未核对）", "E07", "旧报告缺新字段应显示未知（未核对）")
+    } else {
+        expect(false, "E07", "旧报告缺 officialKeyState 字段时应仍可读取")
+    }
+}
+
 let eventTotal = vectors.cases.reduce(0) { $0 + $1.events.count }
 print("------------------------------------------------------------")
 print("OFFLINE CASES: \(passCount)/\(vectors.cases.count) cases passed, \(eventTotal) events, \(failures.count) failures")

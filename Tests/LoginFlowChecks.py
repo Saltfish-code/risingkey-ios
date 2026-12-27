@@ -213,9 +213,29 @@ class LoginFlowChecks(unittest.TestCase):
         self.assertIn("else if !ScanPolicy.fresh(Date().timeIntervalSince(lastSeen))", method("recordPhase"))
         self.assertIn("expireTarget()", method("recordPhase"))
         # E06: pending candidate must still exist in the current candidate table and clears on stop.
-        self.assertIn("if let pickedName = pendingPick, model.candidates[pickedName] != nil", SOURCE)
-        self.assertIn("guard model.candidates[pickedName] != nil else", SOURCE)
+        self.assertIn("if let pickedName = pendingPick, pendingEpoch == model.candidateEpoch,", SOURCE)
+        self.assertIn("model.candidates[pickedName] != nil {", SOURCE)
+        self.assertIn("guard pendingEpoch == model.candidateEpoch,", SOURCE)
         self.assertIn(".onChange(of: model.running) { _, _ in pendingPick = nil }", SOURCE)
+
+    def test_review_e06_followup_e07(self):
+        # E06 后续：扫描轮次/蓝牙中断代号变化后，旧待确认候选必须失效，需重新点选。
+        self.assertIn("@Published private(set) var candidateEpoch = 0", SOURCE)
+        self.assertGreaterEqual(SOURCE.count("candidateEpoch += 1"), 3)
+        self.assertIn("self.candidateEpoch += 1", SOURCE)
+        self.assertIn("pendingEpoch = model.candidateEpoch", SOURCE)
+        self.assertIn("pendingEpoch == model.candidateEpoch", SOURCE)
+        self.assertIn(".onChange(of: model.candidateEpoch) { _, _ in pendingPick = nil }", SOURCE)
+        self.assertIn("guard pendingEpoch == model.candidateEpoch,", SOURCE)
+        # E07：官方副卡钥匙状态仅按用户目视记录、标来源、切账号/换车重置、不影响车辆确认。
+        self.assertIn("field.resetOfficialKeyState(reason: \"accountChanged\")", method("clearLogin"))
+        self.assertIn("field.resetOfficialKeyState(reason: \"vehicleChanged\")", SOURCE)
+        self.assertIn("field.noteOfficialKeyState(token: token)", method("noteOfficialKeyState"))
+        diag = (Path(__file__).resolve().parents[1] / "ios-spike/FieldDiagnosticsView.swift").read_text()
+        for token in ("notActivated", "activatedNotConnected", "connected", "replacePrompt"):
+            self.assertIn('model.noteOfficialKeyState("%s")' % token, diag)
+        self.assertIn("官方副卡状态: \\(keyState) · 来源 \\(keySource)", (Path(__file__).resolve().parents[1] / "ios-spike/FieldSession.swift").read_text())
+        self.assertIn("官方显示已连接不代表自研 App 车辆确认或可执行 RKE", diag)
 
     def test_cleanup(self):
         self.ordered("clearLogin", "countdown?.cancel()", "countdown = nil", "secondsLeft = 0",

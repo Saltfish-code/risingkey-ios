@@ -313,7 +313,11 @@ final class PresenceModel: ObservableObject {
     }
     @Published var vcode = ""
     // Editing VIN after login must not drop the session (VIN is chosen per vehicle).
-    @Published var vin = ""
+    @Published var vin = "" {
+        didSet {
+            if oldValue != vin { field.resetOfficialKeyState(reason: "vehicleChanged") }
+        }
+    }
     private var identity: LoginIdentity {
         LoginIdentity(phone: phone, vin: vin, device: Self.deviceID())
     }
@@ -373,6 +377,8 @@ final class PresenceModel: ObservableObject {
     @Published private(set) var targetFresh = false
     @Published private(set) var everSawTarget = false
     @Published private(set) var conflict = false
+    /// E06 后续：扫描轮次/蓝牙中断代号；变化后旧的待确认候选必须重新点选。
+    @Published private(set) var candidateEpoch = 0
     @Published private(set) var fieldSnap = FieldSnapshot.empty
     @Published private(set) var connecting = false
     @Published private(set) var authFailed = false
@@ -707,6 +713,10 @@ final class PresenceModel: ObservableObject {
         field.clearHistory()
         fieldSnap = .empty
     }
+
+    func noteOfficialKeyState(_ token: String) {
+        field.noteOfficialKeyState(token: token)
+    }
     private let whitebox = PlaceholderWhitebox()
     private let keySession = KeySession()
     private var scanner: BlePresenceScanner?
@@ -788,6 +798,7 @@ final class PresenceModel: ObservableObject {
         connecting = false
         authFailed = false
         observationGeneration += 1
+        field.resetOfficialKeyState(reason: "accountChanged")
         field.logout()
         if running { toggle() }
         api = RisingKeyAPI(deviceId: Self.deviceID())
@@ -1196,6 +1207,7 @@ final class PresenceModel: ObservableObject {
             scanner?.stop()
             targetPeripheral = nil
             candidates.removeAll()
+            candidateEpoch += 1
             if let a = activity { Task { await a.end(nil, dismissalPolicy: .immediate) } }
             activity = nil
             running = false
@@ -1239,6 +1251,7 @@ final class PresenceModel: ObservableObject {
             lastCandidateLog = .distantPast
             targetPeripheral = nil
             lastUpdate = .distantPast
+            candidateEpoch += 1
             if scanner == nil {
                 scanner = BlePresenceScanner(
                     onLog: { [weak self] line in self?.append(line) },
@@ -1286,6 +1299,7 @@ final class PresenceModel: ObservableObject {
                     self.observationGeneration += 1
                     self.targetPeripheral = nil
                     self.candidates.removeAll()
+                    self.candidateEpoch += 1
                     self.targetFresh = false
                     self.authDone = false
                     if status.contains("授权") {
@@ -1502,6 +1516,7 @@ struct UnlockGuideView: View {
     @ObservedObject var model: PresenceModel
     @Environment(\.dismiss) private var dismiss
     @State private var pendingPick: String?
+    @State private var pendingEpoch = 0
 
     var body: some View {
         ScrollView {
@@ -1543,15 +1558,18 @@ struct UnlockGuideView: View {
                     ForEach(model.candidates.keys.sorted(), id: \.self) { name in
                         Button("\(name) · \(ScanPolicy.signal(model.candidates[name] ?? 127))") {
                             pendingPick = name
+                            pendingEpoch = model.candidateEpoch
                         }
                     }
-                    // E06：只对当前候选表中仍存在的名称显示确认；停止/重扫后旧选择自动失效。
-                    if let pickedName = pendingPick, model.candidates[pickedName] != nil {
+                    // E06 后续：必须属于同一扫描轮次/蓝牙中断代号且候选仍存在，才显示和允许确认。
+                    if let pickedName = pendingPick, pendingEpoch == model.candidateEpoch,
+                       model.candidates[pickedName] != nil {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("待确认：\(pickedName)").font(.footnote).fixedSize(horizontal: false, vertical: true)
                             HStack {
                                 Button("确认是本车，开始指定目标扫描") {
-                                    guard model.candidates[pickedName] != nil else {
+                                    guard pendingEpoch == model.candidateEpoch,
+                                          model.candidates[pickedName] != nil else {
                                         pendingPick = nil
                                         return
                                     }
@@ -1605,6 +1623,7 @@ struct UnlockGuideView: View {
         .toolbar { Button("关闭") { dismiss() } }
         .interactiveDismissDisabled(model.busy)
         .onChange(of: model.running) { _, _ in pendingPick = nil }
+        .onChange(of: model.candidateEpoch) { _, _ in pendingPick = nil }
         .onDisappear { model.noteGuideClosed() }
     }
 

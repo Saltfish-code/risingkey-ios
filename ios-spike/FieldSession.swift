@@ -84,6 +84,8 @@ struct FieldRoundReport: Codable, Equatable {
     var network: String
     var keyMaterialReady: Bool
     var officialStatus: String?
+    var officialKeyState: String?
+    var officialKeySource: String?
     var pairingPrompt: String?
     var pairingAccepted: Bool
     var permissionsRequested: Int
@@ -115,6 +117,7 @@ struct FieldSnapshot: Equatable {
     var saveNotice: String?
     var lastPersistedSeq: Int
     var recoveryNotice: String?
+    var officialKeyState: String
     var ended: Bool
     var hasReport: Bool
 
@@ -123,7 +126,7 @@ struct FieldSnapshot: Equatable {
         targetFresh: false, targetSeen: false, conflict: false, linkUp: false, connecting: false,
         localResponseSent: false, authFailed: false, vehicleConfirmed: false, canConnect: false,
         canCancelConnect: false, canSendRKE: false, saveFailed: false, saveNotice: nil,
-        lastPersistedSeq: 0, recoveryNotice: nil, ended: false, hasReport: false)
+        lastPersistedSeq: 0, recoveryNotice: nil, officialKeyState: "未知（未核对）", ended: false, hasReport: false)
 }
 
 /// 现场单次实测的状态机与脱敏摘要。纯 Foundation，App 与离线用例共用同一份逻辑。
@@ -670,6 +673,40 @@ final class FieldSession {
         }
     }
 
+    static let officialKeyStates: [(token: String, label: String)] = [
+        ("unknown", "未知（未核对）"),
+        ("notActivated", "未激活（官方显示立即激活）"),
+        ("activatedNotConnected", "已激活，当前未连接/已关闭"),
+        ("connected", "已连接（官方页面显示已连接）"),
+        ("replacePrompt", "官方提示替换/解绑/覆盖（已停止，未操作）")
+    ]
+
+    /// E07：只记录用户目视官方 App（副卡）页面原文；不改变车辆确认、认证或 RKE 状态。
+    func noteOfficialKeyState(token: String) {
+        guard let entry = FieldSession.officialKeyStates.first(where: { $0.token == token }) else { return }
+        guard let r = report, r.roundIndex > 0, r.phase != "恢复受限" else { return }
+        recordEvent("officialKeyStateMarked", detail: "state=\(token)") { rr, _, _ in
+            rr.officialKeyState = entry.label
+            rr.officialKeySource = token == "unknown" ? nil : "用户目视官方App页面"
+        }
+    }
+
+    /// E07：切换账号/换车后不沿用官方副卡钥匙状态。
+    func resetOfficialKeyState(reason: String) {
+        guard let r = report else { return }
+        let safe = (reason == "accountChanged" || reason == "vehicleChanged") ? reason : "unknown"
+        if var rr = report {
+            rr.officialKeyState = "未知（未核对）"
+            rr.officialKeySource = nil
+            report = rr
+        }
+        if r.roundIndex > 0 && r.phase != "恢复受限" {
+            recordEvent("officialKeyStateReset", detail: "reason=\(safe)", persist: true) { _, _, _ in }
+        } else {
+            publish()
+        }
+    }
+
     func noteSystemPrompt() {
         guard let r = report, r.roundIndex > 0, r.phase != "恢复受限" else { return }
         recordEvent("systemPromptUnconfirmed", detail: "pairingPrompt=unknown") { rr, _, _ in
@@ -799,6 +836,9 @@ final class FieldSession {
         lines.append("保存: 序号 \(r.saveSeqPersisted) · 写盘失败 \(r.saveFailed ? "是" : "否")\(r.saveNotice.map { " · \($0)" } ?? "")")
         if let n = r.recoveryNotice { lines.append("恢复: \(n)") }
         if let o = r.officialStatus { lines.append("官方状态: \(o)（用户标记）") }
+        let keyState = r.officialKeyState ?? "未知（未核对）"
+        let keySource = r.officialKeySource ?? "无（未核对）"
+        lines.append("官方副卡状态: \(keyState) · 来源 \(keySource)")
         if let p = r.pairingPrompt { lines.append("系统弹窗: \(p) · 已接受 \(r.pairingAccepted ? "是" : "否")") }
         let events = r.events.map { "\($0.seq)@\($0.atMs)ms \($0.name)\($0.detail.isEmpty ? "" : "(\($0.detail))")" }.joined(separator: " | ")
         lines.append("事件: \(events)")
@@ -885,6 +925,7 @@ final class FieldSession {
             saveNotice: r.saveNotice,
             lastPersistedSeq: r.saveSeqPersisted,
             recoveryNotice: r.recoveryNotice,
+            officialKeyState: r.officialKeyState ?? "未知（未核对）",
             ended: r.ended,
             hasReport: r.roundIndex > 0)
         s.vehicleConfirmed = false
@@ -927,7 +968,8 @@ final class FieldSession {
             conflict: false, linkState: "未连接", logicalAttempts: 0, connectRequests: 0,
             duplicateTaps: 0, localResponseSent: false, vehicleConfirmed: false, authFailed: false,
             bluetoothStates: [], appState: "前台", recheckGapMs: nil, network: "未知",
-            keyMaterialReady: false, officialStatus: nil, pairingPrompt: nil, pairingAccepted: false,
+            keyMaterialReady: false, officialStatus: nil, officialKeyState: nil, officialKeySource: nil,
+            pairingPrompt: nil, pairingAccepted: false,
             permissionsRequested: 0, saveFailed: false, saveNotice: nil, recoveryNotice: nil,
             uiFlags: [], ignoredForeignEvents: 0)
     }
