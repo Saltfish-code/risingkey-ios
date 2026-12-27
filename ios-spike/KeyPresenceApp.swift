@@ -1339,6 +1339,7 @@ final class PresenceModel: ObservableObject {
                 append("本地流程返回，尚未核实车辆授权与车门状态")
             } else {
                 append("已回发 GetProcessDataResponse（认证 step2）")
+                field.noteProtocol("authStep1ResponseSent", detail: "msg=1/1")
             }
         } catch {
             authDone = false
@@ -1402,6 +1403,7 @@ final class PresenceModel: ObservableObject {
             observationGeneration += 1
             startExpiry(generation: observationGeneration)
         }
+        field.noteTargetRefresh()
         lastSeen = now
         if observed == nil { observed = peripheral.identifier; remember() }
         hits += 1
@@ -1474,6 +1476,7 @@ private enum GuideStepState {
 struct UnlockGuideView: View {
     @ObservedObject var model: PresenceModel
     @Environment(\.dismiss) private var dismiss
+    @State private var pendingPick: String?
 
     var body: some View {
         ScrollView {
@@ -1511,14 +1514,26 @@ struct UnlockGuideView: View {
                     Button("开始扫描（留空浏览）") { model.suffix = ""; model.toggle() }
                 }
                 if !model.candidates.isEmpty {
-                    Text("确认是本车才点选；不确定就停止，不要截图设备列表：").font(.caption).foregroundStyle(.secondary)
+                    Text("先点选候选，再核对完整名称并确认是本车；不确定就停止，不要截图设备列表：").font(.caption).foregroundStyle(.secondary)
                     ForEach(model.candidates.keys.sorted(), id: \.self) { name in
                         Button("\(name) · \(ScanPolicy.signal(model.candidates[name] ?? 127))") {
-                            let picked = String(name.suffix(12))
-                            guard ScanPolicy.suffix(picked) != nil else { return }
-                            if model.running { model.toggle() }
-                            model.suffix = picked
-                            model.toggle()
+                            pendingPick = name
+                        }
+                    }
+                    if let pickedName = pendingPick {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("待确认：\(pickedName)").font(.footnote).fixedSize(horizontal: false, vertical: true)
+                            HStack {
+                                Button("确认是本车，开始指定目标扫描") {
+                                    let picked = String(pickedName.suffix(12))
+                                    guard ScanPolicy.suffix(picked) != nil else { return }
+                                    pendingPick = nil
+                                    if model.running { model.toggle() }
+                                    model.suffix = picked
+                                    model.toggle()
+                                }
+                                Button("不是，重选") { pendingPick = nil }
+                            }
                         }
                     }
                 }

@@ -47,6 +47,8 @@ targets:
           "$TEMP_DIR/RemoteChecks"
           test -s Tests/VehicleDataChecks.swift
           cat ios-spike/VehicleSnapshot.swift ios-spike/GarageData.swift Tests/VehicleDataChecks.swift | xcrun --sdk macosx swift -
+          test -s Tests/FramerChecks.swift
+          cat ios-spike/IccdFramer.swift Tests/FramerChecks.swift | xcrun --sdk macosx swift -
         basedOnDependencyAnalysis: false
     dependencies:
       - target: PresenceWidget
@@ -61,8 +63,8 @@ targets:
         CFBundleName: KeyPresence
         CFBundleDisplayName: 无感验证
         CFBundleIdentifier: com.risingkey.presence
-        CFBundleShortVersionString: "0.50"
-        CFBundleVersion: "60"
+        CFBundleShortVersionString: "0.51"
+        CFBundleVersion: "61"
         RKShortCommit: "dev"
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
@@ -112,7 +114,7 @@ targets:
       path: PresenceWidget/Info.plist
       properties:
         CFBundleDisplayName: 无感验证
-        CFBundleShortVersionString: "0.50"
-        CFBundleVersion: "60"
+        CFBundleShortVersionString: "0.51"
+        CFBundleVersion: "61"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension

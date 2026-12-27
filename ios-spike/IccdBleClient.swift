@@ -29,8 +29,7 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     private var peripheral: CBPeripheral?
     private var writeChar: CBCharacteristic?
     private var notifyChars: [CBCharacteristic] = []
-    private var reassembly = Data()
-    private var expectedSeq = 1
+    private var pendingServices = 0
     private var subscribing = false
 
     enum Link: String {
@@ -129,11 +128,11 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         peripheral = nil
         writeChar = nil
         notifyChars = []
+        pendingServices = 0
         ready = false
         connecting = false
         subscribing = false
-        reassembly.removeAll()
-        expectedSeq = 1
+        IccdFramer.reset()
         onLinkChange?(false)
     }
 
@@ -235,45 +234,16 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         guard !services.isEmpty else {
             return fail("未发现目标服务或服务发现失败", phase: "发现服务")
         }
+        pendingServices = services.count
         // Official DigitalKeyService scans every service: write=FFFD, notify=FFE1, read=FFFE.
         for s in services { peripheral.discoverCharacteristics(nil, for: s) }
     }
 
-    func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
-        guard self.peripheral === peripheral else { return }
-        let chars = service.characteristics ?? []
-        let desc = chars.map { c -> String in
-            let descriptors = (c.descriptors ?? []).map { $0.uuid.uuidString }.joined(separator: ",")
-            return "\(c.uuid.uuidString)=\(c.properties.rawValue)" + (descriptors.isEmpty ? "" : "[d:\(descriptors)]")
-        }.joined(separator: " ")
-        onLog("特征 \(service.uuid.uuidString): \(desc.isEmpty ? "无" : desc)")
-        if let ns = error as NSError? {
-            onLog("发现特征失败 错误域 \(FieldPrivacy.domain(ns.domain)) 错误码 \(ns.code)")
-            return fail("发现服务特征失败", phase: "发现特征", domain: ns.domain, code: ns.code)
-        }
-        if writeChar == nil, let w = chars.first(where: { $0.uuid == Self.writeUUID }) { writeChar = w }
-        // 官方同时订阅 FFE1（配对通知）与 FFFE（车端认证/测距数据）；这里订阅所有 notify/indicate 特征。
-        for c in chars where c.properties.contains(.notify) || c.properties.contains(.indicate) {
-            if !notifyChars.contains(where: { $0 === c }) {
-                notifyChars.append(c)
-                onLog("订阅通知 \(c.uuid.uuidString)")
-                peripheral.setNotifyValue(true, for: c)
-            }
-        }
-    }
-
-    func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
-        guard self.peripheral === peripheral,
-              notifyChars.contains(where: { $0 === characteristic }) else { return }
-        if let error {
-            let ns = error as NSError
-            onLog("通知订阅失败 \(characteristic.uuid.uuidString) 错误域 \(FieldPrivacy.domain(ns.domain)) 错误码 \(ns.code)")
-            return fail("通知订阅失败或中断", phase: "订阅", domain: ns.domain, code: ns.code)
-        }
-        guard characteristic.isNotifying else {
-            return fail("通知订阅失败或中断", phase: "订阅")
-        }
-        guard !ready, notifyChars.allSatisfy({ $0.isNotifying }) else { return }
+    /// 所有服务的特征都发现完、所有 notify/indicate 特征都订阅成功后才算 GATT 就绪。
+    private func completeReadyIfNeeded() {
+        guard !ready, pendingServices == 0, !notifyChars.isEmpty,
+              notifyChars.allSatisfy({ $0.isNotifying }),
+              let peripheral = self.peripheral else { return }
         timeout?.invalidate()
         timeout = nil
         ready = true
@@ -288,6 +258,45 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
             onLog("通知已订阅，写特征缺失；重新发现服务")
             peripheral.discoverServices(nil)
         }
+    }
+
+    func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+        guard self.peripheral === peripheral else { return }
+        let chars = service.characteristics ?? []
+        let desc = chars.map { c -> String in
+            let descriptors = (c.descriptors ?? []).map { $0.uuid.uuidString }.joined(separator: ",")
+            return "\(c.uuid.uuidString)=\(c.properties.rawValue)" + (descriptors.isEmpty ? "" : "[d:\(descriptors)]")
+        }.joined(separator: " ")
+        onLog("特征 \(service.uuid.uuidString): \(desc.isEmpty ? "无" : desc)")
+        if pendingServices > 0 { pendingServices -= 1 }
+        if let ns = error as NSError? {
+            onLog("发现特征失败 错误域 \(FieldPrivacy.domain(ns.domain)) 错误码 \(ns.code)")
+            return fail("发现服务特征失败", phase: "发现特征", domain: ns.domain, code: ns.code)
+        }
+        if writeChar == nil, let w = chars.first(where: { $0.uuid == Self.writeUUID }) { writeChar = w }
+        // 官方同时订阅 FFE1（配对通知）与 FFFE（车端认证/测距数据）；这里订阅所有 notify/indicate 特征。
+        for c in chars where c.properties.contains(.notify) || c.properties.contains(.indicate) {
+            if !notifyChars.contains(where: { $0 === c }) {
+                notifyChars.append(c)
+                onLog("订阅通知 \(c.uuid.uuidString)")
+                peripheral.setNotifyValue(true, for: c)
+            }
+        }
+        completeReadyIfNeeded()
+    }
+
+    func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
+        guard self.peripheral === peripheral,
+              notifyChars.contains(where: { $0 === characteristic }) else { return }
+        if let error {
+            let ns = error as NSError
+            onLog("通知订阅失败 \(characteristic.uuid.uuidString) 错误域 \(FieldPrivacy.domain(ns.domain)) 错误码 \(ns.code)")
+            return fail("通知订阅失败或中断", phase: "订阅", domain: ns.domain, code: ns.code)
+        }
+        guard characteristic.isNotifying else {
+            return fail("通知订阅失败或中断", phase: "订阅")
+        }
+        completeReadyIfNeeded()
     }
 
     func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
@@ -317,30 +326,15 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
             return
         }
         guard let parsed = IccdFramer.parse(data) else {
-            onLog("帧 CRC 校验失败或格式不符，忽略 \(data.count) 字节")
+            // 只记录长度与 5 字节帧头（标记/长度/flags/seq），不写原始载荷。
+            if IccdFramer.lastParseBuffered {
+                onLog("分片已缓存，等待后续分片 (\(data.count) 字节 头=\(IccdFramer.headerHex(data)))")
+            } else {
+                onLog("帧校验失败或格式不符，忽略 \(data.count) 字节 头=\(IccdFramer.headerHex(data))")
+            }
             return
         }
-        let (flags, seq, payload) = parsed
-        if (flags & IccdFramer.Flags.multi) == 0 {
-            deliver(flags, seq, payload)
-            return
-        }
-        if seq == 0 {
-            reassembly = payload
-            expectedSeq = 1
-        } else if seq == expectedSeq {
-            reassembly.append(payload)
-            expectedSeq += 1
-        } else {
-            onLog("分片序号异常: 期望 \(expectedSeq) 收到 \(seq)")
-            reassembly.removeAll()
-            return
-        }
-        if (flags & IccdFramer.Flags.more) == 0 {
-            let complete = reassembly
-            reassembly.removeAll()
-            deliver(flags, 0, complete)
-        }
+        deliver(parsed.flags, parsed.seq, parsed.payload)
     }
 }
 

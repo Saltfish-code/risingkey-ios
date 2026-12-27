@@ -277,6 +277,13 @@ final class FieldSession {
         }
     }
 
+    /// 高频广播只刷新“最后见目标”时间，不逐条落盘。
+    func noteTargetRefresh() {
+        guard var r = report, !isTerminal(r) else { return }
+        r.lastSeenMs = elapsed()
+        report = r
+    }
+
     /// 过期计时器携带创建时的观察代号；旧代号不能撤销较新的观察。
     func markTargetStale(generation: Int? = nil) {
         if let generation, generation != observationToken { return }
@@ -626,6 +633,12 @@ final class FieldSession {
     }
 
     // MARK: - 备注、噪声与隐私哨兵
+
+    /// 认证/协议里程碑（只接受固定名称与白名单细节，不含报文内容）。
+    func noteProtocol(_ name: String, detail: String = "") {
+        guard let r = report, r.roundIndex > 0, r.phase != "恢复受限" else { return }
+        recordEvent(name, detail: detail) { _, _, _ in }
+    }
 
     func noteOfficialUnknown() {
         guard let r = report, r.roundIndex > 0, r.phase != "恢复受限" else { return }
