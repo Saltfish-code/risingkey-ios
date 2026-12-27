@@ -42,6 +42,11 @@ struct HomeStatus {
         return date <= loaded ? date.formatted() : "时间异常"
     }
 
+    func temperature(_ value: Double?) -> String? {
+        guard let value, value != -1, (-60...100).contains(value) else { return nil }
+        return String(Int(value.rounded())) + "°"
+    }
+
     var energy: [String] {
         let period = snapshot?.period
         let preferred = period?.bmsPackSocDsp.flatMap { (0...100).contains($0) ? $0 : nil }

@@ -186,74 +186,71 @@ struct VehicleHero: View {
 
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    var body: some View {
-        VStack(spacing: Design.small) {
-            EnergySummary(status: status, sourceTitle: sourceTitle, loaded: loaded)
-            VehicleModel(open: open)
-            Label("当前门锁未知", systemImage: "questionmark.circle").font(Design.headline)
-            if let historicalLock = status.historicalLock {
-                Text(historicalLock).font(Design.body).foregroundStyle(Design.secondaryText)
-            }
-            let layout = typeSize.isAccessibilitySize
-                ? AnyLayout(VStackLayout(spacing: Design.gap))
-                : AnyLayout(HStackLayout(spacing: Design.large * 2))
-            layout {
-                control("上锁", "lock")
-                control("解锁", "lock.open")
-            }.padding(.vertical, Design.small)
-            Text("车控与无感解锁未接通，请使用官方钥匙并现场确认。")
-                .font(Design.caption).foregroundStyle(Design.secondaryText)
-        }.multilineTextAlignment(.center)
+    private func reading(_ title: String, _ icon: String, _ value: String?) -> some View {
+        Label(value ?? "—", systemImage: icon)
+            .font(Design.caption.bold()).monospacedDigit()
+            .accessibilityLabel(Text(title + "，" + (value ?? "未知")))
     }
 
-    private func control(_ title: String, _ icon: String) -> some View {
-        Button { open(.locks) } label: {
-            Image(systemName: icon).font(Design.title)
-                .frame(minWidth: Design.target * 2, minHeight: Design.target * 2)
-                .background(R7Theme.bgSurface2, in: Circle())
-        }.buttonStyle(TouchActionStyle())
-            .accessibilityLabel(Text(title + "，车控未接通"))
+    var body: some View {
+        let layout = typeSize >= .xxLarge
+            ? AnyLayout(VStackLayout(spacing: Design.small))
+            : AnyLayout(HStackLayout(spacing: Design.small))
+        let period = status.snapshot?.period
+        VStack(spacing: Design.small) {
+            layout {
+                reading("电量", "battery.75", status.energy.first { $0.hasSuffix("%") })
+                reading("续航", "road.lanes", status.energy.first { $0.hasSuffix("km") })
+                reading("车内", "thermometer.medium", status.temperature(period?.acInCarTemperature))
+                reading("车外", "cloud", status.temperature(period?.outsideCarTemperature))
+            }
+            .padding(Design.small).frame(maxWidth: .infinity)
+            .background(Design.panel, in: RoundedRectangle(cornerRadius: Design.radius))
+            VehicleModel(open: open)
+            Text(sourceTitle + " · " + status.updated(asOf: loaded))
+                .microLabel().foregroundStyle(Design.secondaryText)
+            Button { open(.locks) } label: {
+                Image(systemName: "lock.fill").font(Design.title)
+                    .frame(width: 86, height: 86)
+                    .background(R7Theme.bgSurface2, in: Circle())
+                    .padding(7).overlay(Circle().stroke(Design.accent.opacity(0.35), lineWidth: 1.5))
+            }.buttonStyle(.plain).accessibilityLabel("上锁与解锁预览，当前门锁未知")
+            Text("门锁未知 · 车控与无感解锁未接通")
+                .microLabel().foregroundStyle(Design.warning)
+            if let historicalLock = status.historicalLock {
+                Text(historicalLock).microLabel().foregroundStyle(Design.secondaryText)
+            }
+        }.multilineTextAlignment(.center)
     }
 }
 
 struct HomeOverview: View {
     @State private var activeGroup: ControlGroup?
-    @ObservedObject var parking: ParkingLocation
     let status: HomeStatus
     let sourceTitle: String
     let loaded: Date
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let cards = status.cards(hasParkingPoint: parking.hasPoint)
-        VStack(alignment: .leading, spacing: Design.small) {
-            Text(sourceTitle).font(Design.headline).accessibilityAddTraits(.isHeader)
+        let climateOn = status.snapshot?.ac?.acStatus == 1
+        let windowOpen = status.details?.period?.windows.prefix(4).contains { $0 == "已开" || $0 == "通风" } == true
+        VStack(spacing: Design.gap) {
+            VehicleHero(open: { activeGroup = $0 }, status: status, sourceTitle: sourceTitle, loaded: loaded)
+            LazyVGrid(columns: columns(5), spacing: Design.small) {
+                preview("空调", "fanblades", .climate, tint: climateOn ? Design.accent : nil)
+                preview("透气", "arrow.up.arrow.down", .bodywork, tint: windowOpen ? Design.warning : nil)
+                preview("尾门", "car.rear", .bodywork)
+                preview("闪灯", "headlight.high.beam", .locate)
+                preview("寻车", "speaker.wave.2", .locate)
+            }
             LazyVGrid(columns: columns(4), spacing: Design.small) {
-                ForEach(cards.prefix(4), id: \.title) { card in
-                    VStack(spacing: Design.compact) {
-                        Image(systemName: card.attention ? "exclamationmark.triangle.fill" : card.icon)
-                            .accessibilityHidden(true)
-                        Text(card.title).microLabel()
-                            .foregroundStyle(card.attention ? Design.warning : R7Theme.tertiary)
-                        Text(card.summary).bold()
-                    }
-                    .font(Design.caption)
-                    .foregroundStyle(card.attention ? Design.warning : Design.secondaryText)
-                    .accessibilityElement(children: .combine)
+                ForEach([ControlGroup.climate, .bodywork, .locate, .charging]) { group in
+                    preview(group.rawValue, group.icon, group, grouped: true)
                 }
             }
-        }.panel()
-        VehicleHero(open: { activeGroup = $0 }, status: status, sourceTitle: sourceTitle, loaded: loaded)
-        VStack(spacing: Design.small) {
-            Text("快捷操作预览 · 未接通").font(Design.caption).foregroundStyle(Design.secondaryText)
-            LazyVGrid(columns: columns(4), spacing: Design.gap) {
-                preview("空调", "fanblades", .climate)
-                preview("尾门", "car.rear", .bodywork)
-                preview("寻车", "location", .locate)
-                preview("车窗", "arrow.up.arrow.down", .bodywork)
-                ForEach([ControlGroup.climate, .bodywork, .locate, .charging]) { group in
-                    preview(group.rawValue, group.icon, group)
-                }
+            LazyVGrid(columns: columns(2), spacing: Design.small) {
+                summary(.climate, "车内温度", status.temperature(status.snapshot?.period?.acInCarTemperature))
+                summary(.charging, "电池电量", status.energy.first { $0.hasSuffix("%") })
             }
         }
         .sheet(item: $activeGroup) { group in
@@ -268,15 +265,30 @@ struct HomeOverview: View {
         return Array(repeating: GridItem(.flexible(minimum: Design.target), spacing: Design.small), count: count)
     }
 
-    private func preview(_ title: String, _ icon: String, _ group: ControlGroup) -> some View {
+    private func summary(_ group: ControlGroup, _ title: String, _ value: String?) -> some View {
+        Button { activeGroup = group } label: {
+            VStack(alignment: .leading, spacing: Design.small) {
+                Image(systemName: group.icon).foregroundStyle(Design.secondaryText)
+                Text(value ?? "—").font(Design.headline).monospacedDigit()
+                Text(title).microLabel().foregroundStyle(Design.secondaryText)
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(Design.gap)
+                .background(Design.panel, in: RoundedRectangle(cornerRadius: Design.radius))
+        }.buttonStyle(.plain).accessibilityHint("查看" + group.rawValue + "预览")
+    }
+
+    private func preview(_ title: String, _ icon: String, _ group: ControlGroup,
+                         tint: Color? = nil, grouped: Bool = false) -> some View {
         Button { activeGroup = group } label: {
             VStack(spacing: Design.compact) {
                 Image(systemName: icon).font(Design.headline)
-                    .frame(width: Design.target, height: Design.target)
-                    .background(Design.accent.opacity(0.09), in: Circle())
-                Text(title).microLabel()
-            }
-        }.buttonStyle(TouchActionStyle())
+                    .frame(width: Design.target, height: grouped ? 28 : Design.target)
+                    .background(grouped ? Color.clear : R7Theme.bgSurface2, in: Circle())
+                    .foregroundStyle(tint ?? Design.primaryText)
+                Text(title).microLabel().foregroundStyle(tint ?? R7Theme.tertiary)
+            }.padding(.vertical, grouped ? Design.small : 0).frame(maxWidth: .infinity)
+                .background(grouped ? Design.panel : Color.clear, in: RoundedRectangle(cornerRadius: 16))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain)
             .accessibilityHint("打开本地预览，不发送指令")
     }
 }

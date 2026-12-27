@@ -1,210 +1,1973 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="zh-CN">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>飞凡 R7 · 离线界面预览</title>
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>飞凡 R7 · 深色科技风 iOS 车控 UI 交互原型（行业通用多图标方案）</title>
 <style>
-*{box-sizing:border-box}
-body{margin:0;background:#040508;color:#e8edf5;font:16px/1.45 system-ui,sans-serif;font-variant-numeric:tabular-nums}
-main{height:min(100dvh,852px);max-width:393px;margin:auto;background:#080a0e;display:flex;flex-direction:column}
-section{overflow:auto;padding:16px;flex:1}
-h1{font-size:18px;text-align:center;margin:4px 0 18px}
-h1 small{float:right;color:#f5b73b}
-article,details{background:#12161d;border:1px solid #ffffff0d;border-top-color:#ffffff30;border-radius:22px;padding:14px;margin-bottom:16px}
-nav,.row,.locks{display:flex;text-align:center;align-items:center;justify-content:space-evenly}
-nav{flex:none;border:0;padding:5px;margin:8px 24px 18px}
-button{font:inherit;color:#9aa4b2;background:none;border:0;border-radius:40px;padding:5px;min-width:44px;min-height:44px;font-size:13px}
-nav button{flex:1;border-radius:0}
-nav [aria-pressed=true]{color:#64b5ff}
-nav button:after{content:"";display:block;width:5px;height:5px;border-radius:50%;margin:6px auto 0}
-nav [aria-pressed=true]:after{background:currentColor}
-#key{display:flex;width:100%;align-items:center;gap:8px;color:inherit;font-size:16px}
-#key svg{margin:0;color:#64b5ff}
-#key span{margin-left:auto;color:#64b5ff}
-svg{width:22px;height:22px;display:block;margin:0 auto;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round}
-button{cursor:pointer}
-.caption{display:block;margin-top:4px;font-size:12px;font-weight:500;letter-spacing:.4px;color:#8591a3}
-#quick svg,.locks svg{background:#1a2029;border-radius:50%;padding:11px;width:44px;height:44px}
-.locks svg{width:88px;height:88px;padding:25px}
-.locks{max-width:280px;margin:12px auto}
-p,.row,small{font-size:13px;color:#9aa4b2;text-align:center}
-strong{display:block;color:#64b5ff;font-size:34px}
-.hero{width:100%;height:100%;background:radial-gradient(ellipse,#64b5ff40,transparent 70%);stroke:none}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:16px 0}
-.grid article{margin:0}
-summary{cursor:pointer;min-height:44px;line-height:44px}
-@media(prefers-reduced-motion:reduce){*{transition:none!important}}
-#quick,#groups{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;text-align:center;margin-bottom:16px}
-#quick button,#groups button,.locks button{color:#64b5ff;padding:0}
-button .caption,.warning .caption,.danger .caption{color:inherit}
-.warning{color:#f5b73b}.danger{color:#f05252}
-.vehicle{position:relative;max-width:350px;margin:auto;aspect-ratio:340/150}
-.spot{position:absolute;transform:translate(-50%,-50%);padding:0}
-.spot:after{content:"";display:block;margin:auto;width:11px;height:11px;border:2px solid white;border-radius:50%;background:#10151d;box-shadow:0 0 0 6px #3499ff73}
-.spot:is(:active,:focus-visible,:hover):after{background:#64b5ff;transform:scale(1.35)}
-#history,.trip{width:100%;border-radius:16px;background:#171e28;text-align:left;padding:14px;color:inherit;font-size:16px}
-#history span{float:right;color:#64b5ff}
-#records .trip{margin-top:10px;color:inherit;padding:14px}
-#records small{display:block;text-align:left;margin-top:6px}
-#groups svg{background:#64b5ff17;border-radius:50%;width:44px;height:44px;padding:11px}
-#groups button,dialog button{cursor:pointer;color:#64b5ff;padding:0}
-button:enabled:active{opacity:.7}
-dialog{background:#10151d;color:inherit;width:min(100%,393px);border:0;border-radius:24px 24px 0 0;margin:auto auto max(0px,calc(100dvh - 852px));max-height:min(80dvh,700px);max-width:100%;padding:16px}
-dialog::backdrop{background:#0009}
-dialog header{display:flex;align-items:center;justify-content:space-between}
-dialog h2{font-size:18px;margin:0}
-dialog output{display:block;color:#f5b73b;font-size:14px}
-dialog .grid{background:#171e28;border-radius:18px;padding:8px}
-</style>
-<main>
-<section>
-<h1><small>未接通</small>飞凡 R7</h1>
-<button id="key" aria-controls="keyHelp" aria-expanded="false"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="8" cy="8" r="5"/><path d="M12 12l9 9m-3-3 3-3m-6 0 2-2"/></svg>蓝牙钥匙 · 未连接<span>连接</span></button>
-<p id="keyHelp" hidden>离线预览无法连接蓝牙。请在 App 中记住目标后点按连接。扫描中可取消，断开后可重新连接。蓝牙已连接不代表钥匙已认证。</p>
-<article><p style="text-align:left;margin:0 0 10px">未读取实时车况</p>
-<div class="row" id="strip"></div></article>
-<div class="energy"></div>
-<div class="vehicle">
-<img class="hero" alt="" src="../ios-spike/Art.xcassets/R7.imageset/R7.svg">
-<button class="spot" aria-label="车灯" style="left:11%;top:51%"></button>
-<button class="spot" aria-label="车窗" style="left:45%;top:26%"></button>
-<button class="spot" aria-label="车门" style="left:49%;top:61%"></button>
-<button class="spot" aria-label="充电口" style="left:75%;top:43%"></button>
-<button class="spot" aria-label="尾门" style="left:92%;top:40%"></button>
-</div>
-<center>当前门锁未知</center>
-<div class="locks" id="locks"></div>
-<p>车控与无感解锁未接通，请使用官方钥匙并现场确认。</p>
-<p>快捷操作预览 · 未接通</p>
-<div id="quick"></div>
-<div id="groups"></div>
-</section>
-<section hidden>
-<h1>信息</h1><p>未读取实时车况</p><div class="energy"></div>
-<div class="grid"></div>
-<article>停车位置</article><article>车况文件<p>尚未载入记录 · 导入单车脱敏 JSON</p></article><button id="history">行程与充电<span>›</span></button>
-</section>
-<section hidden>
-<h1>我的</h1>
-<article>账号<p>短信登录 · 车主授权待确认</p></article>
-<article>钥匙管理<p>钥匙详情 · 未接通</p></article>
-<article>设置<p>通知 · 隐私与数据清除</p></article>
-<details><summary>高级与调试</summary>蓝牙实测与标定<hr>首次使用引导<hr>车控预览说明<hr>接口与蓝牙诊断</details>
-</section>
-<nav aria-label="主导航"></nav>
-</main>
-<dialog aria-labelledby="title">
-<header><h2 id="title"></h2><form method="dialog"><button>完成</button></form></header>
-<p>本地预览 · 未接通。点按查看说明，不发送指令。</p>
-<output></output>
-<div class="grid"></div>
-</dialog>
-<dialog id="records" aria-labelledby="heading">
-<header><h2 id="heading">行程与充电</h2><form method="dialog"><button>完成</button></form></header>
-<div id="content"></div>
-</dialog>
-<script>
-const keyButton=document.querySelector('#key')
-keyButton.onclick=()=>{
-  const help=document.querySelector('#keyHelp')
-  help.hidden=!help.hidden
-  keyButton.setAttribute('aria-expanded',!help.hidden)
-}
-const records=document.querySelector('#records')
-const content=document.querySelector('#content')
-const trips=[
-  {date:'12月26日 18:10',km:26.5,min:50,kwh:4.2,start:71,end:65},
-  {date:'12月25日 09:25',km:14.8,min:24,kwh:2.8,start:83,end:79}
-]
-const summary=t=>t.date+'<small>'+t.km+' km · '+t.min+' 分钟 · 耗电 '+t.kwh+' kWh</small>'
-function tripList(sample){
-  records.querySelector('h2').textContent='行程与充电'
-  content.innerHTML=sample?'<p class="warning">虚构示例 · 仅供预览</p>':'<p>暂无行程或充电记录 · 未连接数据服务</p>'
-  if(sample) for(const t of trips){
-    const row=document.createElement('button')
-    row.className='trip'
-    row.innerHTML=summary(t)
-    row.onclick=()=>{
-      records.querySelector('h2').textContent='行程详情'
-      content.innerHTML='<p class="warning">虚构示例 · 仅供预览</p><article>'+summary(t)+
-        '<p>暂无路线 · 未接入轨迹数据</p>平均速度 '+(60*t.km/t.min).toFixed(1)+' km/h<br>出发电量 (SOC) '+t.start+'%<br>到达电量 (SOC) '+t.end+'%</article><button>返回行程列表</button>'
-      content.querySelector('button').onclick=()=>tripList(true)
-      content.querySelector('button').focus()
-    }
-    content.append(row)
-  }
-  const toggle=document.createElement('button')
-  toggle.textContent=sample?'退出示例':'查看虚构行程示例'
-  toggle.onclick=()=>tripList(!sample)
-  content.append(toggle)
-  content.querySelector('button').focus()
-}
-document.querySelector('#history').onclick=()=>{tripList(false);records.showModal()}
+  :root {
+    --bg-canvas: #080A0E;
+    --bg-stage: #050608;
+    --bg-surface-1: #12161D;
+    --bg-surface-2: #1A2029;
+    --bg-surface-pressed: #242C38;
+    --bg-glass: rgba(17, 21, 28, 0.78);
 
-const paths={
-  车门:'M4 20V10L10 4H20V20ZM5 11H20M14 14H17',
-  车窗:'M6 20V4L2 8M6 4L10 8M18 4V20L14 16M18 20L22 16',
-  胎压:'M3 19A10 10 0 1 1 21 19ZM12 15L17 9',
-  充电:'M14 2L4 14H11L10 22L20 9H13Z',
-  上锁:'M5 10H19V21H5ZM8 10V7A4 4 0 0 1 16 7V10',
-  解锁:'M5 10H19V21H5ZM8 10V7A4 4 0 0 1 16 7',
-  空调组:'M9 14V5A3 3 0 0 1 15 5V14A5 5 0 1 1 9 14ZM12 10V18',
-  灯光寻车:'M9 17Q9 15 7 13A7 7 0 1 1 17 13Q15 15 15 17ZM10 21H14',
-  寻车:'M3 11L21 3L13 21L11 13Z',
-  尾门:'M3 17V10L6 4H18L21 10V17ZM3 10H21M4 17V20M20 17V20M6 13H8M16 13H18',
-  空调:'M12 12Q4 1 12 2Q19 2 12 12Q23 4 22 12Q22 19 12 12Q20 23 12 22Q5 22 12 12Q1 20 2 12Q2 5 12 12',
-  车控:'M3 16H2V11L6 10L10 6H16L20 10L22 11V16H21M9 16H15M3 16A3 3 0 1 0 9 16A3 3 0 1 0 3 16M15 16A3 3 0 1 0 21 16A3 3 0 1 0 15 16',
-  信息:'M5 20V12H8V20ZM11 20V4H14V20ZM17 20V8H20V20Z',
-  我的:'M8 7A4 4 0 1 0 16 7A4 4 0 1 0 8 7M4 21Q4 14 12 14Q20 14 20 21Z'
-}
-const icon=k=>'<svg aria-hidden="true" viewBox="0 0 24 24"><path d="'+paths[k]+'"/></svg>'
-const fill=(selector,keys,render)=>document.querySelector(selector).innerHTML=keys.split(' ').map(render).join('')
-const control=k=>'<button aria-label="'+k+'">'+icon(k)+(k==='上锁'||k==='解锁'?'':caption(k))+'</button>'
-const caption=k=>'<span class="caption">'+k+'</span>'
-fill('#locks','上锁 解锁',control)
-fill('#quick','空调 尾门 寻车 车窗',control)
-paths.车身组=paths.车控
-paths.充电组=paths.充电
-const groups={
-  空调组:'开启空调 关闭空调 目标温度 主驾通风 主驾加热 副驾通风 副驾加热 前窗除霜 后窗除霜 方向盘加热',
-  车身组:'全部关闭 全部通风 全部打开 左前窗 右前窗 左后窗 右后窗 尾门 天窗 后视镜',
-  灯光寻车:'闪灯 鸣笛 寻车',
-  充电组:'充电口 开始充电 目标电量 预约充电 放电'
-}
-const sheet=document.querySelector('dialog')
-const feedback=sheet.querySelector('output')
-fill('#groups',Object.keys(groups).join(' '),control)
-groups.门锁='上锁 解锁'
-const targets={车门:'门锁',上锁:'门锁',解锁:'门锁',车灯:'灯光寻车',寻车:'灯光寻车',车窗:'车身组',尾门:'车身组',充电口:'充电组',空调:'空调组'}
-for(const button of document.querySelectorAll('#groups button,#quick button,#locks button,.spot')){
-  const part=button.getAttribute('aria-label')
-  button.setAttribute('aria-haspopup','dialog')
-  button.onclick=()=>openGroup(targets[part]||part)
-}
-function openGroup(name){
-  sheet.querySelector('h2').textContent=name
-  feedback.textContent=''
-  fill('dialog .grid',groups[name],action=>'<button>'+action+'</button>')
-  sheet.showModal()
-  sheet.scrollTop=0
-}
-sheet.querySelector('.grid').onclick=event=>{
-  if(event.target.matches('button')){
-    feedback.textContent='「'+event.target.textContent+'」未接通，未发送指令。请使用官方车控。'
-    sheet.scrollTop=0
+    --stroke-hairline: rgba(255, 255, 255, 0.08);
+    --stroke-top: rgba(255, 255, 255, 0.16);
+
+    --text-primary: #F2F5F9;
+    --text-secondary: #9AA4B2;
+    --text-tertiary: #5F6A7A;
+    --text-disabled: #3D4552;
+
+    --accent: #4C9AFF;
+    --accent-deep: #1E4F9A;
+    --unlocked-bg: #E8EDF5;
+    --unlocked-fg: #0A0D12;
+    --locked-bg: #1A2230;
+    --charging: #22D3A6;
+    --cool: #38BDF8;
+    --heat: #F59E42;
+    --warning: #F5B73B;
+    --danger: #F05252;
+
+    --r-card: 22px;
+    --r-small: 18px;
+    --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Hiragino Sans GB", sans-serif;
   }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+
+  html, body {
+    min-height: 100%;
+    background: radial-gradient(circle at 50% 0%, #101724 0%, #050608 58%);
+    color: var(--text-primary);
+    font-family: var(--font-ui);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .tabular { font-variant-numeric: tabular-nums; }
+
+  /* Studio chrome outside phone */
+  .studio {
+    max-width: 1380px;
+    margin: 0 auto;
+    padding: 24px 20px 44px;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+
+  .studio-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 14px 18px;
+    border-radius: 18px;
+    background: rgba(18, 22, 29, 0.78);
+    border: 1px solid var(--stroke-hairline);
+    backdrop-filter: blur(16px);
+  }
+
+  .studio-title h1 {
+    font-size: 16px;
+    font-weight: 600;
+    letter-spacing: -0.2px;
+  }
+  .studio-title p {
+    margin-top: 3px;
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+
+  .toolbar-groups {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .seg {
+    display: inline-flex;
+    background: #0D1016;
+    border: 1px solid var(--stroke-hairline);
+    border-radius: 999px;
+    padding: 3px;
+    gap: 2px;
+  }
+
+  .seg button, .pill-btn {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--text-secondary);
+    font: 500 12px/1 var(--font-ui);
+    padding: 7px 12px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    white-space: nowrap;
+  }
+
+  .seg button.active {
+    background: var(--bg-surface-2);
+    color: var(--text-primary);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.12);
+  }
+
+  .pill-btn {
+    background: #0D1016;
+    border: 1px solid var(--stroke-hairline);
+  }
+  .pill-btn.active {
+    border-color: rgba(76, 154, 255, 0.5);
+    color: var(--accent);
+    background: rgba(76, 154, 255, 0.12);
+  }
+
+  .studio-body {
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    gap: 28px;
+    flex-wrap: wrap;
+  }
+
+  .phones-stage {
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    gap: 24px;
+    flex-wrap: wrap;
+  }
+
+  /* iPhone 16 Pro frame */
+  .phone-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+  }
+  .phone-caption {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    letter-spacing: 0.4px;
+  }
+
+  .phone {
+    width: 393px;
+    height: 852px;
+    border-radius: 54px;
+    background: var(--bg-canvas);
+    position: relative;
+    overflow: hidden;
+    box-shadow:
+      0 0 0 2px rgba(255,255,255,0.10),
+      0 0 0 8px #0D1015,
+      0 0 0 9px rgba(255,255,255,0.08),
+      0 32px 80px rgba(0,0,0,0.72);
+    user-select: none;
+  }
+
+  /* Ambient glow layer behind car */
+  .ambient-glow {
+    position: absolute;
+    left: 50%;
+    top: 196px;
+    width: 420px;
+    height: 290px;
+    transform: translateX(-50%);
+    background: radial-gradient(ellipse at center, rgba(22, 42, 66, 0.52) 0%, rgba(22, 42, 66, 0) 70%);
+    pointer-events: none;
+    transition: background 0.45s ease;
+  }
+  .phone.is-cool .ambient-glow {
+    background: radial-gradient(ellipse at center, rgba(56, 189, 248, 0.24) 0%, rgba(22, 42, 66, 0) 72%);
+  }
+  .phone.is-heat .ambient-glow {
+    background: radial-gradient(ellipse at center, rgba(245, 158, 66, 0.22) 0%, rgba(22, 42, 66, 0) 72%);
+  }
+  .phone.is-charging .ambient-glow {
+    background: radial-gradient(ellipse at center, rgba(34, 211, 166, 0.24) 0%, rgba(22, 42, 66, 0) 72%);
+  }
+
+  /* iOS Status bar */
+  .ios-status {
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 54px;
+    padding: 16px 28px 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    z-index: 20;
+    pointer-events: none;
+  }
+  .ios-time {
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: -0.2px;
+    color: var(--text-primary);
+  }
+  .island {
+    position: absolute;
+    left: 50%;
+    top: 11px;
+    transform: translateX(-50%);
+    width: 120px;
+    height: 35px;
+    border-radius: 999px;
+    background: #000000;
+  }
+  .ios-sys-icons {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-primary);
+  }
+
+  /* Screen scroll area */
+  .screen {
+    position: absolute;
+    inset: 0;
+    padding: 58px 16px 96px;
+    overflow-y: auto;
+    scrollbar-width: none;
+    display: none;
+  }
+  .screen::-webkit-scrollbar { display: none; }
+  .screen.active { display: block; }
+
+  /* Shared hairline card */
+  .card {
+    background: var(--bg-surface-1);
+    border-radius: var(--r-card);
+    position: relative;
+    overflow: hidden;
+    border: 1px solid var(--stroke-hairline);
+  }
+  .card::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    background: linear-gradient(180deg, rgba(255,255,255,0.10) 0%, rgba(255,255,255,0) 28%);
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    padding: 1px;
+  }
+  .card.active-cool {
+    border-color: rgba(56, 189, 248, 0.45);
+    background: radial-gradient(circle at 12% 8%, rgba(56, 189, 248, 0.14), transparent 56%), var(--bg-surface-1);
+  }
+  .card.active-heat {
+    border-color: rgba(245, 158, 66, 0.45);
+    background: radial-gradient(circle at 12% 8%, rgba(245, 158, 66, 0.14), transparent 56%), var(--bg-surface-1);
+  }
+  .card.active-charge {
+    border-color: rgba(34, 211, 166, 0.48);
+    background: radial-gradient(circle at 12% 8%, rgba(34, 211, 166, 0.14), transparent 58%), var(--bg-surface-1);
+  }
+
+  /* Top app bar */
+  .app-bar {
+    height: 40px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 2px;
+  }
+  .car-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 18px;
+    font-weight: 600;
+    letter-spacing: -0.3px;
+  }
+  .online-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--charging);
+    box-shadow: 0 0 8px rgba(34, 211, 166, 0.7);
+  }
+  .online-dot.warn {
+    background: var(--warning);
+    box-shadow: 0 0 8px rgba(245, 183, 59, 0.65);
+  }
+  .bar-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .mini-icon-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    border: 0;
+    background: transparent;
+    color: var(--text-secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: transform 0.2s, color 0.2s, background 0.2s;
+  }
+  .mini-icon-btn:active { transform: scale(0.9); background: rgba(255,255,255,0.06); }
+  .mini-icon-btn.on { color: var(--charging); }
+  .mini-icon-btn.lock-warn { color: var(--unlocked-bg); }
+  .spin { animation: spin 0.75s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Status Strip */
+  .status-strip {
+    margin-top: 8px;
+    height: 38px;
+    border-radius: 999px;
+    background: rgba(18, 22, 29, 0.88);
+    border: 1px solid var(--stroke-hairline);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px;
+  }
+  .strip-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+  .strip-item .unit {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    margin-left: -2px;
+  }
+  .strip-div {
+    width: 1px;
+    height: 12px;
+    background: rgba(255,255,255,0.10);
+  }
+
+  /* Hero car visual */
+  .hero-car-zone {
+    position: relative;
+    height: 196px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    margin-top: 4px;
+  }
+  .hero-car-svg {
+    width: 344px;
+    height: 168px;
+    overflow: visible;
+    filter: drop-shadow(0 18px 26px rgba(0, 0, 0, 0.75));
+  }
+  .car-shadow {
+    position: absolute;
+    bottom: 14px;
+    width: 276px;
+    height: 22px;
+    border-radius: 50%;
+    background: radial-gradient(ellipse at center, rgba(0,0,0,0.82) 0%, rgba(0,0,0,0) 72%);
+    pointer-events: none;
+  }
+  .drl-glow {
+    opacity: 0.42;
+    transition: opacity 0.35s ease, filter 0.35s ease;
+  }
+  .phone.is-lights .drl-glow,
+  .phone.is-unlocked .drl-glow {
+    opacity: 1;
+    filter: drop-shadow(0 0 8px rgba(156, 210, 255, 0.95));
+  }
+  .phone.is-flashing .drl-glow {
+    animation: flashLamp 0.32s ease 3;
+  }
+  @keyframes flashLamp {
+    0%, 100% { opacity: 0.35; }
+    50% { opacity: 1; filter: drop-shadow(0 0 14px rgba(255,255,255,1)); }
+  }
+  .trunk-lid {
+    transform-origin: 251px 36px;
+    transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .phone.is-trunk .trunk-lid {
+    transform: rotate(-28deg);
+  }
+  .is-cool .glass { fill: #275678; }
+  .is-heat .glass { fill: #724528; }
+
+  .state-chip-float {
+    position: absolute;
+    bottom: 0px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    background: rgba(18, 22, 29, 0.75);
+    border: 1px solid rgba(255,255,255,0.06);
+    opacity: 0.92;
+  }
+
+  /* Hero Lock Button */
+  .lock-zone {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    margin: 12px 0 18px;
+  }
+  .lock-ring {
+    width: 108px;
+    height: 108px;
+    border-radius: 50%;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .lock-ring svg.ring-svg {
+    position: absolute;
+    inset: 0;
+    width: 108px;
+    height: 108px;
+    transform: rotate(-90deg);
+    pointer-events: none;
+  }
+  .lock-ring.pending svg.ring-svg .ring-progress {
+    animation: ringSpin 0.9s linear infinite;
+    transform-origin: center;
+    stroke-dasharray: 90 240;
+    stroke: var(--accent);
+    opacity: 1;
+  }
+  @keyframes ringSpin { to { transform: rotate(360deg); } }
+
+  .lock-btn {
+    width: 86px;
+    height: 86px;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: linear-gradient(180deg, #1F2838 0%, #121822 100%);
+    color: var(--text-primary);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.16), 0 12px 30px rgba(0,0,0,0.45);
+    transition: transform 0.22s cubic-bezier(0.3, 1.3, 0.5, 1), background 0.3s ease, color 0.3s ease, border-color 0.3s ease;
+  }
+  .lock-btn:active { transform: scale(0.93); }
+  .lock-btn.unlocked {
+    background: var(--unlocked-bg);
+    color: var(--unlocked-fg);
+    border-color: rgba(255, 255, 255, 0.75);
+    box-shadow: 0 0 28px rgba(232, 237, 245, 0.22), 0 12px 30px rgba(0,0,0,0.45);
+  }
+  .lock-btn svg { width: 30px; height: 30px; }
+
+  /* 5 Quick Circle Buttons */
+  .quick-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    padding: 0 2px;
+    margin-bottom: 14px;
+  }
+  .q-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    width: 62px;
+  }
+  .q-btn {
+    width: 54px;
+    height: 54px;
+    border-radius: 50%;
+    border: 1px solid var(--stroke-hairline);
+    background: var(--bg-surface-2);
+    color: #E2E7EF;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: transform 0.2s cubic-bezier(0.3,1.3,0.5,1), background 0.22s, border-color 0.22s, color 0.22s;
+  }
+  .q-btn:active { transform: scale(0.92); background: var(--bg-surface-pressed); }
+  .q-btn.active-cool { background: rgba(56, 189, 248, 0.18); border-color: rgba(56, 189, 248, 0.58); color: var(--cool); }
+  .q-btn.active-heat { background: rgba(245, 158, 66, 0.18); border-color: rgba(245, 158, 66, 0.58); color: var(--heat); }
+  .q-btn.active-accent { background: rgba(76, 154, 255, 0.18); border-color: rgba(76, 154, 255, 0.58); color: var(--accent); }
+  .q-btn.active-white { background: rgba(242, 245, 249, 0.16); border-color: rgba(242, 245, 249, 0.48); color: var(--text-primary); }
+  .q-label {
+    font-size: 10px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    letter-spacing: 0.2px;
+    display: none;
+  }
+  .show-labels .q-label,
+  .show-labels .tile-label { display: block; }
+
+  /* Grouped controls */
+  .icon-matrix {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .tile-btn {
+    border: 1px solid var(--stroke-hairline);
+    border-radius: 16px;
+    background: var(--bg-surface-1);
+    color: #C7D0DC;
+    min-height: 52px;
+    padding: 8px 4px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    cursor: pointer;
+    position: relative;
+    transition: transform 0.18s ease, background 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+  }
+  .tile-btn:active { transform: scale(0.94); }
+  .tile-dot {
+    position: absolute;
+    top: 7px;
+    right: 7px;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: rgba(255,255,255,0.12);
+  }
+  .tile-btn.on-heat {
+    background: rgba(245, 158, 66, 0.14);
+    border-color: rgba(245, 158, 66, 0.50);
+    color: var(--heat);
+  }
+  .tile-btn.on-heat .tile-dot { background: var(--heat); box-shadow: 0 0 6px var(--heat); }
+  .tile-btn.on-cool {
+    background: rgba(56, 189, 248, 0.14);
+    border-color: rgba(56, 189, 248, 0.50);
+    color: var(--cool);
+  }
+  .tile-btn.on-cool .tile-dot { background: var(--cool); box-shadow: 0 0 6px var(--cool); }
+  .tile-btn.on-accent {
+    background: rgba(76, 154, 255, 0.14);
+    border-color: rgba(76, 154, 255, 0.50);
+    color: var(--accent);
+  }
+  .tile-btn.on-accent .tile-dot { background: var(--accent); box-shadow: 0 0 6px var(--accent); }
+  .tile-label {
+    font-size: 9.5px;
+    color: var(--text-secondary);
+    display: none;
+    white-space: nowrap;
+  }
+
+  /* Summary dual cards */
+  .dual-cards {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .summary-card {
+    padding: 13px 14px;
+    min-height: 92px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .sc-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .sc-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: rgba(255,255,255,0.16);
+  }
+  .sc-dot.cool { background: var(--cool); box-shadow: 0 0 8px var(--cool); }
+  .sc-dot.heat { background: var(--heat); box-shadow: 0 0 8px var(--heat); }
+  .sc-dot.charge { background: var(--charging); box-shadow: 0 0 8px var(--charging); }
+  .sc-val-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 4px;
+  }
+  .sc-val {
+    font-size: 22px;
+    font-weight: 600;
+    letter-spacing: -0.6px;
+    color: var(--text-primary);
+  }
+  .sc-val .unit {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    margin-left: 2px;
+  }
+  .sc-sub {
+    margin-top: 2px;
+    font-size: 11px;
+    color: var(--text-secondary);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .temp-steppers {
+    display: inline-flex;
+    gap: 4px;
+  }
+  .stepper {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    border: 1px solid rgba(255,255,255,0.10);
+    background: rgba(255,255,255,0.05);
+    color: var(--text-primary);
+    font-size: 13px;
+    line-height: 1;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .stepper:active { background: rgba(255,255,255,0.14); }
+  .progress-line {
+    height: 3px;
+    border-radius: 999px;
+    background: rgba(255,255,255,0.08);
+    overflow: hidden;
+    margin-top: 6px;
+  }
+  .progress-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--accent);
+    transition: width 0.35s ease, background 0.35s ease;
+  }
+  .progress-fill.charging { background: var(--charging); }
+
+  /* Tab 2: Info Screen */
+  .page-header {
+    height: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 2px;
+    margin-bottom: 10px;
+  }
+  .page-header h2 {
+    font-size: 22px;
+    font-weight: 600;
+    letter-spacing: -0.4px;
+  }
+  .sync-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+    color: var(--text-secondary);
+    padding: 5px 10px;
+    border-radius: 999px;
+    background: var(--bg-surface-1);
+    border: 1px solid var(--stroke-hairline);
+  }
+  .range-card {
+    padding: 18px 18px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+  }
+  .range-big {
+    font-size: 42px;
+    font-weight: 600;
+    letter-spacing: -1.4px;
+    line-height: 1.05;
+  }
+  .range-big .unit {
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    letter-spacing: 0;
+    margin-left: 3px;
+  }
+  .range-meta {
+    margin-top: 8px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+  .gauge-wrap {
+    position: relative;
+    width: 84px;
+    height: 84px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .gauge-center {
+    text-align: center;
+    font-size: 16px;
+    font-weight: 600;
+  }
+  .gauge-center span { font-size: 10px; color: var(--text-secondary); display: block; margin-top: 1px; }
+
+  .tire-card {
+    padding: 16px;
+    margin-bottom: 12px;
+    position: relative;
+  }
+  .tire-stage {
+    position: relative;
+    height: 204px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .tire-readout {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .tire-readout.tl { top: 24px; left: 8px; align-items: flex-start; }
+  .tire-readout.tr { top: 24px; right: 8px; align-items: flex-end; }
+  .tire-readout.bl { bottom: 24px; left: 8px; align-items: flex-start; }
+  .tire-readout.br { bottom: 24px; right: 8px; align-items: flex-end; }
+  .tire-num {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 3px;
+    font-size: 20px;
+    font-weight: 600;
+    letter-spacing: -0.4px;
+  }
+  .tire-num .u { font-size: 11px; font-weight: 500; color: var(--text-secondary); }
+  .tire-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 10px;
+    color: var(--text-secondary);
+  }
+  .tire-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--charging); }
+  .tire-dot.warn { background: var(--warning); box-shadow: 0 0 6px var(--warning); }
+
+  .metric-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  .m-card {
+    padding: 14px;
+    border-radius: var(--r-small);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .m-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    color: var(--text-secondary);
+  }
+  .m-val {
+    font-size: 22px;
+    font-weight: 600;
+    letter-spacing: -0.5px;
+  }
+  .m-val .u { font-size: 11px; font-weight: 500; color: var(--text-secondary); margin-left: 3px; }
+
+  .map-card {
+    height: 118px;
+    position: relative;
+    overflow: hidden;
+    background: #10141C;
+  }
+  .map-pin {
+    position: absolute;
+    left: 52%;
+    top: 46%;
+    transform: translate(-50%, -50%);
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 0 7px rgba(76, 154, 255, 0.22), 0 0 0 18px rgba(76, 154, 255, 0.08);
+  }
+  .map-badge {
+    position: absolute;
+    left: 12px;
+    bottom: 12px;
+    padding: 6px 10px;
+    border-radius: 999px;
+    background: rgba(18, 22, 29, 0.86);
+    backdrop-filter: blur(10px);
+    border: 1px solid var(--stroke-hairline);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+    font-weight: 500;
+  }
+
+  /* Tab 3: Profile */
+  .owner-card {
+    padding: 16px;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-bottom: 16px;
+  }
+  .owner-thumb {
+    width: 58px;
+    height: 58px;
+    border-radius: 16px;
+    background: linear-gradient(135deg, #1B2D48 0%, #0F1520 100%);
+    border: 1px solid rgba(255,255,255,0.10);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .owner-info { flex: 1; min-width: 0; }
+  .owner-info .name { font-size: 17px; font-weight: 600; }
+  .owner-info .vin { margin-top: 3px; font-size: 12px; color: var(--text-secondary); letter-spacing: 0.4px; }
+  .conn-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 10px;
+    border-radius: 999px;
+    background: rgba(34, 211, 166, 0.14);
+    color: var(--charging);
+    font-size: 11px;
+    font-weight: 600;
+  }
+
+  .list-group {
+    margin-bottom: 16px;
+    padding: 0;
+  }
+  .list-row {
+    height: 54px;
+    padding: 0 16px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    border-bottom: 1px solid rgba(255,255,255,0.06);
+  }
+  .list-row:last-child { border-bottom: 0; }
+  .list-row .l-icon { color: var(--text-secondary); display: flex; }
+  .list-row .l-title { flex: 1; font-size: 15px; font-weight: 500; }
+  .list-row .l-val { font-size: 13px; color: var(--text-secondary); display: inline-flex; align-items: center; gap: 6px; }
+  .ios-switch {
+    width: 44px;
+    height: 26px;
+    border-radius: 999px;
+    background: var(--accent);
+    position: relative;
+    cursor: pointer;
+    transition: background 0.2s;
+  }
+  .ios-switch::after {
+    content: "";
+    position: absolute;
+    top: 3px;
+    right: 3px;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: #FFFFFF;
+    transition: transform 0.2s;
+  }
+  .ios-switch.off { background: #262E3B; }
+  .ios-switch.off::after { transform: translateX(-18px); }
+
+  .footer-mark {
+    text-align: center;
+    font-size: 11px;
+    color: var(--text-tertiary);
+    margin-top: 24px;
+    letter-spacing: 0.3px;
+  }
+
+  /* Resident tab bar */
+  .tab-bar {
+    position: absolute;
+    left: 50%;
+    bottom: 24px;
+    transform: translateX(-50%);
+    width: 100%;
+    height: 54px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 5px;
+    z-index: 30;
+  }
+  .tab-btn {
+    flex: 1;
+    height: 44px;
+    border: 0;
+    background: transparent;
+    color: var(--text-secondary);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    cursor: pointer;
+    transition: background 0.25s ease, color 0.25s ease;
+  }
+  .tab-btn.active {
+    position: relative;
+    color: var(--accent);
+  }
+  .home-indicator {
+    position: absolute;
+    left: 50%;
+    bottom: 8px;
+    transform: translateX(-50%);
+    width: 134px;
+    height: 5px;
+    border-radius: 999px;
+    background: rgba(255,255,255,0.28);
+    z-index: 30;
+    pointer-events: none;
+  }
+
+  /* Toast */
+  .toast {
+    position: absolute;
+    left: 50%;
+    top: 58px;
+    transform: translate(-50%, -14px);
+    padding: 8px 14px;
+    border-radius: 999px;
+    background: rgba(24, 30, 40, 0.94);
+    border: 1px solid rgba(255,255,255,0.12);
+    color: var(--text-primary);
+    font-size: 12px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    opacity: 0;
+    pointer-events: none;
+    transition: all 0.28s cubic-bezier(0.22,1,0.36,1);
+    z-index: 40;
+    white-space: nowrap;
+  }
+  .toast.show {
+    opacity: 1;
+    transform: translate(-50%, 6px);
+  }
+
+  /* Backend contract panel */
+  .contract-panel {
+    width: 340px;
+    border-radius: 22px;
+    background: rgba(18, 22, 29, 0.85);
+    border: 1px solid var(--stroke-hairline);
+    padding: 16px;
+    display: none;
+  }
+  .contract-panel.open { display: block; }
+  .contract-panel h3 {
+    font-size: 13px;
+    font-weight: 600;
+    margin-bottom: 4px;
+  }
+  .contract-panel p {
+    font-size: 11px;
+    color: var(--text-secondary);
+    line-height: 1.5;
+    margin-bottom: 10px;
+  }
+  .json-box {
+    background: #080A0E;
+    border: 1px solid var(--stroke-hairline);
+    border-radius: 14px;
+    padding: 12px;
+    font: 11.5px/1.55 "SF Mono", ui-monospace, Menlo, monospace;
+    color: #B7D5F6;
+    overflow-x: auto;
+    max-height: 360px;
+  }
+  .action-log {
+    margin-top: 10px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: #080A0E;
+    border: 1px solid var(--stroke-hairline);
+    font: 11px/1.5 "SF Mono", ui-monospace, Menlo, monospace;
+    color: var(--charging);
+  }
+  .screen { bottom: 82px; padding-bottom: 16px; }
+  .tab-btn.active::after {
+    content: ""; position: absolute; bottom: 1px; width: 5px; height: 5px;
+    border-radius: 50%; background: currentColor;
+  }
+  .phone button { border: 0; }
+  .phone button:active { opacity: .72; }
+  .mini-icon-btn[data-act="ble"] { width: auto; gap: 4px; font-size: 11px; }
+  .q-label, .tile-label { font-weight: 500; line-height: 1.35; font-size: 11px; letter-spacing: .4px; color: #8591a3; }
+  .q-btn.active-white { color: var(--accent); }
+  .q-btn.active-cool + span { color: var(--cool); }
+  .q-btn.active-heat + span { color: var(--heat); }
+  .q-btn.active-accent + span, .q-btn.active-white + span { color: var(--accent); }
+  .q-btn.active-accent[data-act="toggleTrunk"], .q-btn.active-accent[data-act="toggleTrunk"] + span { color: var(--warning); }
+  .tile-btn[class*="on-"] .tile-label { color: inherit; }
+  .model { position: relative; width: min(100%,344px); aspect-ratio: 340/150; }
+  .hero-car-svg { width: 100%; height: 100%; }
+  .spot {
+    position: absolute; transform: translate(-50%,-50%); width: 44px; height: 44px;
+    display: grid; place-items: center; background: transparent; cursor: pointer;
+  }
+  .spot::after {
+    content: ""; width: 10px; height: 10px; border: 2px solid white; border-radius: 50%;
+    background: var(--bg-canvas); box-shadow: 0 0 0 6px #4c9aff55;
+  }
+  .spot.lit::after, .spot:active::after { background: var(--accent); transform: scale(1.3); }
+  .spot.lit[data-act="toggleLock"]::after { background: var(--danger); }
+  .scrim { position: absolute; inset: 0; background: #0008; z-index: 35; }
+  .sheet {
+    position: absolute; inset: auto 0 0; z-index: 36; padding: 16px 16px 44px;
+    background: var(--bg-surface-1); border-radius: 28px 28px 0 0; font-size: 14px;
+  }
+  .sheet .tile-label { display: block; }
+  .sheet .tile-btn { font-size: 12px; }
+  .trip-row {
+    display: flex; align-items: center; justify-content: space-between; width: 100%;
+    padding: 16px 6px; color: var(--text-primary); background: transparent; cursor: pointer;
+  }
+  .trip-row span { color: var(--accent); }
+</style>
+</head>
+<body>
+<div class="studio">
+  <div class="studio-header">
+    <div class="studio-title">
+      <h1>飞凡 R7 · iOS 车控 UI 交互原型（行业通用多图标方案）</h1>
+      <p>深曜石 #080A0E · 冷钛线条 · 龙舌电蓝 #4C9AFF · 零 Emoji · 等宽数字 · Codex 直接按 JSON 契约接后端</p>
+    </div>
+    <div class="toolbar-groups">
+      <div class="seg" id="viewSeg">
+        <button data-view="single" class="active">交互单机</button>
+        <button data-view="triple">三屏并排</button>
+      </div>
+      <div class="seg" id="presetSeg">
+        <button data-preset="locked" class="active">已锁默认</button>
+        <button data-preset="active">解锁·制冷·充电</button>
+        <button data-preset="winter">低温预热</button>
+        <button data-preset="warn">低电·胎压提醒</button>
+      </div>
+      <button class="pill-btn" id="labelToggle" class="active">微标签: 开</button>
+      <button class="pill-btn" id="contractToggle">Codex 接口契约</button>
+    </div>
+  </div>
+
+  <div class="studio-body">
+    <div class="phones-stage" id="phonesStage"></div>
+
+    <aside class="contract-panel" id="contractPanel">
+      <h3>Codex 后端对接契约（Live State）</h3>
+      <p>前端 UI 已固化，后端只需实现 <code>GET /vehicle/state</code> 与 <code>POST /vehicle/command</code> 并按下方结构返回即可驱动全部图标与数字态。</p>
+      <pre class="json-box" id="jsonBox"></pre>
+      <div class="action-log" id="actionLog">POST /vehicle/command · 等待点击操作…</div>
+    </aside>
+  </div>
+</div>
+
+<script>
+// ───────────────────────────────────────────────────────────────
+// Industry-standard ISO / SF-Symbols-style crisp line SVG icons
+// ───────────────────────────────────────────────────────────────
+const ICONS = {
+  // Status / header
+  ble: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2"/><path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.5 5.5a9.5 9.5 0 0 0 0 13M18.5 5.5a9.5 9.5 0 0 1 0 13"/></svg>`,
+  refresh: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>`,
+  lock: (s=20, filled=true) => filled
+    ? `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none"><path d="M7.5 10V7.5a4.5 4.5 0 0 1 9 0V10" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/><rect x="4.5" y="10" width="15" height="11" rx="3" fill="currentColor"/></svg>`
+    : `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 10V7.5a4.5 4.5 0 0 1 9 0V10"/><rect x="5" y="10" width="14" height="10.5" rx="2.8"/></svg>`,
+  unlock: (s=20) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none"><path d="M7.5 10V7.2a4.5 4.5 0 0 1 8.4-2.2" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/><rect x="4.5" y="10" width="15" height="11" rx="3" fill="currentColor"/></svg>`,
+
+  // Strip / telemetry
+  battery: (pct=78, color="currentColor") => {
+    const w = Math.max(1.5, Math.min(13, (pct / 100) * 13));
+    return `<svg width="20" height="14" viewBox="0 0 24 14" fill="none"><rect x="1.5" y="2" width="18" height="10" rx="2.4" stroke="${color}" stroke-width="1.6"/><rect x="4" y="4.5" width="${w.toFixed(1)}" height="5" rx="1" fill="${color}"/><path d="M21.5 5v4" stroke="${color}" stroke-width="1.8" stroke-linecap="round"/></svg>`;
+  },
+  range: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19l4-14M20 19l-4-14M12 5v2M12 11v2M12 17v2"/></svg>`,
+  temp: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 14.76V5a2 2 0 1 0-4 0v9.76a4 4 0 1 0 4 0z"/></svg>`,
+  bolt: (s=18) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4.5 13H12l-1 9 8.5-11H12l1-9z"/></svg>`,
+  boltFill: (s=18) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="currentColor"><path d="M13.3 2L4 13.5h7.3L10.7 22 20 10.5h-7.3L13.3 2z"/></svg>`,
+  snowflake: (s=18) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 2v20M2 12h20M4.9 4.9l14.2 14.2M19.1 4.9L4.9 19.1M12 5l-2-2m2 2l2-2M12 19l-2 2m2-2l2 2"/></svg>`,
+  flame: (s=18) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2c2 4 6 6.2 6 11a6 6 0 1 1-12 0c0-2.7 1.3-4.7 2.8-6.2-.1 1.6.7 2.8 1.9 3.2C10.5 7.4 11 4.7 12 2z"/></svg>`,
+
+  // Quick 5 universal car controls
+  fan: (s=22) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2"/><path d="M12 10C12 6.8 14 4 16 4s2.6 1.8 1.6 4C16.9 9.7 14.5 10.7 12 10zM14 12c3.2 0 6 2 6 4s-1.8 2.6-4 1.6c-1.7-.7-2.7-3.1-2-5.6zM12 14c0 3.2-2 6-4 6s-2.6-1.8-1.6-4c.7-1.7 3.1-2.7 5.6-2zM10 12c-3.2 0-6-2-6-4s1.8-2.6 4-1.6c1.7.7 2.7 3.1 2 5.6z"/></svg>`,
+  windowVent: (s=22) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 18h14V7a1 1 0 0 0-1-1H10.5L5 12v6z"/><path d="M5 13h14"/><path d="M12 10.2V14m0 0l-2-2m2 2l2-2"/></svg>`,
+  trunk: (s=22) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17h16v-3.5l-2-1.2-3.5-.6-2-3.7H7.2L6.2 12H4v5z"/><path d="M6.2 11.4L3 6.5"/><circle cx="7.5" cy="17.5" r="1.8"/><circle cx="16.5" cy="17.5" r="1.8"/></svg>`,
+  headlight: (s=22) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6c4.2 0 7 2.4 7 6s-2.8 6-7 6c-1.4 0-2-2.7-2-6s.6-6 2-6z"/><path d="M4 8.5l3.5 1.2M4 12l3.5 1.2M4 15.5l3.5 1.2"/></svg>`,
+  horn: (s=22) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5h3.5L13 6v12l-6.5-4.5H3z"/><path d="M16.5 9a4.5 4.5 0 0 1 0 6M19.5 6.5a8 8 0 0 1 0 11"/></svg>`,
+
+  // Secondary controls
+  defrostFront: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 15l3.2-9h11.6L21 15c-2.5 1.8-5.5 2.5-9 2.5S5.5 16.8 3 15z"/><path d="M8.5 19c-.8-1.3.8-2.2 0-3.5M12 19c-.8-1.3.8-2.2 0-3.5M15.5 19c-.8-1.3.8-2.2 0-3.5"/></svg>`,
+  defrostRear: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="6" width="17" height="10" rx="2"/><path d="M8.5 19.5c-.8-1.3.8-2.2 0-3.5M12 19.5c-.8-1.3.8-2.2 0-3.5M15.5 19.5c-.8-1.3.8-2.2 0-3.5"/></svg>`,
+  wheelHeat: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="2.2"/><path d="M4.2 10.2h5.6M14.2 10.2h5.6M12 14.2v6"/><path d="M8 3.2c-.6.8.6 1.5 0 2.3M16 3.2c-.6.8.6 1.5 0 2.3"/></svg>`,
+  seatHeat: (flip=false) => `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="${flip ? 'transform:scaleX(-1)' : ''}"><path d="M7 5l2.5 9.5H17v3H8L5 5.6"/><path d="M12.5 9.5c-.7-1 .7-1.9 0-3M16 9.5c-.7-1 .7-1.9 0-3"/></svg>`,
+  seatVent: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 5l2.5 9.5H17v3H8L5 5.6"/><path d="M13 6.5h5M12.5 9.5h6M13.5 12.2h4"/></svg>`,
+  recirc: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 16h18v-3l-2.5-1.2-3.2-.6-2.3-3.2H7.5L5.8 11H3v5z"/><path d="M9.5 13.5h5a1.5 1.5 0 0 0 0-3H12l1.3-1.3"/></svg>`,
+  shield: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7.5 3v5.5c0 4.6-3.1 8.1-7.5 9.5-4.4-1.4-7.5-4.9-7.5-9.5V6L12 3z"/><circle cx="12" cy="11.5" r="2.2"/></svg>`,
+
+  // Info / Profile / Tabs
+  suvTab: (fill=false) => fill
+    ? `<svg width="24" height="20" viewBox="0 0 28 20" fill="none"><path d="M2.5 14v-3.5l2.8-1.3L8.2 5c.6-.8 1.5-1.2 2.5-1.2h6.8c1.2 0 2.3.5 3 1.4l2.2 2.8 2.8 1.2c.6.3 1 .9 1 1.6V14a1.2 1.2 0 0 1-1.2 1.2h-1.8a2.8 2.8 0 0 0-5.4 0H9.9a2.8 2.8 0 0 0-5.4 0H3.7A1.2 1.2 0 0 1 2.5 14z" fill="currentColor"/><circle cx="7.2" cy="15.2" r="2.1" fill="currentColor"/><circle cx="20.8" cy="15.2" r="2.1" fill="currentColor"/></svg>`
+    : `<svg width="24" height="20" viewBox="0 0 28 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"><path d="M2.5 14v-3.2l2.8-1.4L8.2 5c.6-.8 1.5-1.2 2.5-1.2h6.8c1.2 0 2.3.5 3 1.4l2.2 2.8 2.8 1.2c.6.3 1 .9 1 1.6V14H24m-4.5 0H9.5m-4.5 0H2.5"/><circle cx="7.2" cy="14.6" r="2.2"/><circle cx="20.8" cy="14.6" r="2.2"/></svg>`,
+  gaugeTab: `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4.9 17.5a9 9 0 1 1 14.2 0"/><path d="M12 13l4-4"/><circle cx="12" cy="13" r="1.5" fill="currentColor"/></svg>`,
+  userTab: (fill=false) => fill
+    ? `<svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="10" fill-opacity="0.18"/><circle cx="12" cy="9.2" r="3.2"/><path d="M6.2 18.2a6.4 6.4 0 0 1 11.6 0 9.6 9.6 0 0 1-11.6 0z"/></svg>`
+    : `<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="9.2" r="3"/><path d="M6.8 18.2a6.2 6.2 0 0 1 10.4 0"/></svg>`,
+  pin: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12z"/><circle cx="12" cy="10" r="2.4"/></svg>`,
+  bell: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9z"/><path d="M10.3 21a2 2 0 0 0 3.4 0"/></svg>`,
+  sliders: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>`,
+  ruler: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="8" rx="2"/><path d="M7 8v3M11 8v4M15 8v3"/></svg>`,
+  moon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg>`,
+  server: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><circle cx="7" cy="7" r="0.8" fill="currentColor"/><circle cx="7" cy="17" r="0.8" fill="currentColor"/></svg>`,
+  info: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9.5"/><path d="M12 16v-4.5M12 8h.01"/></svg>`,
+  chevron: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>`,
+  battery12v: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="12" rx="2"/><path d="M7 7V5M17 7V5M7.5 13h3M15.5 11.5v3M14 13h3"/></svg>`
+};
+
+// ───────────────────────────────────────────────────────────────
+// Mock State (Codex replaces this with real API responses)
+// ───────────────────────────────────────────────────────────────
+const PRESETS = {
+  locked: {
+    vehicle: { model: "飞凡 R7", vinTail: "084726", online: true, bleKeyConnected: true, updatedSecAgo: 2, parkedLabel: "P2 · B2 层" },
+    battery: { soc: 78, rangeKm: 412, limitPct: 90, charging: false, powerKw: 0 },
+    security: { locked: true, trunkOpen: false, windowVent: false, lightsOn: false, sentry: true },
+    climate: { active: false, targetTempC: 22.0, cabinTempC: 24, outsideTempC: 18, fanLevel: 2, recirc: true, frontDefrost: false, rearDefrost: false, wheelHeat: false, driverSeatHeat: false, driverSeatVent: false, passengerSeatHeat: false },
+    telemetry: { odometerKm: 18420, consumptionKwh: 15.8, voltage12v: 13.2, tiresBar: { fl: 2.4, fr: 2.4, rl: 2.5, rr: 2.5 } },
+    prefs: { notifications: true, longPressLock: true }
+  },
+  active: {
+    vehicle: { model: "飞凡 R7", vinTail: "084726", online: true, bleKeyConnected: true, updatedSecAgo: 1, parkedLabel: "超充站 · 3 号桩" },
+    battery: { soc: 64, rangeKm: 338, limitPct: 90, charging: true, powerKw: 11.2 },
+    security: { locked: false, trunkOpen: false, windowVent: false, lightsOn: true, sentry: true },
+    climate: { active: true, targetTempC: 21.0, cabinTempC: 21, outsideTempC: 31, fanLevel: 3, recirc: true, frontDefrost: false, rearDefrost: false, wheelHeat: false, driverSeatHeat: false, driverSeatVent: true, passengerSeatHeat: false },
+    telemetry: { odometerKm: 18420, consumptionKwh: 16.4, voltage12v: 13.8, tiresBar: { fl: 2.4, fr: 2.4, rl: 2.5, rr: 2.5 } },
+    prefs: { notifications: true, longPressLock: true }
+  },
+  winter: {
+    vehicle: { model: "飞凡 R7", vinTail: "084726", online: true, bleKeyConnected: false, updatedSecAgo: 4, parkedLabel: "地面车位 · A12" },
+    battery: { soc: 72, rangeKm: 342, limitPct: 90, charging: false, powerKw: 0 },
+    security: { locked: true, trunkOpen: false, windowVent: false, lightsOn: false, sentry: true },
+    climate: { active: true, targetTempC: 25.0, cabinTempC: 19, outsideTempC: 2, fanLevel: 3, recirc: true, frontDefrost: true, rearDefrost: true, wheelHeat: true, driverSeatHeat: true, driverSeatVent: false, passengerSeatHeat: true },
+    telemetry: { odometerKm: 18420, consumptionKwh: 19.6, voltage12v: 13.1, tiresBar: { fl: 2.3, fr: 2.3, rl: 2.4, rr: 2.4 } },
+    prefs: { notifications: true, longPressLock: true }
+  },
+  warn: {
+    vehicle: { model: "飞凡 R7", vinTail: "084726", online: false, bleKeyConnected: false, updatedSecAgo: 420, parkedLabel: "B1 · 西侧电梯口" },
+    battery: { soc: 17, rangeKm: 88, limitPct: 90, charging: false, powerKw: 0 },
+    security: { locked: true, trunkOpen: false, windowVent: true, lightsOn: false, sentry: false },
+    climate: { active: false, targetTempC: 22.0, cabinTempC: 26, outsideTempC: 23, fanLevel: 2, recirc: false, frontDefrost: false, rearDefrost: false, wheelHeat: false, driverSeatHeat: false, driverSeatVent: false, passengerSeatHeat: false },
+    telemetry: { odometerKm: 18420, consumptionKwh: 17.1, voltage12v: 12.1, tiresBar: { fl: 2.4, fr: 1.9, rl: 2.5, rr: 2.5 } },
+    prefs: { notifications: true, longPressLock: true }
+  }
+};
+
+let state = structuredClone(PRESETS.locked);
+let viewMode = "single"; // single | triple
+let activeTab = "control"; // control | info | profile
+let showLabels = true;
+let sheet = "";
+let scanning = false;
+let lockPending = false;
+let flashing = false;
+let syncing = false;
+let toastTimer = null;
+let lastCommandLog = "POST /vehicle/command · 等待点击操作…";
+
+function climateMode(c) {
+  if (!c.active) return "off";
+  return c.targetTempC >= c.cabinTempC ? "heat" : "cool";
 }
-fill('#strip','车门 车窗 胎压 充电',k=>'<div>'+icon(k)+caption(k)+'暂无数据</div>')
-fill('.grid','车门 车窗 胎压 充电 停车位置 总里程',k=>'<article>'+k+'<p>暂无数据</p></article>')
-for(const el of document.querySelectorAll('.energy'))
-  el.innerHTML='<div class="row"><div>电量<strong>—</strong></div><div>续航<strong>—</strong></div></div><p>快照更新 · 暂无数据</p>'
-fill('nav','车控 信息 我的',k=>'<button aria-label="'+k+'">'+icon(k)+'</button>')
-const tabs=document.querySelectorAll('nav button')
-function select(i){
-  tabs.forEach((button,j)=>button.setAttribute('aria-pressed',i===j))
-  document.querySelectorAll('section').forEach((page,j)=>page.hidden=i!==j)
+
+function formatUpdated(sec) {
+  return sec < 60 ? `${sec}s` : `${Math.floor(sec / 60)}m`;
 }
-tabs.forEach((button,i)=>button.onclick=()=>select(i))
-select(0)
+
+// ───────────────────────────────────────────────────────────────
+// Rendering helpers
+// ───────────────────────────────────────────────────────────────
+function heroCarSVG() {
+  return `
+  <svg class="hero-car-svg" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="340" height="150" viewBox="0 0 340 150" fill="none">
+<defs>
+  <linearGradient id="pearl" x2="0%" y2="100%">
+    <stop stop-color="#f9ffff"/><stop offset=".32" stop-color="#83a7c8"/>
+    <stop offset=".49" stop-color="#e3f5ff"/><stop offset=".54" stop-color="#91b0cd"/>
+    <stop offset=".78" stop-color="#365573"/><stop offset=".93" stop-color="#88abc7"/><stop offset="1" stop-color="#142338"/>
+  </linearGradient>
+  <linearGradient id="glass" x2="85%" y2="65%">
+    <stop stop-color="#7297b6"/><stop offset=".54" stop-color="#213448"/><stop offset="1" stop-color="#07111e"/>
+  </linearGradient>
+  <linearGradient id="alloy" x2="35%" y2="100%">
+    <stop stop-color="#fbffff"/><stop offset=".45" stop-color="#53677d"/><stop offset="1" stop-color="#bdd9ed"/>
+  </linearGradient>
+  <linearGradient id="floor" x2="0%" y2="100%">
+    <stop stop-color="#84b8de" stop-opacity=".32"/><stop offset="1" stop-color="#84b8de" stop-opacity="0"/>
+  </linearGradient>
+  <radialGradient id="shade"><stop offset=".55" stop-color="#010308"/><stop offset="1" stop-color="#010308" stop-opacity="0"/></radialGradient>
+</defs>
+<ellipse cx="170" cy="119" rx="169" ry="17" fill="url(#shade)"/>
+<path d="M22 127L319 126L292 141H48Z" fill="url(#floor)"/>
+<path d="M45 126H91L102 148H36ZM247 126H293L304 148H236Z" fill="url(#shade)"/>
+<path d="M13 93L31 73H310L324 100L295 112H39Z" fill="#080e17"/>
+<path d="M11 99L14 79Q18 67 35 63L86 51Q133 21 159 21Q205 17 251 36L302 53L322 51L316 57L325 66L329 91L321 101L298 106C301 58 239 58 242 107H96C99 58 37 58 40 106L17 104Z" fill="url(#pearl)"/>
+<path d="M21 70Q37 61 95 53L288 54L318 60Q156 54 21 70" fill="#f9ffff" opacity=".65"/>
+<path d="M86 52Q130 21 161 21Q211 18 254 38L293 52L246 51L101 56Z" fill="#0a1421"/>
+<path d="M106 52Q134 27 164 26L171 26L165 51ZM179 26Q207 26 231 34L239 49L176 51ZM237 35L278 49H246Z" fill="url(#glass)" class="glass"/>
+<path d="M98 53Q135 22 163 23Q213 20 265 43" stroke="#ddf5ff" stroke-width="1.3"/>
+<path d="M103 55L284 50" stroke="#7995ae"/>
+<path d="M100 99Q172 99 239 77L233 98Z" fill="#d1edff" opacity=".29"/>
+<path d="M95 103L223 97L241 92L239 109L98 110ZM14 84L23 81L18 97L37 103H12ZM300 99L328 84L325 101L301 106Z" fill="#142436"/>
+<path d="M105 54Q98 72 106 101L215 97L244 65L241 51M171 52L169 99" stroke="#23374a" stroke-width=".65"/>
+<path d="M152 62H164M221 60H232" stroke="#364e65" stroke-width="2.4"/>
+<path d="M152 61H164M221 59H232M106 104L224 99" stroke="#cee7f7"/>
+<path d="M106 55L111 46Q128 44 122 52L115 54L116 57Z" fill="#102233"/>
+<path d="M110 49Q113 45 123 48" stroke="#b9def6" stroke-width="2"/>
+<path d="M16 76L52 68L30 76L26 89L20 90Z" fill="#192d46"/>
+<path class="drl-glow" d="M17 75L47 69M22 81L26 80" stroke="#e4ffff" stroke-width="2"/>
+<path class="trunk-lid" d="M251 36L302 53L322 51L316 57" stroke="#aecce4" stroke-width="4"/>
+<path d="M286 62L322 60L325 68L308 67Z" fill="#511932"/>
+<path d="M294 63L323 63" stroke="#ff5265" stroke-width="2"/>
+<rect x="248" y="60" width="14" height="10" rx="3" stroke="#56738d" stroke-width=".7"/>
+<g transform="translate(68 102)">
+  <circle r="25" fill="#080b10" stroke="#232e3b" stroke-width="2"/>
+  <circle r="19" fill="#101823" stroke="url(#alloy)" stroke-width="2"/>
+  <circle r="14" fill="#34404b"/>
+  <circle r="12" stroke="#212933" stroke-width="2"/>
+  <path d="M10 -8Q17 -3 13 6L9 5Z" fill="#da6640"/>
+  <path transform="rotate(0)" d="M-3 0L-6 -18L-3 -18L0 -7L6 -17L10 -16L3 0Z" fill="url(#alloy)"/>
+  <path transform="rotate(72)" d="M-3 0L-6 -18L-3 -18L0 -7L6 -17L10 -16L3 0Z" fill="url(#alloy)"/>
+  <path transform="rotate(144)" d="M-3 0L-6 -18L-3 -18L0 -7L6 -17L10 -16L3 0Z" fill="url(#alloy)"/>
+  <path transform="rotate(216)" d="M-3 0L-6 -18L-3 -18L0 -7L6 -17L10 -16L3 0Z" fill="url(#alloy)"/>
+  <path transform="rotate(288)" d="M-3 0L-6 -18L-3 -18L0 -7L6 -17L10 -16L3 0Z" fill="url(#alloy)"/>
+  <circle r="5" fill="#172234" stroke="#93a6b9"/><circle r="2" fill="#bdcedc"/>
+</g>
+<g transform="translate(270 102)">
+  <circle r="25" fill="#080b10" stroke="#232e3b" stroke-width="2"/>
+  <circle r="19" fill="#101823" stroke="url(#alloy)" stroke-width="2"/>
+  <circle r="14" fill="#34404b"/>
+  <circle r="12" stroke="#212933" stroke-width="2"/>
+  <path d="M10 -8Q17 -3 13 6L9 5Z" fill="#da6640"/>
+  <path transform="rotate(0)" d="M-3 0L-6 -18L-3 -18L0 -7L6 -17L10 -16L3 0Z" fill="url(#alloy)"/>
+  <path transform="rotate(72)" d="M-3 0L-6 -18L-3 -18L0 -7L6 -17L10 -16L3 0Z" fill="url(#alloy)"/>
+  <path transform="rotate(144)" d="M-3 0L-6 -18L-3 -18L0 -7L6 -17L10 -16L3 0Z" fill="url(#alloy)"/>
+  <path transform="rotate(216)" d="M-3 0L-6 -18L-3 -18L0 -7L6 -17L10 -16L3 0Z" fill="url(#alloy)"/>
+  <path transform="rotate(288)" d="M-3 0L-6 -18L-3 -18L0 -7L6 -17L10 -16L3 0Z" fill="url(#alloy)"/>
+  <circle r="5" fill="#172234" stroke="#93a6b9"/><circle r="2" fill="#bdcedc"/>
+</g>
+</svg>`;
+}
+
+function topDownCarSVG() {
+  return `
+  <svg width="112" height="196" viewBox="0 0 112 196" fill="none">
+    <!-- Wheels -->
+    <rect x="6" y="34" width="10" height="30" rx="4" fill="#1B222E" stroke="rgba(255,255,255,0.18)"/>
+    <rect x="96" y="34" width="10" height="30" rx="4" fill="#1B222E" stroke="rgba(255,255,255,0.18)"/>
+    <rect x="6" y="132" width="10" height="30" rx="4" fill="#1B222E" stroke="rgba(255,255,255,0.18)"/>
+    <rect x="96" y="132" width="10" height="30" rx="4" fill="#1B222E" stroke="rgba(255,255,255,0.18)"/>
+    <!-- Body contour -->
+    <path d="M56 10 C78 10, 92 22, 95 46 L96 146 C95 170, 82 186, 56 186 C30 186, 17 170, 16 146 L17 46 C20 22, 34 10, 56 10 Z"
+          fill="#11161F" stroke="rgba(154,164,178,0.48)" stroke-width="1.3"/>
+    <!-- Windshield -->
+    <path d="M27 56 C38 47, 74 47, 85 56 L80 78 C66 72, 46 72, 32 78 Z"
+          fill="#161D29" stroke="rgba(154,164,178,0.34)" stroke-width="1"/>
+    <!-- Glass panoramic roof -->
+    <rect x="31" y="82" width="50" height="62" rx="10" fill="#0C1017" stroke="rgba(154,164,178,0.22)" stroke-width="1"/>
+    <!-- Rear glass -->
+    <path d="M32 148 C46 154, 66 154, 80 148 L75 167 C63 171, 49 171, 37 167 Z"
+          fill="#161D29" stroke="rgba(154,164,178,0.28)" stroke-width="1"/>
+    <!-- Signature continuous DRL / rear bar -->
+    <path d="M27 18 C40 13, 72 13, 85 18" stroke="rgba(76,154,255,0.68)" stroke-width="1.8" stroke-linecap="round"/>
+    <path d="M28 179 C42 183, 70 183, 84 179" stroke="rgba(240,82,82,0.52)" stroke-width="1.6" stroke-linecap="round"/>
+  </svg>`;
+}
+
+function renderControlScreen() {
+  const s = state;
+  const cMode = climateMode(s.climate);
+  const batColor = s.battery.charging ? "var(--charging)" : s.battery.soc <= 20 ? "var(--warning)" : "var(--text-primary)";
+  const ringCircumference = 2 * Math.PI * 50;
+  const ringColor = s.security.locked ? "rgba(76,154,255,0.32)" : "rgba(232,237,245,0.42)";
+
+  return `
+  <section class="screen active" data-screen="control">
+    <div class="app-bar">
+      <div class="car-title">
+        <span class="online-dot ${s.vehicle.online ? "" : "warn"}"></span>
+        <span>${s.vehicle.model}</span>
+      </div>
+      <div class="bar-actions">
+        <button class="mini-icon-btn ${s.vehicle.bleKeyConnected ? "on" : ""}" title="模拟蓝牙钥匙连接或断开" data-act="ble">
+          ${ICONS.ble} 模拟 · ${scanning ? "扫描中" : s.vehicle.bleKeyConnected ? "已连接" : "未连接 · 重试"}
+        </button>
+        <button class="mini-icon-btn ${s.security.locked ? "" : "lock-warn"}" title="车锁状态" data-act="toggleLock">${s.security.locked ? ICONS.lock(16, false) : ICONS.unlock(16)}</button>
+        <button class="mini-icon-btn ${syncing ? "spin" : ""}" title="刷新车况" data-act="sync">${ICONS.refresh}</button>
+      </div>
+    </div>
+
+    <div class="status-strip">
+      <span class="strip-item tabular" style="color:${batColor}">${ICONS.battery(s.battery.soc, batColor)}<span>${s.battery.soc}%</span></span>
+      <span class="strip-div"></span>
+      <span class="strip-item tabular">${ICONS.range}<span>${s.battery.rangeKm}</span><span class="unit">km</span></span>
+      <span class="strip-div"></span>
+      <span class="strip-item tabular" style="color:${cMode === 'cool' ? 'var(--cool)' : cMode === 'heat' ? 'var(--heat)' : 'var(--text-primary)'}">${ICONS.temp}<span>${s.climate.cabinTempC}°</span></span>
+      <span class="strip-div"></span>
+      <span class="strip-item tabular" style="color:var(--text-secondary)"><span>${s.climate.outsideTempC}°</span></span>
+    </div>
+
+    <div class="hero-car-zone">
+      <div class="car-shadow"></div>
+      <div class="model">
+        ${heroCarSVG()}
+        ${[
+          ["车灯", 11, 51, "flashLights", s.security.lightsOn],
+          ["车窗", 45, 26, "toggleWindow", s.security.windowVent],
+          ["车门", 49, 61, "toggleLock", !s.security.locked],
+          ["充电口", 75, 43, "sheet", s.battery.charging],
+          ["尾门", 92, 40, "toggleTrunk", s.security.trunkOpen]
+        ].map(([label,x,y,act,on]) => `
+          <button class="spot ${on ? 'lit' : ''}" style="left:${x}%;top:${y}%" aria-label="${label}"
+            data-act="${act}" ${act === 'sheet' ? 'data-key="充电组"' : ''}></button>`).join("")}
+      </div>
+      <div class="state-chip-float tabular">
+        ${s.security.locked ? ICONS.lock(10, true) : ICONS.unlock(10)}
+        <span>${s.vehicle.online ? `在线 · ${formatUpdated(s.vehicle.updatedSecAgo)}` : `离线 · ${formatUpdated(s.vehicle.updatedSecAgo)}前`}</span>
+      </div>
+    </div>
+
+    <div class="lock-zone">
+      <div class="lock-ring ${lockPending ? "pending" : ""}">
+        <svg class="ring-svg" viewBox="0 0 108 108">
+          <circle cx="54" cy="54" r="50" fill="none" stroke="rgba(255,255,255,0.06)" stroke-width="1.5"/>
+          <circle class="ring-progress" cx="54" cy="54" r="50" fill="none" stroke="${ringColor}" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="${ringCircumference}" stroke-dashoffset="0"/>
+        </svg>
+        <button class="lock-btn ${s.security.locked ? "" : "unlocked"}" data-act="toggleLock" aria-label="${s.security.locked ? "解锁" : "锁车"}">
+          ${s.security.locked ? ICONS.lock(30, true) : ICONS.unlock(30)}
+        </button>
+      </div>
+    </div>
+
+    <!-- 5 Primary Industry-Standard Quick Action Circles -->
+    <div class="quick-row">
+      <div class="q-item">
+        <button class="q-btn ${cMode === 'cool' ? 'active-cool' : cMode === 'heat' ? 'active-heat' : ''}" data-act="toggleClimate" aria-label="空调">
+          <span class="${s.climate.active ? 'spin' : ''}" style="display:flex;animation-duration:2.2s">${ICONS.fan(22)}</span>
+        </button>
+        <span class="q-label">空调</span>
+      </div>
+      <div class="q-item">
+        <button class="q-btn ${s.security.windowVent ? 'active-accent' : ''}" data-act="toggleWindow" aria-label="透气">
+          ${ICONS.windowVent(22)}
+        </button>
+        <span class="q-label">透气</span>
+      </div>
+      <div class="q-item">
+        <button class="q-btn ${s.security.trunkOpen ? 'active-accent' : ''}" data-act="toggleTrunk" aria-label="尾门">
+          ${ICONS.trunk(22)}
+        </button>
+        <span class="q-label">尾门</span>
+      </div>
+      <div class="q-item">
+        <button class="q-btn ${s.security.lightsOn ? 'active-white' : ''}" data-act="flashLights" aria-label="闪灯">
+          ${ICONS.headlight(22)}
+        </button>
+        <span class="q-label">闪灯</span>
+      </div>
+      <div class="q-item">
+        <button class="q-btn ${flashing ? 'active-white' : ''}" data-act="find" aria-label="寻车">
+          ${ICONS.horn(22)}
+        </button>
+        <span class="q-label">寻车</span>
+      </div>
+    </div>
+
+    <div class="icon-matrix">
+      ${[
+        ["空调组", ICONS.fan(), s.climate.active],
+        ["车身组", ICONS.suvTab(), s.security.trunkOpen || s.security.windowVent],
+        ["灯光寻车", ICONS.headlight(), flashing || s.security.lightsOn],
+        ["充电组", ICONS.bolt(22), s.battery.charging]
+      ].map(([name,icon,on]) => `
+        <button class="tile-btn ${on ? 'on-accent' : ''}" data-act="sheet" data-key="${name}" aria-label="${name}">
+          ${icon}<span class="tile-label">${name}</span>
+        </button>`).join("")}
+    </div>
+
+    <!-- Bottom Dual Summary Cards -->
+    <div class="dual-cards">
+      <div class="card summary-card ${cMode === 'cool' ? 'active-cool' : cMode === 'heat' ? 'active-heat' : ''}">
+        <div class="sc-top">
+          <span style="color:${cMode === 'cool' ? 'var(--cool)' : cMode === 'heat' ? 'var(--heat)' : 'var(--text-secondary)'};display:flex">
+            ${cMode === 'heat' ? ICONS.flame(17) : ICONS.snowflake(17)}
+          </span>
+          <span class="sc-dot ${cMode === 'cool' ? 'cool' : cMode === 'heat' ? 'heat' : ''}"></span>
+        </div>
+        <div>
+          <div class="sc-val-row">
+            <div class="sc-val tabular">${s.climate.targetTempC.toFixed(1)}<span class="unit">°C</span></div>
+            <div class="temp-steppers">
+              <button class="stepper" data-act="tempDown">−</button>
+              <button class="stepper" data-act="tempUp">+</button>
+            </div>
+          </div>
+          <div class="sc-sub tabular">
+            <span>${!s.climate.active ? "已关闭" : cMode === "cool" ? `制冷 · ${s.climate.fanLevel}档` : `制热 · ${s.climate.fanLevel}档`}</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="card summary-card ${s.battery.charging ? 'active-charge' : ''}" data-act="toggleCharge" style="cursor:pointer">
+        <div class="sc-top">
+          <span style="color:${s.battery.charging ? 'var(--charging)' : 'var(--text-secondary)'};display:flex">
+            ${s.battery.charging ? ICONS.boltFill(17) : ICONS.bolt(17)}
+          </span>
+          <span class="sc-dot ${s.battery.charging ? 'charge' : ''}"></span>
+        </div>
+        <div>
+          <div class="sc-val tabular">
+            ${s.battery.charging ? `${s.battery.powerKw.toFixed(1)}<span class="unit">kW</span>` : `${s.battery.limitPct}<span class="unit">%</span>`}
+          </div>
+          <div class="sc-sub tabular">
+            <span>${s.battery.charging ? `${s.battery.soc}% → ${s.battery.limitPct}%` : "未充电 · 限值"}</span>
+          </div>
+          <div class="progress-line">
+            <div class="progress-fill ${s.battery.charging ? 'charging' : ''}" style="width:${s.battery.soc}%"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <button class="trip-row" data-act="sheet" data-key="行程记录">行程记录 ${ICONS.chevron}</button>
+  </section>`;
+}
+
+const demoTrips = [
+  { date: "12月26日 18:05", km: 18, minutes: 36, kWh: 3.2, soc: "82% → 78%" },
+  { date: "12月25日 09:30", km: 42, minutes: 50, kWh: 7.6, soc: "92% → 83%" }
+];
+
+function sheetContent(s) {
+  if (sheet === "行程记录") return demoTrips.map((t,i) => `
+    <button class="trip-row" data-act="sheet" data-key="行程${i}">
+      ${t.date} · ${t.km} km · ${t.minutes} 分 · ${t.kWh} kWh ${ICONS.chevron}
+    </button>`).join("");
+  const trip = demoTrips.find((_,i) => sheet === "行程" + i);
+  if (trip) return `
+    <p>${trip.date} · ${trip.km} km · ${trip.minutes} 分钟</p>
+    <p>路线地图暂不可用</p>
+    <p>耗电 ${trip.kWh} kWh · 均速 ${(trip.km * 60 / trip.minutes).toFixed(1)} km/h</p>
+    <p>SOC ${trip.soc}</p>
+    <button class="trip-row" data-act="sheet" data-key="行程记录">返回行程记录</button>`;
+
+  const action = (name, act, on, key = "") => `
+    <button class="tile-btn ${on ? 'on-accent' : ''}" data-act="${act}" data-key="${key}">${name}</button>`;
+  const flag = (name,key) => action(name,"toggleSecFlag",s.security[key],key);
+  const groups = {
+    空调组: `
+      ${action("空调","toggleClimate",s.climate.active)}
+      <button class="tile-btn ${s.climate.frontDefrost ? 'on-heat' : ''}" data-act="toggleFlag" data-key="frontDefrost" aria-label="前除雾">
+        <span class="tile-dot"></span>${ICONS.defrostFront}<span class="tile-label">前除雾</span>
+      </button>
+      <button class="tile-btn ${s.climate.rearDefrost ? 'on-heat' : ''}" data-act="toggleFlag" data-key="rearDefrost" aria-label="后除雾">
+        <span class="tile-dot"></span>${ICONS.defrostRear}<span class="tile-label">后除雾</span>
+      </button>
+      <button class="tile-btn ${s.climate.wheelHeat ? 'on-heat' : ''}" data-act="toggleFlag" data-key="wheelHeat" aria-label="方向盘加热">
+        <span class="tile-dot"></span>${ICONS.wheelHeat}<span class="tile-label">盘加热</span>
+      </button>
+      <button class="tile-btn ${s.climate.driverSeatHeat ? 'on-heat' : ''}" data-act="toggleFlag" data-key="driverSeatHeat" aria-label="主驾加热">
+        <span class="tile-dot"></span>${ICONS.seatHeat(false)}<span class="tile-label">主驾热</span>
+      </button>
+      <button class="tile-btn ${s.climate.driverSeatVent ? 'on-cool' : ''}" data-act="toggleFlag" data-key="driverSeatVent" aria-label="主驾通风">
+        <span class="tile-dot"></span>${ICONS.seatVent}<span class="tile-label">主驾风</span>
+      </button>
+      <button class="tile-btn ${s.climate.passengerSeatHeat ? 'on-heat' : ''}" data-act="toggleFlag" data-key="passengerSeatHeat" aria-label="副驾加热">
+        <span class="tile-dot"></span>${ICONS.seatHeat(true)}<span class="tile-label">副驾热</span>
+      </button>
+      <button class="tile-btn ${s.climate.recirc ? 'on-accent' : ''}" data-act="toggleFlag" data-key="recirc" aria-label="内循环">
+        <span class="tile-dot"></span>${ICONS.recirc}<span class="tile-label">内循环</span>
+      </button>
+    `,
+    车身组: `
+      ${action("车窗透气","toggleWindow",s.security.windowVent)}
+      ${action("尾门","toggleTrunk",s.security.trunkOpen)}
+      ${flag("天窗","roofOpen")}
+      ${flag("折叠后视镜","mirrorsFolded")}
+      <button class="tile-btn ${s.security.sentry ? 'on-accent' : ''}" data-act="toggleSecFlag" data-key="sentry" aria-label="哨兵">
+        <span class="tile-dot"></span>${ICONS.shield}<span class="tile-label">哨兵</span>
+      </button>
+    `,
+    灯光寻车: `
+      ${action("闪灯","flashLights",s.security.lightsOn)}
+      ${action("鸣笛","horn",flashing)}
+      ${action("寻车","find",flashing)}`,
+    充电组: `
+      ${flag("充电口","portOpen")}
+      ${action("充电","toggleCharge",s.battery.charging)}
+      ${flag("预约充电","scheduled")}
+      ${flag("放电","discharge")}`
+  };
+  return `<div class="icon-matrix">${groups[sheet]}</div>`;
+}
+
+function renderSheet() {
+  if (!sheet) return "";
+  return `
+    <button class="scrim" aria-label="关闭" data-act="sheet" data-key=""></button>
+    <section role="dialog" class="sheet" aria-label="${sheet}">
+      <button class="trip-row" data-act="sheet" data-key="">
+        ${/^行程\d/.test(sheet) ? "行程详情" : sheet} · 模拟数据 <span>完成</span>
+      </button>
+      ${sheetContent(state)}
+    </section>`;
+}
+
+function renderInfoScreen() {
+  const s = state;
+  const r = 36;
+  const circ = 2 * Math.PI * r;
+  const offset = circ * (1 - s.battery.soc / 100);
+  const ringColor = s.battery.charging ? "var(--charging)" : s.battery.soc <= 20 ? "var(--warning)" : "var(--accent)";
+  const t = s.telemetry.tiresBar;
+  const warn = v => v < 2.1 || v > 2.8;
+
+  return `
+  <section class="screen active" data-screen="info">
+    <div class="page-header">
+      <h2>车辆信息</h2>
+      <div class="sync-chip tabular" data-act="sync" style="cursor:pointer">
+        <span class="${syncing ? 'spin' : ''}" style="display:flex">${ICONS.refresh}</span>
+        <span>${formatUpdated(s.vehicle.updatedSecAgo)}</span>
+      </div>
+    </div>
+
+    <div class="card range-card">
+      <div>
+        <div class="range-big tabular">${s.battery.rangeKm}<span class="unit">km</span></div>
+        <div class="range-meta tabular">
+          ${ICONS.battery(s.battery.soc, ringColor)}
+          <span>${s.battery.soc}% · ${s.battery.limitPct}%</span>
+          ${s.battery.charging ? `<span style="color:var(--charging)">· ${s.battery.powerKw.toFixed(1)} kW</span>` : ""}
+        </div>
+      </div>
+      <div class="gauge-wrap">
+        <svg width="84" height="84" viewBox="0 0 84 84" style="position:absolute;transform:rotate(-90deg)">
+          <circle cx="42" cy="42" r="${r}" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="5.5"/>
+          <circle cx="42" cy="42" r="${r}" fill="none" stroke="${ringColor}" stroke-width="5.5" stroke-linecap="round" stroke-dasharray="${circ}" stroke-dashoffset="${offset}"/>
+        </svg>
+        <div class="gauge-center tabular">${s.battery.soc}%<span>SOC</span></div>
+      </div>
+    </div>
+
+    <div class="card tire-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+        <span style="font-size:12px;font-weight:500;color:var(--text-secondary)">胎压与车身</span>
+        <span style="font-size:11px;color:${s.security.windowVent ? 'var(--warning)' : 'var(--charging)'}">${s.security.windowVent ? '车窗未关' : '门窗已闭'}</span>
+      </div>
+      <div class="tire-stage">
+        ${topDownCarSVG()}
+        <div class="tire-readout tl">
+          <div class="tire-num tabular" style="color:${warn(t.fl) ? 'var(--warning)' : 'var(--text-primary)'}">${t.fl.toFixed(1)}<span class="u">bar</span></div>
+          <div class="tire-status"><span class="tire-dot ${warn(t.fl) ? 'warn' : ''}"></span>前左</div>
+        </div>
+        <div class="tire-readout tr">
+          <div class="tire-num tabular" style="color:${warn(t.fr) ? 'var(--warning)' : 'var(--text-primary)'}">${t.fr.toFixed(1)}<span class="u">bar</span></div>
+          <div class="tire-status">前右<span class="tire-dot ${warn(t.fr) ? 'warn' : ''}"></span></div>
+        </div>
+        <div class="tire-readout bl">
+          <div class="tire-num tabular" style="color:${warn(t.rl) ? 'var(--warning)' : 'var(--text-primary)'}">${t.rl.toFixed(1)}<span class="u">bar</span></div>
+          <div class="tire-status"><span class="tire-dot ${warn(t.rl) ? 'warn' : ''}"></span>后左</div>
+        </div>
+        <div class="tire-readout br">
+          <div class="tire-num tabular" style="color:${warn(t.rr) ? 'var(--warning)' : 'var(--text-primary)'}">${t.rr.toFixed(1)}<span class="u">bar</span></div>
+          <div class="tire-status">后右<span class="tire-dot ${warn(t.rr) ? 'warn' : ''}"></span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="metric-grid">
+      <div class="card m-card">
+        <div class="m-top">${ICONS.range}<span style="font-size:11px">总里程</span></div>
+        <div class="m-val tabular">${s.telemetry.odometerKm.toLocaleString()}<span class="u">km</span></div>
+      </div>
+      <div class="card m-card">
+        <div class="m-top">${ICONS.bolt(16)}<span style="font-size:11px">平均电耗</span></div>
+        <div class="m-val tabular">${s.telemetry.consumptionKwh.toFixed(1)}<span class="u">kWh</span></div>
+      </div>
+      <div class="card m-card">
+        <div class="m-top">${ICONS.temp}<span style="font-size:11px">内 / 外温</span></div>
+        <div class="m-val tabular">${s.climate.cabinTempC}°<span class="u">/ ${s.climate.outsideTempC}°</span></div>
+      </div>
+      <div class="card m-card">
+        <div class="m-top">${ICONS.battery12v}<span style="font-size:11px">12V 电瓶</span></div>
+        <div class="m-val tabular" style="color:${s.telemetry.voltage12v < 12.3 ? 'var(--warning)' : 'var(--text-primary)'}">${s.telemetry.voltage12v.toFixed(1)}<span class="u">V</span></div>
+      </div>
+    </div>
+
+    <div class="card map-card">
+      <svg width="100%" height="100%" viewBox="0 0 361 118" preserveAspectRatio="xMidYMid slice">
+        <rect width="361" height="118" fill="#10141C"/>
+        <path d="M-10 32 L380 46 M-10 88 L380 76 M74 -10 L108 130 M205 -10 L185 130 M292 -10 L318 130" stroke="#1E2533" stroke-width="5"/>
+        <path d="M-10 60 L380 60 M142 -10 L142 130" stroke="#252E40" stroke-width="2.5"/>
+        <rect x="24" y="14" width="44" height="14" rx="3" fill="#161C27"/>
+        <rect x="218" y="8" width="60" height="28" rx="4" fill="#161C27"/>
+        <rect x="212" y="68" width="76" height="34" rx="4" fill="#161C27"/>
+      </svg>
+      <div class="map-pin"></div>
+      <div class="map-badge">${ICONS.pin}<span>${s.vehicle.parkedLabel}</span></div>
+    </div>
+  </section>`;
+}
+
+function renderProfileScreen() {
+  const s = state;
+  return `
+  <section class="screen active" data-screen="profile">
+    <div class="page-header"><h2>我的</h2></div>
+
+    <div class="card owner-card">
+      <div class="owner-thumb">${ICONS.suvTab(true)}</div>
+      <div class="owner-info">
+        <div class="name">${s.vehicle.model}</div>
+        <div class="vin tabular">VIN ··· ${s.vehicle.vinTail}</div>
+      </div>
+      <div class="conn-pill" style="${s.vehicle.online ? '' : 'background:rgba(245,183,59,0.14);color:var(--warning)'}">
+        <span class="online-dot ${s.vehicle.online ? '' : 'warn'}" style="width:6px;height:6px;box-shadow:none"></span>
+        ${s.vehicle.online ? '已连接' : '离线'}
+      </div>
+    </div>
+
+    <div class="card list-group">
+      <div class="list-row">
+        <span class="l-icon">${ICONS.ble}</span>
+        <span class="l-title">数字钥匙与蓝牙</span>
+        <span class="l-val">${s.vehicle.bleKeyConnected ? '已配对' : '未连接'}${ICONS.chevron}</span>
+      </div>
+      <div class="list-row">
+        <span class="l-icon">${ICONS.bell}</span>
+        <span class="l-title">状态通知</span>
+        <div class="ios-switch ${s.prefs.notifications ? '' : 'off'}" data-act="togglePref" data-key="notifications"></div>
+      </div>
+      <div class="list-row">
+        <span class="l-icon">${ICONS.sliders}</span>
+        <span class="l-title">快捷按钮自定义</span>
+        <span class="l-val">5 + 8${ICONS.chevron}</span>
+      </div>
+      <div class="list-row" style="cursor:pointer" data-act="togglePref" data-key="longPressLock">
+        <span class="l-icon">${ICONS.shield}</span>
+        <span class="l-title">主按钮防误触</span>
+        <span class="l-val">${s.prefs.longPressLock ? '长按 0.4s' : '单击直发'}${ICONS.chevron}</span>
+      </div>
+    </div>
+
+    <div class="card list-group">
+      <div class="list-row">
+        <span class="l-icon">${ICONS.ruler}</span>
+        <span class="l-title">单位</span>
+        <span class="l-val">km · °C · bar${ICONS.chevron}</span>
+      </div>
+      <div class="list-row">
+        <span class="l-icon">${ICONS.moon}</span>
+        <span class="l-title">外观</span>
+        <span class="l-val">深色${ICONS.chevron}</span>
+      </div>
+      <div class="list-row">
+        <span class="l-icon">${ICONS.server}</span>
+        <span class="l-title">接口与诊断</span>
+        <span class="l-val tabular"><span class="online-dot" style="width:6px;height:6px;box-shadow:none"></span>24ms${ICONS.chevron}</span>
+      </div>
+      <div class="list-row">
+        <span class="l-icon">${ICONS.info}</span>
+        <span class="l-title">关于</span>
+        <span class="l-val tabular">v1.0.0${ICONS.chevron}</span>
+      </div>
+    </div>
+
+    <div class="footer-mark">Rising R7 Control · Pure Vehicle Client</div>
+  </section>`;
+}
+
+function buildPhone(tabKey, caption) {
+  const cMode = climateMode(state.climate);
+  const cls = [
+    "phone",
+    showLabels ? "show-labels" : "",
+    state.security.locked ? "" : "is-unlocked",
+    state.security.trunkOpen ? "is-trunk" : "",
+    state.security.lightsOn ? "is-lights" : "",
+    flashing ? "is-flashing" : "",
+    cMode === "cool" ? "is-cool" : "",
+    cMode === "heat" ? "is-heat" : "",
+    state.battery.charging ? "is-charging" : ""
+  ].filter(Boolean).join(" ");
+
+  const content = tabKey === "control" ? renderControlScreen()
+                : tabKey === "info" ? renderInfoScreen()
+                : renderProfileScreen();
+
+  return `
+  <div class="phone-wrap">
+    ${caption ? `<div class="phone-caption">${caption}</div>` : ""}
+    <div class="${cls}" data-phone-tab="${tabKey}">
+      <div class="ambient-glow"></div>
+      <div class="ios-status">
+        <span class="ios-time tabular">9:41</span>
+        <div class="island"></div>
+        <span class="ios-sys-icons">
+          <svg width="15" height="11" viewBox="0 0 18 12" fill="currentColor"><rect x="1" y="8" width="2.6" height="3.5" rx="0.8"/><rect x="5" y="5.5" width="2.6" height="6" rx="0.8"/><rect x="9" y="3" width="2.6" height="8.5" rx="0.8"/><rect x="13" y="0.5" width="2.6" height="11" rx="0.8"/></svg>
+          <svg width="22" height="11" viewBox="0 0 26 12" fill="none"><rect x="1" y="1" width="21" height="10" rx="2.6" stroke="currentColor" stroke-width="1.2" opacity="0.55"/><rect x="3" y="3" width="14" height="6" rx="1.2" fill="currentColor"/><path d="M24 4v4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" opacity="0.55"/></svg>
+        </span>
+      </div>
+
+      ${content}
+      ${tabKey === "control" ? renderSheet() : ""}
+
+      <nav class="tab-bar">
+        <button class="tab-btn ${tabKey === 'control' ? 'active' : ''}" data-switch-tab="control" aria-label="车控">${ICONS.suvTab(tabKey === 'control')}</button>
+        <button class="tab-btn ${tabKey === 'info' ? 'active' : ''}" data-switch-tab="info" aria-label="信息">${ICONS.gaugeTab}</button>
+        <button class="tab-btn ${tabKey === 'profile' ? 'active' : ''}" data-switch-tab="profile" aria-label="我的">${ICONS.userTab(tabKey === 'profile')}</button>
+      </nav>
+      <div class="home-indicator"></div>
+      <div class="toast" id="toast-${tabKey}"></div>
+    </div>
+  </div>`;
+}
+
+function showToast(msg) {
+  document.querySelectorAll(".toast").forEach(el => {
+    el.innerHTML = msg;
+    el.classList.add("show");
+  });
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    document.querySelectorAll(".toast").forEach(el => el.classList.remove("show"));
+  }, 1500);
+}
+
+function logCommand(cmd, payload) {
+  lastCommandLog = `POST /vehicle/command\n${JSON.stringify({ cmd, ...payload }, null, 2)}`;
+  const el = document.getElementById("actionLog");
+  if (el) el.textContent = lastCommandLog;
+}
+
+function render() {
+  const stage = document.getElementById("phonesStage");
+  const offsets = new Map([...stage.querySelectorAll(".screen")].map(el => [el.dataset.screen, el.scrollTop]));
+  if (viewMode === "triple") {
+    stage.innerHTML =
+      buildPhone("control", "TAB 1 · 车控（主屏）") +
+      buildPhone("info", "TAB 2 · 车辆信息") +
+      buildPhone("profile", "TAB 3 · 我的与设置");
+  } else {
+    stage.innerHTML = buildPhone(activeTab, "");
+  }
+  document.getElementById("jsonBox").textContent = JSON.stringify(state, null, 2);
+  document.getElementById("actionLog").textContent = lastCommandLog;
+  stage.querySelectorAll(".screen").forEach(el => el.scrollTop = offsets.get(el.dataset.screen) || 0);
+  bindPhoneEvents();
+}
+
+function bindPhoneEvents() {
+  document.querySelectorAll("[data-switch-tab]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      activeTab = btn.dataset.switchTab;
+      sheet = "";
+      render();
+    });
+  });
+
+  document.querySelectorAll("[data-act]").forEach(el => {
+    el.addEventListener("click", e => {
+      const act = el.dataset.act;
+      const key = el.dataset.key;
+      e.stopPropagation();
+
+      if (act === "sheet") {
+        sheet = key;
+        render();
+      } else if (act === "ble") {
+        if (scanning) return;
+        const vehicle = state.vehicle;
+        if (vehicle.bleKeyConnected) {
+          vehicle.bleKeyConnected = false;
+          render();
+          return;
+        }
+        scanning = true;
+        render();
+        setTimeout(() => {
+          if (vehicle !== state.vehicle) return;
+          scanning = false;
+          vehicle.bleKeyConnected = vehicle.online;
+          render();
+          showToast(vehicle.online ? "模拟 · 已连接" : "模拟 · 未找到钥匙，请重试");
+        }, 1200);
+      } else if (act === "toggleLock") {
+        if (lockPending) return;
+        lockPending = true;
+        const target = !state.security.locked;
+        logCommand(target ? "lock" : "unlock", { requested: target });
+        render();
+        setTimeout(() => {
+          state.security.locked = target;
+          lockPending = false;
+          render();
+          showToast(target ? "已锁车" : "已解锁");
+        }, 560);
+      } else if (act === "toggleClimate") {
+        state.climate.active = !state.climate.active;
+        logCommand("climate.setActive", { active: state.climate.active, targetTempC: state.climate.targetTempC });
+        render();
+        showToast(state.climate.active ? `空调已开启 · ${state.climate.targetTempC.toFixed(1)}°C` : "空调已关闭");
+      } else if (act === "tempUp") {
+        state.climate.targetTempC = Math.min(30, +(state.climate.targetTempC + 0.5).toFixed(1));
+        state.climate.active = true;
+        logCommand("climate.setTemp", { targetTempC: state.climate.targetTempC });
+        render();
+      } else if (act === "tempDown") {
+        state.climate.targetTempC = Math.max(16, +(state.climate.targetTempC - 0.5).toFixed(1));
+        state.climate.active = true;
+        logCommand("climate.setTemp", { targetTempC: state.climate.targetTempC });
+        render();
+      } else if (act === "toggleWindow") {
+        state.security.windowVent = !state.security.windowVent;
+        logCommand("window.vent", { open: state.security.windowVent });
+        render();
+        showToast(state.security.windowVent ? "车窗已微降透气" : "车窗已关闭");
+      } else if (act === "toggleTrunk") {
+        state.security.trunkOpen = !state.security.trunkOpen;
+        logCommand("trunk.setOpen", { open: state.security.trunkOpen });
+        render();
+        showToast(state.security.trunkOpen ? "尾门已开启" : "尾门已关闭");
+      } else if (act === "flashLights") {
+        state.security.lightsOn = !state.security.lightsOn;
+        flashing = true;
+        logCommand("lights.flash", { lightsOn: state.security.lightsOn });
+        render();
+        showToast("已闪灯提示");
+        setTimeout(() => { flashing = false; render(); }, 980);
+      } else if (act === "horn" || act === "find") {
+        flashing = true;
+        logCommand(act === "find" ? "findMyCar" : "findMyCar.horn", {});
+        render();
+        showToast("已鸣笛寻车");
+        setTimeout(() => { flashing = false; render(); }, 980);
+      } else if (act === "toggleCharge") {
+        state.battery.charging = !state.battery.charging;
+        if (state.battery.charging) state.security.discharge = false;
+        state.battery.powerKw = state.battery.charging ? 11.2 : 0;
+        logCommand("charge.toggle", { charging: state.battery.charging });
+        render();
+        showToast(state.battery.charging ? "已开始充电 · 11.2 kW" : "已停止充电");
+      } else if (act === "toggleFlag") {
+        state.climate[key] = !state.climate[key];
+        logCommand(`climate.${key}`, { enabled: state.climate[key] });
+        render();
+      } else if (act === "toggleSecFlag") {
+        state.security[key] = !state.security[key];
+        if (key === "discharge" && state.security.discharge) {
+          state.battery.charging = false;
+          state.battery.powerKw = 0;
+        }
+        logCommand(`security.${key}`, { enabled: state.security[key] });
+        render();
+      } else if (act === "togglePref") {
+        state.prefs[key] = !state.prefs[key];
+        logCommand(`prefs.${key}`, { value: state.prefs[key] });
+        render();
+      } else if (act === "sync") {
+        if (syncing) return;
+        syncing = true;
+        logCommand("sync", {});
+        render();
+        setTimeout(() => {
+          syncing = false;
+          state.vehicle.updatedSecAgo = 1;
+          render();
+          showToast("车况已同步");
+        }, 650);
+      }
+    });
+  });
+}
+
+// Studio top bar controls
+document.querySelectorAll("#viewSeg button").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("#viewSeg button").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    viewMode = btn.dataset.view;
+    render();
+  });
+});
+
+document.querySelectorAll("#presetSeg button").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("#presetSeg button").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    scanning = false;
+    sheet = "";
+    state = structuredClone(PRESETS[btn.dataset.preset]);
+    lastCommandLog = `GET /vehicle/state?preset=${btn.dataset.preset}`;
+    render();
+  });
+});
+
+document.getElementById("labelToggle").addEventListener("click", e => {
+  showLabels = !showLabels;
+  e.target.classList.toggle("active", showLabels);
+  e.target.textContent = showLabels ? "微标签: 开" : "微标签: 关";
+  render();
+});
+
+document.getElementById("contractToggle").addEventListener("click", e => {
+  const panel = document.getElementById("contractPanel");
+  const open = panel.classList.toggle("open");
+  e.target.classList.toggle("active", open);
+});
+
+render();
 </script>
+</body>
 </html>

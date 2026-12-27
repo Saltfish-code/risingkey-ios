@@ -41,30 +41,36 @@ struct GarageRoot: View {
                         Label(route.title + " · 未接通，未发送指令", systemImage: route.symbol)
                             .font(Design.caption).foregroundStyle(Design.warning)
                     }
-                    Button {
-                        keyLink.toggle(target: rememberedTarget, busy: session.running || session.preparing || model.running)
-                    } label: {
-                        HStack {
-                            Image(systemName: "key.fill")
-                            Text("蓝牙钥匙 · " + keyLink.state.rawValue)
-                            Spacer()
-                            Text(keyLink.action).foregroundStyle(Design.accent)
-                        }.font(Design.headline).frame(minHeight: Design.target).contentShape(Rectangle())
-                    }.buttonStyle(.plain)
+                    HStack {
+                        Label("飞凡 R7", systemImage: "wifi.slash").font(Design.headline)
+                        Spacer()
+                        Button {
+                            keyLink.toggle(target: rememberedTarget, busy: session.running || session.preparing || model.running)
+                        } label: {
+                            HStack(spacing: Design.compact) {
+                                Image(systemName: "key.fill")
+                                Text(keyLink.state.rawValue)
+                                Text(keyLink.action).foregroundStyle(Design.accent)
+                            }.font(Design.caption).frame(minHeight: Design.target).contentShape(Rectangle())
+                        }.buttonStyle(.plain).accessibilityHint("蓝牙钥匙")
+                        NavigationLink { statusPage } label: {
+                            Image(systemName: "doc").frame(width: Design.target, height: Design.target)
+                        }.accessibilityLabel("车况文件")
+                    }
                     if !keyLink.detail.isEmpty {
                         Text(keyLink.detail).font(Design.caption).foregroundStyle(Design.secondaryText)
                     }
-                    HomeOverview(parking: session.parking, status: status,
-                                 sourceTitle: sourceTitle, loaded: loaded)
-                }.padding(Design.gap)
+                    HomeOverview(status: status, sourceTitle: sourceTitle, loaded: loaded)
+                    NavigationLink { journeys } label: {
+                        HStack {
+                            Text("行程记录")
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                        }.frame(minHeight: Design.target).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }.padding(.horizontal, Design.gap)
             }.background(Design.background)
-                .navigationTitle("飞凡 R7").navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Label("未接通", systemImage: "wifi.slash")
-                            .labelStyle(.titleAndIcon).font(Design.caption).foregroundStyle(Design.warning)
-                    }
-                }
+                .toolbar(.hidden, for: .navigationBar)
         }.id(previewID)
     }
 
@@ -146,10 +152,9 @@ struct GarageRoot: View {
         .safeAreaInset(edge: .bottom) {
             HStack(spacing: 0) {
                 item(.controls, "车控", "car.side")
-                item(.info, "信息", "chart.bar")
+                item(.info, "信息", "gauge.medium")
                 item(.account, "我的", "person")
-            }.padding(5)
-                .padding(.horizontal, Design.large).padding(.vertical, Design.small)
+            }.padding(.vertical, Design.small).background(Design.background)
         }
         .safeAreaInset(edge: .top) {
             if phase == .active, let id = session.watch?.reminder {
