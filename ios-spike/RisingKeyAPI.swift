@@ -8,6 +8,8 @@ final class RisingKeyAPI {
         var udid: String
         var tspToken: String = ""
         var capiToken: String = ""
+        // Official device_id is a dash-free 32-char lowercase UUID (KB.I00oOIl).
+        var deviceHex: String { deviceId.replacingOccurrences(of: "-", with: "").lowercased() }
         var vin: String = ""
         var keyId: String = ""
         var userId: String?
@@ -170,7 +172,7 @@ final class RisingKeyAPI {
         req.setValue(signedPath, forHTTPHeaderField: "path")
         req.setValue(session.vin, forHTTPHeaderField: "vin")
         req.setValue("2", forHTTPHeaderField: "t-devicetype")
-        req.setValue(session.deviceId, forHTTPHeaderField: "t-deviceid")
+        req.setValue(session.deviceHex, forHTTPHeaderField: "t-deviceid")
         req.setValue("26", forHTTPHeaderField: "t-deviceversion")
         req.setValue("iPhone17,1", forHTTPHeaderField: "t-devicename")
         req.setValue("APP", forHTTPHeaderField: "t-channel")
@@ -277,7 +279,7 @@ final class RisingKeyAPI {
 
     func whiteBoxInit() async throws -> Response {
         let payload: [String: Any] = [
-            "deviceId": session.deviceId,
+            "deviceId": session.deviceHex,
             "phoneBrand": "Apple",
             "phoneModel": "iPhone17,1",
             "udid": session.udid,
@@ -291,7 +293,7 @@ final class RisingKeyAPI {
 
     func queryKey(vin: String) async throws -> Response {
         let payload: [String: Any] = [
-            "deviceId": session.deviceId,
+            "deviceId": session.deviceHex,
             "phoneBrand": "Apple",
             "phoneModel": "iPhone17,1",
             "vin": vin

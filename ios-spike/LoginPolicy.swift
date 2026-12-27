@@ -138,7 +138,7 @@ struct LoginReply {
 
     private static func maskMessage(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        let masked = trimmed.replacingOccurrences(of: #"[A-Za-z0-9]{6,}"#, with: "*", options: .regularExpression)
+        let masked = trimmed.replacingOccurrences(of: #"[A-Za-z0-9]{12,}"#, with: "*", options: .regularExpression)
         return String(masked.prefix(60))
     }
 

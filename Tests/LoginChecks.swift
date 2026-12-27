@@ -295,6 +295,7 @@ do {
 }
 precondition(LoginReply.localSMSExplanation(#"{"err_resp":{"msg":"服务暂不可用"}}"#) == "服务暂不可用")
 precondition(LoginReply.hint(#"{"code":291011,"message":"设备ABC123456789未配对"}"#) == "设备*未配对")
+precondition(LoginReply.hint(#"{"message":"系统错误：291011"}"#) == "系统错误：291011")
 precondition(LoginReply.hint(#"{"message":"当前账号未开通钥匙"}"#) == "当前账号未开通钥匙")
 precondition(LoginReply.hint(#"{"message":""}"#) == nil)
 precondition(LoginReply.localSMSExplanation(#"{"err_resp":{"msg":"号码12345678901"}}"#) == nil)
