@@ -96,7 +96,7 @@ do {
 
     checkOrder("sendCode", ["secondsLeft == 0", "try await sender.sendVCode", "guard sent else",
                             "self.clearLogin()", "self.stage = .codeSent", "self.startCountdown()",
-                            "self.codeError((error as? URLError)?.code == .timedOut"])
+                            "let detail = (error as? URLError)?.code == .timedOut", "self.codeError("])
     checkOrder("run", ["guard !busy", "busy = true", "defer { busy = false }", "try await work()",
                        "stage.requestFailure(timedOut: (error as? URLError)?.code == .timedOut)"])
     checkOrder("login", ["guard stage.canLogin(code: vcode)", "defer { vcode = \"\" }",
