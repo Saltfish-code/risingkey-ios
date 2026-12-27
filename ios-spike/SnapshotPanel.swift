@@ -31,16 +31,18 @@ struct GarageRoot: View {
             NavigationStack {
                 ScrollView {
                     VStack(spacing: Design.gap) {
-                        observationCard
+                        HomeOverview(parking: session.parking,
+                                     status: HomeStatus(snapshot: snapshot, details: details, example: example),
+                                     sourceTitle: sourceTitle, loaded: loaded)
                         nextCard
-                        VehicleHero(snapshot: snapshot, doors: details?.door?.values, sourceTitle: sourceTitle)
+                        observationCard
                         if snapshot == nil {
                             EmptyStateView(icon: "doc", title: "尚未载入记录", detail: "导入单车脱敏 JSON，或在车况文件中查看虚构示例。")
                             importButton.primaryAction()
                         }
                         NavigationLink { statusPage } label: { entry("车况文件", "doc") }
                         NavigationLink { journeys } label: { entry("行程与充电", "chart.bar") }
-                    }.padding(Design.gap)
+                    }.foregroundStyle(Design.primaryText).padding(Design.gap)
                 }.background(Design.background).navigationTitle("飞凡 R7")
                 .navigationDestination(isPresented: $showStatus) { statusPage }
             }.id(homeID).tabItem { Label("首页", systemImage: "house.fill") }.tag(Tab.home)
@@ -115,9 +117,7 @@ struct GarageRoot: View {
 
     private var observationCard: some View {
         VStack(alignment: .leading, spacing: Design.small) {
-            Label("无感解锁", systemImage: "key").font(Design.headline)
-            StatusBadge(text: "未接通", color: Design.warning)
-            Text("仅蓝牙实测 · " + observation).font(Design.body)
+            Label("蓝牙实测 · " + observation, systemImage: "antenna.radiowaves.left.and.right").font(Design.headline)
             Text(session.hasProfile ? "本机已保存标定配置" : "本机未保存标定配置")
                 .font(Design.caption).foregroundStyle(Design.secondaryText)
         }.panel().accessibilityElement(children: .combine)
