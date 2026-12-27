@@ -48,7 +48,7 @@ check(singleWait == 0, "single sighting expires at 15s")
 
 // 3) 断流后 t=20 又出现：从新的 lastSeen 起重新获得 15 秒，旧计时器（旧 generation）不能撤销它。
 lastSeen = 20
-check(ScanPolicy.freshnessWait(age: 24.9 - lastSeen) == 10.1, "refresh restarts window from new lastSeen")
+check(abs(ScanPolicy.freshnessWait(age: 24.9 - lastSeen) - 10.1) < 0.0001, "refresh restarts window from new lastSeen")
 check(ScanPolicy.fresh(24.9 - lastSeen) == true && ScanPolicy.fresh(35 - lastSeen) == false, "freshness window bounds")
 
 print("Freshness checks passed: \(checks)")
