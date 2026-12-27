@@ -38,8 +38,6 @@ struct HomeCheck: View {
             }
         }, header: {
             Text("在家检查")
-        }, footer: {
-            Text("无需提供手机号、验证码、车架号或车辆位置。")
         })
     }
 

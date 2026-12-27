@@ -25,6 +25,8 @@ struct LocalControls: View {
     var group: ControlGroup? = nil
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("preview.target") private var target = 22
+    @AppStorage("preview.recirc") private var recirc = false
     @State private var selection: String?
 
     var body: some View {
@@ -32,11 +34,13 @@ struct LocalControls: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: Design.gap) {
                     StatusBadge(text: "本地预览·未接通", color: Design.warning)
-                    Text("点按查看说明。这里不显示实时车况，也不会发送指令。")
+                    Text("设置仅用于本地模拟，点按按钮查看说明。不会发送指令。")
                         .font(Design.body).foregroundStyle(Design.secondaryText)
                     if group == nil || group == .locks { section("门锁", "lock", ["上锁", "解锁"]) }
                     if group == nil || group == .climate {
-                        section("空调", "fan", ["开启空调", "关闭空调", "目标温度"])
+                        Stepper("模拟目标温度 " + String(target) + "°C", value: $target, in: 16...30)
+                        Toggle(recirc ? "内循环" : "外循环", isOn: $recirc)
+                        section("空调", "fan", ["开启空调", "关闭空调"])
                         section("座椅", "car.side", ["主驾通风", "主驾加热", "副驾通风", "副驾加热"])
                         section("除霜与加热", "snowflake", ["前窗除霜", "后窗除霜", "方向盘加热"])
                     }
@@ -45,7 +49,7 @@ struct LocalControls: View {
                         section("车身", "car.side", ["尾门", "天窗", "后视镜"])
                     }
                     if group == nil || group == .locate {
-                        section("灯光寻车", "lightbulb", ["闪灯", "鸣笛", "寻车"])
+                        section("灯光寻车", "lightbulb", ["闪灯寻车", "鸣笛"])
                     }
                     if group == nil || group == .charging {
                         section("充电", "bolt", ["充电口", "开始充电", "目标电量", "预约充电", "放电"])

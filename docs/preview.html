@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>飞凡 R7 · 深色科技风 iOS 车控 UI 交互原型（行业通用多图标方案）</title>
+<title>飞凡 R7 · 深色科技风 iOS 车控 UI 交互原型</title>
 <style>
   :root {
     --bg-canvas: #080A0E;
@@ -362,14 +362,14 @@
   /* Hero car visual */
   .hero-car-zone {
     position: relative;
-    height: 196px;
+    height: 180px;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
     margin-top: 4px;
   }
-  .hero-car-svg {
+  .hero-car-render {
     width: 344px;
     height: 168px;
     overflow: visible;
@@ -385,7 +385,9 @@
     pointer-events: none;
   }
   .drl-glow {
-    opacity: 0.42;
+    position: absolute; left: 4%; top: 48%; width: 16%; height: 4%;
+    background: white; border-radius: 50%; transform: rotate(-7deg);
+    pointer-events: none; opacity: 0;
     transition: opacity 0.35s ease, filter 0.35s ease;
   }
   .phone.is-lights .drl-glow,
@@ -400,16 +402,6 @@
     0%, 100% { opacity: 0.35; }
     50% { opacity: 1; filter: drop-shadow(0 0 14px rgba(255,255,255,1)); }
   }
-  .trunk-lid {
-    transform-origin: 251px 36px;
-    transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
-  }
-  .phone.is-trunk .trunk-lid {
-    transform: rotate(-28deg);
-  }
-  .is-cool .glass { fill: #275678; }
-  .is-heat .glass { fill: #724528; }
-
   .state-chip-float {
     position: absolute;
     bottom: 0px;
@@ -549,33 +541,21 @@
     transition: transform 0.18s ease, background 0.2s ease, border-color 0.2s ease, color 0.2s ease;
   }
   .tile-btn:active { transform: scale(0.94); }
-  .tile-dot {
-    position: absolute;
-    top: 7px;
-    right: 7px;
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: rgba(255,255,255,0.12);
-  }
   .tile-btn.on-heat {
     background: rgba(245, 158, 66, 0.14);
     border-color: rgba(245, 158, 66, 0.50);
     color: var(--heat);
   }
-  .tile-btn.on-heat .tile-dot { background: var(--heat); box-shadow: 0 0 6px var(--heat); }
   .tile-btn.on-cool {
     background: rgba(56, 189, 248, 0.14);
     border-color: rgba(56, 189, 248, 0.50);
     color: var(--cool);
   }
-  .tile-btn.on-cool .tile-dot { background: var(--cool); box-shadow: 0 0 6px var(--cool); }
   .tile-btn.on-accent {
     background: rgba(76, 154, 255, 0.14);
     border-color: rgba(76, 154, 255, 0.50);
     color: var(--accent);
   }
-  .tile-btn.on-accent .tile-dot { background: var(--accent); box-shadow: 0 0 6px var(--accent); }
   .tile-label {
     font-size: 9.5px;
     color: var(--text-secondary);
@@ -601,15 +581,6 @@
     align-items: center;
     justify-content: space-between;
   }
-  .sc-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: rgba(255,255,255,0.16);
-  }
-  .sc-dot.cool { background: var(--cool); box-shadow: 0 0 8px var(--cool); }
-  .sc-dot.heat { background: var(--heat); box-shadow: 0 0 8px var(--heat); }
-  .sc-dot.charge { background: var(--charging); box-shadow: 0 0 8px var(--charging); }
   .sc-val-row {
     display: flex;
     align-items: baseline;
@@ -745,7 +716,7 @@
   }
   .tire-stage {
     position: relative;
-    height: 204px;
+    height: 164px;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -786,11 +757,11 @@
     margin-bottom: 12px;
   }
   .m-card {
-    padding: 14px;
+    padding: 6px;
     border-radius: var(--r-small);
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 6px;
   }
   .m-top {
     display: flex;
@@ -806,7 +777,7 @@
   .m-val .u { font-size: 11px; font-weight: 500; color: var(--text-secondary); margin-left: 3px; }
 
   .map-card {
-    height: 118px;
+    height: 104px;
     position: relative;
     overflow: hidden;
     background: #10141C;
@@ -910,14 +881,6 @@
   }
   .ios-switch.off { background: #262E3B; }
   .ios-switch.off::after { transform: translateX(-18px); }
-
-  .footer-mark {
-    text-align: center;
-    font-size: 11px;
-    color: var(--text-tertiary);
-    margin-top: 24px;
-    letter-spacing: 0.3px;
-  }
 
   /* Resident tab bar */
   .tab-bar {
@@ -1040,8 +1003,8 @@
   .q-btn.active-accent + span, .q-btn.active-white + span { color: var(--accent); }
   .q-btn.active-accent[data-act="toggleTrunk"], .q-btn.active-accent[data-act="toggleTrunk"] + span { color: var(--warning); }
   .tile-btn[class*="on-"] .tile-label { color: inherit; }
-  .model { position: relative; width: min(100%,344px); aspect-ratio: 340/150; }
-  .hero-car-svg { width: 100%; height: 100%; }
+  .model { position: relative; width: min(100%,344px); aspect-ratio: 2172/715; }
+  .hero-car-render { width: 100%; height: 100%; }
   .spot {
     position: absolute; transform: translate(-50%,-50%); width: 44px; height: 44px;
     display: grid; place-items: center; background: transparent; cursor: pointer;
@@ -1064,14 +1027,23 @@
     padding: 16px 6px; color: var(--text-primary); background: transparent; cursor: pointer;
   }
   .trip-row span { color: var(--accent); }
+
+  .quick-row { justify-content: space-around; margin-bottom: 0; }
+  .q-btn { touch-action: manipulation; user-select: none; -webkit-touch-callout: none; }
+  .customize, .choice button {
+    min-height: 44px; background: transparent; color: var(--accent); cursor: pointer;
+  }
+  .customize { width: 100%; }
+  .choice { display: flex; justify-content: space-between; }
+  .choice button[aria-pressed=false] { color: var(--text-secondary); }
 </style>
 </head>
 <body>
 <div class="studio">
   <div class="studio-header">
     <div class="studio-title">
-      <h1>飞凡 R7 · iOS 车控 UI 交互原型（行业通用多图标方案）</h1>
-      <p>深曜石 #080A0E · 冷钛线条 · 龙舌电蓝 #4C9AFF · 零 Emoji · 等宽数字 · Codex 直接按 JSON 契约接后端</p>
+      <h1>飞凡 R7 · iOS 车控 UI 交互原型</h1>
+      <p>本地模拟 · 点按快捷操作，长按查看分组设置</p>
     </div>
     <div class="toolbar-groups">
       <div class="seg" id="viewSeg">
@@ -1107,7 +1079,7 @@
 // ───────────────────────────────────────────────────────────────
 const ICONS = {
   // Status / header
-  ble: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2"/><path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.5 5.5a9.5 9.5 0 0 0 0 13M18.5 5.5a9.5 9.5 0 0 1 0 13"/></svg>`,
+  ble: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M5 6 18 17 12 22V2L18 7 5 18"/></svg>`,
   refresh: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>`,
   lock: (s=20, filled=true) => filled
     ? `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none"><path d="M7.5 10V7.5a4.5 4.5 0 0 1 9 0V10" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/><rect x="4.5" y="10" width="15" height="11" rx="3" fill="currentColor"/></svg>`
@@ -1223,81 +1195,24 @@ function formatUpdated(sec) {
 // ───────────────────────────────────────────────────────────────
 // Rendering helpers
 // ───────────────────────────────────────────────────────────────
-function heroCarSVG() {
-  return `
-  <svg class="hero-car-svg" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="340" height="150" viewBox="0 0 340 150" fill="none">
-<defs>
-  <linearGradient id="pearl" x2="0%" y2="100%">
-    <stop stop-color="#f9ffff"/><stop offset=".32" stop-color="#83a7c8"/>
-    <stop offset=".49" stop-color="#e3f5ff"/><stop offset=".54" stop-color="#91b0cd"/>
-    <stop offset=".78" stop-color="#365573"/><stop offset=".93" stop-color="#88abc7"/><stop offset="1" stop-color="#142338"/>
-  </linearGradient>
-  <linearGradient id="glass" x2="85%" y2="65%">
-    <stop stop-color="#7297b6"/><stop offset=".54" stop-color="#213448"/><stop offset="1" stop-color="#07111e"/>
-  </linearGradient>
-  <linearGradient id="alloy" x2="35%" y2="100%">
-    <stop stop-color="#fbffff"/><stop offset=".45" stop-color="#53677d"/><stop offset="1" stop-color="#bdd9ed"/>
-  </linearGradient>
-  <linearGradient id="floor" x2="0%" y2="100%">
-    <stop stop-color="#84b8de" stop-opacity=".32"/><stop offset="1" stop-color="#84b8de" stop-opacity="0"/>
-  </linearGradient>
-  <radialGradient id="shade"><stop offset=".55" stop-color="#010308"/><stop offset="1" stop-color="#010308" stop-opacity="0"/></radialGradient>
-</defs>
-<ellipse cx="170" cy="119" rx="169" ry="17" fill="url(#shade)"/>
-<path d="M22 127L319 126L292 141H48Z" fill="url(#floor)"/>
-<path d="M45 126H91L102 148H36ZM247 126H293L304 148H236Z" fill="url(#shade)"/>
-<path d="M13 93L31 73H310L324 100L295 112H39Z" fill="#080e17"/>
-<path d="M11 99L14 79Q18 67 35 63L86 51Q133 21 159 21Q205 17 251 36L302 53L322 51L316 57L325 66L329 91L321 101L298 106C301 58 239 58 242 107H96C99 58 37 58 40 106L17 104Z" fill="url(#pearl)"/>
-<path d="M21 70Q37 61 95 53L288 54L318 60Q156 54 21 70" fill="#f9ffff" opacity=".65"/>
-<path d="M86 52Q130 21 161 21Q211 18 254 38L293 52L246 51L101 56Z" fill="#0a1421"/>
-<path d="M106 52Q134 27 164 26L171 26L165 51ZM179 26Q207 26 231 34L239 49L176 51ZM237 35L278 49H246Z" fill="url(#glass)" class="glass"/>
-<path d="M98 53Q135 22 163 23Q213 20 265 43" stroke="#ddf5ff" stroke-width="1.3"/>
-<path d="M103 55L284 50" stroke="#7995ae"/>
-<path d="M100 99Q172 99 239 77L233 98Z" fill="#d1edff" opacity=".29"/>
-<path d="M95 103L223 97L241 92L239 109L98 110ZM14 84L23 81L18 97L37 103H12ZM300 99L328 84L325 101L301 106Z" fill="#142436"/>
-<path d="M105 54Q98 72 106 101L215 97L244 65L241 51M171 52L169 99" stroke="#23374a" stroke-width=".65"/>
-<path d="M152 62H164M221 60H232" stroke="#364e65" stroke-width="2.4"/>
-<path d="M152 61H164M221 59H232M106 104L224 99" stroke="#cee7f7"/>
-<path d="M106 55L111 46Q128 44 122 52L115 54L116 57Z" fill="#102233"/>
-<path d="M110 49Q113 45 123 48" stroke="#b9def6" stroke-width="2"/>
-<path d="M16 76L52 68L30 76L26 89L20 90Z" fill="#192d46"/>
-<path class="drl-glow" d="M17 75L47 69M22 81L26 80" stroke="#e4ffff" stroke-width="2"/>
-<path class="trunk-lid" d="M251 36L302 53L322 51L316 57" stroke="#aecce4" stroke-width="4"/>
-<path d="M286 62L322 60L325 68L308 67Z" fill="#511932"/>
-<path d="M294 63L323 63" stroke="#ff5265" stroke-width="2"/>
-<rect x="248" y="60" width="14" height="10" rx="3" stroke="#56738d" stroke-width=".7"/>
-<g transform="translate(68 102)">
-  <circle r="25" fill="#080b10" stroke="#232e3b" stroke-width="2"/>
-  <circle r="19" fill="#101823" stroke="url(#alloy)" stroke-width="2"/>
-  <circle r="14" fill="#34404b"/>
-  <circle r="12" stroke="#212933" stroke-width="2"/>
-  <path d="M10 -8Q17 -3 13 6L9 5Z" fill="#da6640"/>
-  <path transform="rotate(0)" d="M-3 0L-6 -18L-3 -18L0 -7L6 -17L10 -16L3 0Z" fill="url(#alloy)"/>
-  <path transform="rotate(72)" d="M-3 0L-6 -18L-3 -18L0 -7L6 -17L10 -16L3 0Z" fill="url(#alloy)"/>
-  <path transform="rotate(144)" d="M-3 0L-6 -18L-3 -18L0 -7L6 -17L10 -16L3 0Z" fill="url(#alloy)"/>
-  <path transform="rotate(216)" d="M-3 0L-6 -18L-3 -18L0 -7L6 -17L10 -16L3 0Z" fill="url(#alloy)"/>
-  <path transform="rotate(288)" d="M-3 0L-6 -18L-3 -18L0 -7L6 -17L10 -16L3 0Z" fill="url(#alloy)"/>
-  <circle r="5" fill="#172234" stroke="#93a6b9"/><circle r="2" fill="#bdcedc"/>
-</g>
-<g transform="translate(270 102)">
-  <circle r="25" fill="#080b10" stroke="#232e3b" stroke-width="2"/>
-  <circle r="19" fill="#101823" stroke="url(#alloy)" stroke-width="2"/>
-  <circle r="14" fill="#34404b"/>
-  <circle r="12" stroke="#212933" stroke-width="2"/>
-  <path d="M10 -8Q17 -3 13 6L9 5Z" fill="#da6640"/>
-  <path transform="rotate(0)" d="M-3 0L-6 -18L-3 -18L0 -7L6 -17L10 -16L3 0Z" fill="url(#alloy)"/>
-  <path transform="rotate(72)" d="M-3 0L-6 -18L-3 -18L0 -7L6 -17L10 -16L3 0Z" fill="url(#alloy)"/>
-  <path transform="rotate(144)" d="M-3 0L-6 -18L-3 -18L0 -7L6 -17L10 -16L3 0Z" fill="url(#alloy)"/>
-  <path transform="rotate(216)" d="M-3 0L-6 -18L-3 -18L0 -7L6 -17L10 -16L3 0Z" fill="url(#alloy)"/>
-  <path transform="rotate(288)" d="M-3 0L-6 -18L-3 -18L0 -7L6 -17L10 -16L3 0Z" fill="url(#alloy)"/>
-  <circle r="5" fill="#172234" stroke="#93a6b9"/><circle r="2" fill="#bdcedc"/>
-</g>
-</svg>`;
-}
+const shortcuts = [
+  ["空调", "toggleClimate", "空调组", ICONS.fan(22)],
+  ["透气", "toggleWindow", "车身组", ICONS.windowVent(22)],
+  ["尾门", "toggleTrunk", "车身组", ICONS.trunk(22)],
+  ["闪灯寻车", "find", "灯光寻车", ICONS.headlight(22)],
+  ["充电", "toggleCharge", "充电组", ICONS.bolt(22)]
+];
+let pinned = [0,1,2,3];
+let signedIn = true;
+try {
+  const saved = JSON.parse(localStorage.getItem("r7.shortcuts"));
+  if (Array.isArray(saved) && saved.length && saved.every(i => Number.isInteger(i) && shortcuts[i]))
+    pinned = [...new Set(saved)].slice(0,4);
+} catch {} // Storage can be disabled in local previews.
 
 function topDownCarSVG() {
   return `
-  <svg width="112" height="196" viewBox="0 0 112 196" fill="none">
+  <svg width="94" height="164" viewBox="0 0 112 196" fill="none">
     <!-- Wheels -->
     <rect x="6" y="34" width="10" height="30" rx="4" fill="#1B222E" stroke="rgba(255,255,255,0.18)"/>
     <rect x="96" y="34" width="10" height="30" rx="4" fill="#1B222E" stroke="rgba(255,255,255,0.18)"/>
@@ -1356,9 +1271,9 @@ function renderControlScreen() {
     <div class="hero-car-zone">
       <div class="car-shadow"></div>
       <div class="model">
-        ${heroCarSVG()}
+        <img class="hero-car-render" src="R7.png" alt="飞凡 R7"><span class="drl-glow"></span>
         ${[
-          ["车灯", 11, 51, "flashLights", s.security.lightsOn],
+          ["闪灯寻车", 11, 51, "find", flashing],
           ["车窗", 45, 26, "toggleWindow", s.security.windowVent],
           ["车门", 49, 61, "toggleLock", !s.security.locked],
           ["充电口", 75, 43, "sheet", s.battery.charging],
@@ -1369,7 +1284,7 @@ function renderControlScreen() {
       </div>
       <div class="state-chip-float tabular">
         ${s.security.locked ? ICONS.lock(10, true) : ICONS.unlock(10)}
-        <span>${s.vehicle.online ? `在线 · ${formatUpdated(s.vehicle.updatedSecAgo)}` : `离线 · ${formatUpdated(s.vehicle.updatedSecAgo)}前`}</span>
+        <span>${s.vehicle.online ? "在线" : "离线"}</span>
       </div>
     </div>
 
@@ -1385,51 +1300,19 @@ function renderControlScreen() {
       </div>
     </div>
 
-    <!-- 5 Primary Industry-Standard Quick Action Circles -->
     <div class="quick-row">
-      <div class="q-item">
-        <button class="q-btn ${cMode === 'cool' ? 'active-cool' : cMode === 'heat' ? 'active-heat' : ''}" data-act="toggleClimate" aria-label="空调">
-          <span class="${s.climate.active ? 'spin' : ''}" style="display:flex;animation-duration:2.2s">${ICONS.fan(22)}</span>
-        </button>
-        <span class="q-label">空调</span>
-      </div>
-      <div class="q-item">
-        <button class="q-btn ${s.security.windowVent ? 'active-accent' : ''}" data-act="toggleWindow" aria-label="透气">
-          ${ICONS.windowVent(22)}
-        </button>
-        <span class="q-label">透气</span>
-      </div>
-      <div class="q-item">
-        <button class="q-btn ${s.security.trunkOpen ? 'active-accent' : ''}" data-act="toggleTrunk" aria-label="尾门">
-          ${ICONS.trunk(22)}
-        </button>
-        <span class="q-label">尾门</span>
-      </div>
-      <div class="q-item">
-        <button class="q-btn ${s.security.lightsOn ? 'active-white' : ''}" data-act="flashLights" aria-label="闪灯">
-          ${ICONS.headlight(22)}
-        </button>
-        <span class="q-label">闪灯</span>
-      </div>
-      <div class="q-item">
-        <button class="q-btn ${flashing ? 'active-white' : ''}" data-act="find" aria-label="寻车">
-          ${ICONS.horn(22)}
-        </button>
-        <span class="q-label">寻车</span>
-      </div>
+      ${pinned.map(i => {
+        const [label,act,group,icon] = shortcuts[i];
+        const tint = [s.climate.active && (cMode === "heat" ? "active-heat" : "active-cool"),
+          s.security.windowVent && "active-accent", s.security.trunkOpen && "active-accent",
+          flashing && "active-white", s.battery.charging && "active-accent"][i];
+        return `<div class="q-item">
+          <button class="q-btn ${tint || ''}" data-act="${act}" data-group="${group}"
+            aria-label="${label}" title="长按打开${group}">${icon}</button>
+          <span class="q-label">${label}</span></div>`;
+      }).join("")}
     </div>
-
-    <div class="icon-matrix">
-      ${[
-        ["空调组", ICONS.fan(), s.climate.active],
-        ["车身组", ICONS.suvTab(), s.security.trunkOpen || s.security.windowVent],
-        ["灯光寻车", ICONS.headlight(), flashing || s.security.lightsOn],
-        ["充电组", ICONS.bolt(22), s.battery.charging]
-      ].map(([name,icon,on]) => `
-        <button class="tile-btn ${on ? 'on-accent' : ''}" data-act="sheet" data-key="${name}" aria-label="${name}">
-          ${icon}<span class="tile-label">${name}</span>
-        </button>`).join("")}
-    </div>
+    <button class="customize" data-act="sheet" data-key="快捷操作">长按展开 · 编辑快捷操作</button>
 
     <!-- Bottom Dual Summary Cards -->
     <div class="dual-cards">
@@ -1438,7 +1321,6 @@ function renderControlScreen() {
           <span style="color:${cMode === 'cool' ? 'var(--cool)' : cMode === 'heat' ? 'var(--heat)' : 'var(--text-secondary)'};display:flex">
             ${cMode === 'heat' ? ICONS.flame(17) : ICONS.snowflake(17)}
           </span>
-          <span class="sc-dot ${cMode === 'cool' ? 'cool' : cMode === 'heat' ? 'heat' : ''}"></span>
         </div>
         <div>
           <div class="sc-val-row">
@@ -1459,7 +1341,6 @@ function renderControlScreen() {
           <span style="color:${s.battery.charging ? 'var(--charging)' : 'var(--text-secondary)'};display:flex">
             ${s.battery.charging ? ICONS.boltFill(17) : ICONS.bolt(17)}
           </span>
-          <span class="sc-dot ${s.battery.charging ? 'charge' : ''}"></span>
         </div>
         <div>
           <div class="sc-val tabular">
@@ -1484,6 +1365,11 @@ const demoTrips = [
 ];
 
 function sheetContent(s) {
+  if (sheet === "快捷操作") return `<p>按选择顺序排列 · ${pinned.length}/4</p>` +
+    shortcuts.map(([name, act, group],i) => `<div class="choice">
+      <button data-act="pin" data-key="${i}" aria-pressed="${pinned.includes(i)}">
+        ${pinned.includes(i) ? pinned.indexOf(i)+1 : "＋"}　${name}</button>
+      <button data-act="sheet" data-key="${group}">打开${group}</button></div>`).join("");
   if (sheet === "行程记录") return demoTrips.map((t,i) => `
     <button class="trip-row" data-act="sheet" data-key="行程${i}">
       ${t.date} · ${t.km} km · ${t.minutes} 分 · ${t.kWh} kWh ${ICONS.chevron}
@@ -1503,25 +1389,25 @@ function sheetContent(s) {
     空调组: `
       ${action("空调","toggleClimate",s.climate.active)}
       <button class="tile-btn ${s.climate.frontDefrost ? 'on-heat' : ''}" data-act="toggleFlag" data-key="frontDefrost" aria-label="前除雾">
-        <span class="tile-dot"></span>${ICONS.defrostFront}<span class="tile-label">前除雾</span>
+        ${ICONS.defrostFront}<span class="tile-label">前除雾</span>
       </button>
       <button class="tile-btn ${s.climate.rearDefrost ? 'on-heat' : ''}" data-act="toggleFlag" data-key="rearDefrost" aria-label="后除雾">
-        <span class="tile-dot"></span>${ICONS.defrostRear}<span class="tile-label">后除雾</span>
+        ${ICONS.defrostRear}<span class="tile-label">后除雾</span>
       </button>
       <button class="tile-btn ${s.climate.wheelHeat ? 'on-heat' : ''}" data-act="toggleFlag" data-key="wheelHeat" aria-label="方向盘加热">
-        <span class="tile-dot"></span>${ICONS.wheelHeat}<span class="tile-label">盘加热</span>
+        ${ICONS.wheelHeat}<span class="tile-label">盘加热</span>
       </button>
       <button class="tile-btn ${s.climate.driverSeatHeat ? 'on-heat' : ''}" data-act="toggleFlag" data-key="driverSeatHeat" aria-label="主驾加热">
-        <span class="tile-dot"></span>${ICONS.seatHeat(false)}<span class="tile-label">主驾热</span>
+        ${ICONS.seatHeat(false)}<span class="tile-label">主驾热</span>
       </button>
       <button class="tile-btn ${s.climate.driverSeatVent ? 'on-cool' : ''}" data-act="toggleFlag" data-key="driverSeatVent" aria-label="主驾通风">
-        <span class="tile-dot"></span>${ICONS.seatVent}<span class="tile-label">主驾风</span>
+        ${ICONS.seatVent}<span class="tile-label">主驾风</span>
       </button>
       <button class="tile-btn ${s.climate.passengerSeatHeat ? 'on-heat' : ''}" data-act="toggleFlag" data-key="passengerSeatHeat" aria-label="副驾加热">
-        <span class="tile-dot"></span>${ICONS.seatHeat(true)}<span class="tile-label">副驾热</span>
+        ${ICONS.seatHeat(true)}<span class="tile-label">副驾热</span>
       </button>
       <button class="tile-btn ${s.climate.recirc ? 'on-accent' : ''}" data-act="toggleFlag" data-key="recirc" aria-label="内循环">
-        <span class="tile-dot"></span>${ICONS.recirc}<span class="tile-label">内循环</span>
+        ${ICONS.recirc}<span class="tile-label">内循环</span>
       </button>
     `,
     车身组: `
@@ -1530,13 +1416,12 @@ function sheetContent(s) {
       ${flag("天窗","roofOpen")}
       ${flag("折叠后视镜","mirrorsFolded")}
       <button class="tile-btn ${s.security.sentry ? 'on-accent' : ''}" data-act="toggleSecFlag" data-key="sentry" aria-label="哨兵">
-        <span class="tile-dot"></span>${ICONS.shield}<span class="tile-label">哨兵</span>
+        ${ICONS.shield}<span class="tile-label">哨兵</span>
       </button>
     `,
     灯光寻车: `
-      ${action("闪灯","flashLights",s.security.lightsOn)}
-      ${action("鸣笛","horn",flashing)}
-      ${action("寻车","find",flashing)}`,
+      ${action("闪灯寻车","find",flashing)}
+      ${action("鸣笛","horn",flashing)}`,
     充电组: `
       ${flag("充电口","portOpen")}
       ${action("充电","toggleCharge",s.battery.charging)}
@@ -1665,7 +1550,7 @@ function renderProfileScreen() {
       <div class="owner-thumb">${ICONS.suvTab(true)}</div>
       <div class="owner-info">
         <div class="name">${s.vehicle.model}</div>
-        <div class="vin tabular">VIN ··· ${s.vehicle.vinTail}</div>
+        <div class="vin tabular">${signedIn ? "VIN ··· " + s.vehicle.vinTail : "未登录"}</div>
       </div>
       <div class="conn-pill" style="${s.vehicle.online ? '' : 'background:rgba(245,183,59,0.14);color:var(--warning)'}">
         <span class="online-dot ${s.vehicle.online ? '' : 'warn'}" style="width:6px;height:6px;box-shadow:none"></span>
@@ -1719,7 +1604,7 @@ function renderProfileScreen() {
       </div>
     </div>
 
-    <div class="footer-mark">Rising R7 Control · Pure Vehicle Client</div>
+    <button class="customize" data-act="account">${signedIn ? "退出登录" : "登录账号"} · 模拟</button>
   </section>`;
 }
 
@@ -1813,12 +1698,43 @@ function bindPhoneEvents() {
   });
 
   document.querySelectorAll("[data-act]").forEach(el => {
+    let suppressed = false;
+    if (el.dataset.group) {
+      let timer;
+      el.oncontextmenu = e => e.preventDefault();
+      el.onpointerdown = e => {
+        if (!e.isPrimary || e.button !== 0) return;
+        suppressed = false;
+        timer = setTimeout(() => {
+          if (!el.isConnected) return;
+          suppressed = true;
+          sheet = el.dataset.group;
+          render();
+        }, 500);
+      };
+      el.onpointerleave = el.onpointercancel = el.onpointerup = () => clearTimeout(timer);
+    }
     el.addEventListener("click", e => {
+      if (suppressed) return;
       const act = el.dataset.act;
       const key = el.dataset.key;
       e.stopPropagation();
 
-      if (act === "sheet") {
+      if (act === "account") {
+        signedIn = !signedIn;
+        render();
+      } else if (act === "pin") {
+        const i = Number(key);
+        if (pinned.includes(i)) {
+          if (pinned.length === 1) return showToast("至少保留一个操作");
+          pinned = pinned.filter(n => n !== i);
+        } else {
+          if (pinned.length >= 4) return showToast("最多四个，请先取消一个");
+          pinned.push(i);
+        }
+        try { localStorage.setItem("r7.shortcuts", JSON.stringify(pinned)); } catch {}
+        render();
+      } else if (act === "sheet") {
         sheet = key;
         render();
       } else if (act === "ble") {
@@ -1875,18 +1791,11 @@ function bindPhoneEvents() {
         logCommand("trunk.setOpen", { open: state.security.trunkOpen });
         render();
         showToast(state.security.trunkOpen ? "尾门已开启" : "尾门已关闭");
-      } else if (act === "flashLights") {
-        state.security.lightsOn = !state.security.lightsOn;
-        flashing = true;
-        logCommand("lights.flash", { lightsOn: state.security.lightsOn });
-        render();
-        showToast("已闪灯提示");
-        setTimeout(() => { flashing = false; render(); }, 980);
       } else if (act === "horn" || act === "find") {
-        flashing = true;
+        flashing = act === "find";
         logCommand(act === "find" ? "findMyCar" : "findMyCar.horn", {});
         render();
-        showToast("已鸣笛寻车");
+        showToast(act === "find" ? "已闪灯寻车" : "已鸣笛");
         setTimeout(() => { flashing = false; render(); }, 980);
       } else if (act === "toggleCharge") {
         state.battery.charging = !state.battery.charging;

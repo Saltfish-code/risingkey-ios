@@ -158,7 +158,7 @@ private struct VehicleModel: View {
             let h = proxy.size.height
             ZStack {
                 // Keep the rendered model independent of the interactive overlay.
-                Image("R7").resizable().scaledToFit()
+                Image("R7").resizable().scaledToFit().frame(width: w, height: h)
                     .accessibilityHidden(true)
                     .allowsHitTesting(false)
                 spot("车灯", .locate).position(x: w * 0.11, y: h * 0.51)
@@ -168,7 +168,7 @@ private struct VehicleModel: View {
                 spot("尾门", .bodywork).position(x: w * 0.92, y: h * 0.40)
             }
         }
-        .aspectRatio(340.0 / 150.0, contentMode: .fit).frame(maxWidth: 350)
+        .aspectRatio(2172.0 / 715.0, contentMode: .fit).frame(maxWidth: 350)
         .background(Design.vehicleGlow)
     }
 
@@ -224,6 +224,29 @@ struct VehicleHero: View {
     }
 }
 
+private enum Shortcut: String, CaseIterable, Identifiable {
+    case climate = "空调", window = "透气", trunk = "尾门", locate = "闪灯寻车", charge = "充电"
+    var id: String { rawValue }
+
+    var group: ControlGroup {
+        switch self {
+        case .climate: return .climate
+        case .window, .trunk: return .bodywork
+        case .locate: return .locate
+        case .charge: return .charging
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .window: return "arrow.up.arrow.down"
+        case .trunk: return "car.rear"
+        case .locate: return "headlight.high.beam"
+        default: return group.icon
+        }
+    }
+}
+
 struct HomeOverview: View {
     @State private var activeGroup: ControlGroup?
     let status: HomeStatus
@@ -231,23 +254,77 @@ struct HomeOverview: View {
     let loaded: Date
     @Environment(\.dynamicTypeSize) private var typeSize
 
+    @AppStorage("garage.shortcuts") private var order = "空调,透气,尾门,闪灯寻车"
+    @State private var editing = false
+    @State private var pendingGroup: ControlGroup?
+    @State private var simulated: Set<Shortcut> = []
+    @AppStorage("preview.target") private var target = 22
+    @AppStorage("preview.recirc") private var recirc = false
+    @State private var feedback = "长按展开"
+
+    private var shortcuts: [Shortcut] {
+        let items = order.split(separator: ",").compactMap { Shortcut(rawValue: String($0)) }
+        return items.isEmpty ? [.climate] : Array(items.prefix(4))
+    }
+
+    private func simulate(_ item: Shortcut) {
+        if item == .locate {
+            feedback = "模拟闪灯寻车"
+        } else {
+            if simulated.contains(item) { simulated.remove(item) }
+            else { simulated.insert(item) }
+            feedback = "模拟" + item.rawValue + (simulated.contains(item) ? "开" : "关")
+        }
+        if item == .climate && simulated.contains(item) {
+            feedback = "模拟空调 " + String(target) + "° " + (recirc ? "内循环" : "外循环")
+        }
+        UIAccessibility.post(notification: .announcement, argument: feedback + "，未发送指令")
+    }
+
+    private var editor: some View {
+        NavigationStack {
+            List {
+                Section("按选择顺序排列 · 最多四个") {
+                    ForEach(Shortcut.allCases) { item in
+                        let index = shortcuts.firstIndex(of: item)
+                        Button {
+                            var items = shortcuts
+                            if let index { items.remove(at: index) }
+                            else { items.append(item) }
+                            order = items.map(\.rawValue).joined(separator: ",")
+                        } label: {
+                            HStack {
+                                Label(item.rawValue, systemImage: item.symbol)
+                                Spacer()
+                                if let index { Text(String(index + 1)) }
+                            }
+                        }.disabled(index == nil ? shortcuts.count >= 4 : shortcuts.count == 1)
+                    }
+                }
+                Section("更多操作") {
+                    ForEach([ControlGroup.climate, .bodywork, .locate, .charging]) { group in
+                        Button(group.rawValue) { pendingGroup = group; editing = false }
+                    }
+                }
+            }.navigationTitle("快捷操作")
+                .toolbar { Button("完成") { editing = false } }
+        }
+    }
+
     var body: some View {
-        let climateOn = status.snapshot?.ac?.acStatus == 1
-        let windowOpen = status.details?.period?.windows.prefix(4).contains { $0 == "已开" || $0 == "通风" } == true
-        VStack(spacing: Design.gap) {
+        VStack(spacing: Design.small) {
             VehicleHero(open: { activeGroup = $0 }, status: status, sourceTitle: sourceTitle, loaded: loaded)
-            LazyVGrid(columns: columns(5), spacing: Design.small) {
-                preview("空调", "fanblades", .climate, tint: climateOn ? Design.accent : nil)
-                preview("透气", "arrow.up.arrow.down", .bodywork, tint: windowOpen ? Design.warning : nil)
-                preview("尾门", "car.rear", .bodywork)
-                preview("闪灯", "headlight.high.beam", .locate)
-                preview("寻车", "speaker.wave.2", .locate)
-            }
-            LazyVGrid(columns: columns(4), spacing: Design.small) {
-                ForEach([ControlGroup.climate, .bodywork, .locate, .charging]) { group in
-                    preview(group.rawValue, group.icon, group, grouped: true)
+            LazyVGrid(columns: columns(shortcuts.count), spacing: Design.small) {
+                ForEach(shortcuts) { item in
+                    preview(item)
                 }
             }
+            Button(feedback + " · 编辑快捷操作") { editing = true }
+                .font(Design.caption).frame(minHeight: Design.target)
+                .sheet(isPresented: $editing, onDismiss: {
+                    activeGroup = pendingGroup
+                    pendingGroup = nil
+                }) { editor }
             LazyVGrid(columns: columns(2), spacing: Design.small) {
                 summary(.climate, "车内温度", status.temperature(status.snapshot?.period?.acInCarTemperature))
                 summary(.charging, "电池电量", status.energy.first { $0.hasSuffix("%") })
@@ -271,25 +348,32 @@ struct HomeOverview: View {
                 Image(systemName: group.icon).foregroundStyle(Design.secondaryText)
                 Text(value ?? "—").font(Design.headline).monospacedDigit()
                 Text(title).microLabel().foregroundStyle(Design.secondaryText)
-            }.frame(maxWidth: .infinity, alignment: .leading).padding(Design.gap)
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(Design.small)
                 .background(Design.panel, in: RoundedRectangle(cornerRadius: Design.radius))
         }.buttonStyle(.plain).accessibilityHint("查看" + group.rawValue + "预览")
     }
 
-    private func preview(_ title: String, _ icon: String, _ group: ControlGroup,
-                         tint: Color? = nil, grouped: Bool = false) -> some View {
-        Button { activeGroup = group } label: {
-            VStack(spacing: Design.compact) {
-                Image(systemName: icon).font(Design.headline)
-                    .frame(width: Design.target, height: grouped ? 28 : Design.target)
-                    .background(grouped ? Color.clear : R7Theme.bgSurface2, in: Circle())
-                    .foregroundStyle(tint ?? Design.primaryText)
-                Text(title).microLabel().foregroundStyle(tint ?? R7Theme.tertiary)
-            }.padding(.vertical, grouped ? Design.small : 0).frame(maxWidth: .infinity)
-                .background(grouped ? Design.panel : Color.clear, in: RoundedRectangle(cornerRadius: 16))
-                .contentShape(Rectangle())
-        }.buttonStyle(.plain)
-            .accessibilityHint("打开本地预览，不发送指令")
+    private func preview(_ item: Shortcut) -> some View {
+        VStack(spacing: Design.compact) {
+            Image(systemName: item.symbol).font(Design.headline)
+                .frame(width: Design.target, height: Design.target)
+                .background(R7Theme.bgSurface2, in: Circle())
+            Text(item.rawValue).microLabel()
+        }
+        .foregroundStyle(simulated.contains(item) ? Design.accent : Design.primaryText)
+        .frame(maxWidth: .infinity).contentShape(Rectangle())
+        .gesture(LongPressGesture(minimumDuration: 0.5).exclusively(before: TapGesture())
+            .onEnded { result in
+                switch result {
+                case .first: activeGroup = item.group
+                case .second: simulate(item)
+                }
+            })
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(item.rawValue + "，本地模拟"))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { simulate(item) }
+        .accessibilityAction(named: Text("打开" + item.group.rawValue)) { activeGroup = item.group }
     }
 }
 
@@ -314,7 +398,9 @@ struct InfoCards: View {
                     if let detail = card.detail { Text(detail).font(Design.body) }
                 }.foregroundStyle(Design.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
-                    .panel().accessibilityElement(children: .combine)
+                    .padding(Design.small).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Design.panel, in: RoundedRectangle(cornerRadius: Design.radius))
+                    .accessibilityElement(children: .combine)
             }
         }
     }

@@ -36,7 +36,7 @@ struct GarageRoot: View {
     private var controls: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: Design.gap) {
+                VStack(spacing: Design.small) {
                     if let route = preview {
                         Label(route.title + " · 未接通，未发送指令", systemImage: route.symbol)
                             .font(Design.caption).foregroundStyle(Design.warning)
@@ -48,7 +48,13 @@ struct GarageRoot: View {
                             keyLink.toggle(target: rememberedTarget, busy: session.running || session.preparing || model.running)
                         } label: {
                             HStack(spacing: Design.compact) {
-                                Image(systemName: "key.fill")
+                                Path { path in
+                                    path.move(to: CGPoint(x: 2, y: 5))
+                                    for point in [CGPoint(x: 14, y: 15), CGPoint(x: 9, y: 20),
+                                                  CGPoint(x: 9, y: 1), CGPoint(x: 14, y: 6), CGPoint(x: 2, y: 16)] {
+                                        path.addLine(to: point)
+                                    }
+                                }.stroke(lineWidth: 1.8).frame(width: 17, height: 21).accessibilityHidden(true)
                                 Text(keyLink.state.rawValue)
                                 Text(keyLink.action).foregroundStyle(Design.accent)
                             }.font(Design.caption).frame(minHeight: Design.target).contentShape(Rectangle())
@@ -77,23 +83,26 @@ struct GarageRoot: View {
     private var information: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: Design.gap) {
+                VStack(spacing: Design.small) {
                     banner
                     EnergySummary(status: status, sourceTitle: sourceTitle, loaded: loaded)
                     if let lock = status.historicalLock { Text(lock + " · 当前未知") }
-                    InfoCards(parking: session.parking, status: status)
-                    NavigationLink {
-                        List { ParkingPanel(session: session, parking: session.parking) }
-                            .navigationTitle("停车位置")
-                    } label: { entry("停车位置") }
                     if snapshot == nil {
-                        EmptyStateView(icon: "doc", title: "尚未载入记录", detail: "导入单车脱敏 JSON，或在车况文件中查看虚构示例。")
                         importButton.primaryAction()
+                    } else {
+                        InfoCards(parking: session.parking, status: status)
                     }
-                    NavigationLink { statusPage } label: { entry("车况文件") }
-                    NavigationLink { journeys } label: { entry("行程与充电") }
+                    let layout = typeSize >= .xLarge ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout())
+                    layout {
+                        NavigationLink {
+                            List { ParkingPanel(session: session, parking: session.parking) }
+                                .navigationTitle("停车位置")
+                        } label: { entry("停车位置") }
+                        NavigationLink { statusPage } label: { entry("车况文件") }
+                        NavigationLink { journeys } label: { entry("行程与充电") }
+                    }
                 }.foregroundStyle(Design.primaryText).padding(Design.gap)
-            }.background(Design.background).navigationTitle("信息")
+            }.background(Design.background).navigationTitle("信息").navigationBarTitleDisplayMode(.inline)
             .navigationDestination(isPresented: $showStatus) { statusPage }
         }.id(infoID)
     }
@@ -120,26 +129,42 @@ struct GarageRoot: View {
                             Text(model.stage == .ready ? "管理短信登录" : "短信登录 · 获取验证码")
                                 .frame(minHeight: Design.target)
                         }
+                        if model.stage == .ready {
+                            Button("退出短信登录", role: .destructive) { model.cancelLogin() }
+                                .disabled(model.busy || model.running)
+                        }
                     }
                     HomeCheck(owner: session.ownerAvailable, provider: session.providerInstalled)
-                    AccountPanel(access: session.ownerAccess)
-                    keySection
-                    settingsSection
-                    Section("高级与调试") {
-                        Button { field = true } label: {
-                            Text("蓝牙实测与标定 · " + observation)
+                    Section {
+                        NavigationLink("车主授权与钥匙") {
+                            List {
+                                AccountPanel(access: session.ownerAccess)
+                                keySection
+                            }.navigationTitle("车主授权与钥匙")
                         }
-                        Button { showingGuide = true } label: {
-                            Text("首次使用引导")
+                        NavigationLink("通知与隐私") {
+                            List { settingsSection }.navigationTitle("通知与隐私")
                         }
-                        Button { catalog = true } label: {
-                            Text("车控预览说明")
+                        NavigationLink("高级与调试") {
+                            List {
+                                Section("高级与调试") {
+                                    Button { field = true } label: {
+                                        Text("蓝牙实测与标定 · " + observation)
+                                    }
+                                    Button { showingGuide = true } label: {
+                                        Text("首次使用引导")
+                                    }
+                                    Button { catalog = true } label: {
+                                        Text("车控预览说明")
+                                    }
+                                    Button("接口与蓝牙诊断 · 手动报文") { advanced = true }
+                                        .disabled(session.running || session.preparing)
+                                    if session.preparing {
+                                        Text("请先在实测的蓝牙工具中取消准备并停止观察。")
+                                    } else if session.running { Text("请先在实测中停止观察。") }
+                                }
+                            }.navigationTitle("高级与调试")
                         }
-                        Button("接口与蓝牙诊断 · 手动报文") { advanced = true }
-                            .disabled(session.running || session.preparing)
-                        if session.preparing {
-                            Text("请先在实测的蓝牙工具中取消准备并停止观察。")
-                        } else if session.running { Text("请先在实测中停止观察。") }
                     }
                 }.scrollContentBackground(.hidden).background(Design.background)
                 .navigationTitle("我的")
@@ -370,8 +395,9 @@ struct GarageRoot: View {
     }
 
     private func entry(_ title: String) -> some View {
-        Text(title).font(Design.headline)
-            .frame(minHeight: Design.target).panel().contentShape(Rectangle())
+        Text(title).font(Design.caption.bold())
+            .frame(maxWidth: .infinity, minHeight: Design.target)
+            .background(Design.panel, in: RoundedRectangle(cornerRadius: Design.small)).contentShape(Rectangle())
     }
 
     @ViewBuilder private var importButton: some View {
