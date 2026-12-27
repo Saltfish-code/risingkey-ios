@@ -923,6 +923,12 @@ final class PresenceModel: ObservableObject {
         guard session === api else { return }
         guard acceptsSession(r) else { return }
         append("downloadKey HTTP \(r.status)")
+        recordLogin("下载钥匙 HTTP \(r.status)")
+        let dlShape = LoginReply.shape(r.body)
+        recordLogin("下载钥匙响应键 " + dlShape)
+        if let hint = LoginReply.hint(r.body) ?? LoginReply.localSMSExplanation(r.body) {
+            recordLogin("下载钥匙提示 " + hint)
+        }
         guard let key = r.reply?.keyMaterial(id: id, vin: normalizedVIN) else {
             codeStatus = LoginStep.downloadKey.guidance
             return
