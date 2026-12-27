@@ -95,7 +95,7 @@ class LoginFlowChecks(unittest.TestCase):
         self.assertEqual(callback.count("parent.onValidate(value)"), 1)
         self.assertIn("guard id == attempt, !expired, model.showCaptcha", view)
         self.assertNotIn("model.codeError(", view)
-        self.ordered("unconfirmedSend", "startCountdown()", "codeError(LoginStep.send.guidance)")
+        self.ordered("unconfirmedSend", "startCountdown()", "codeError(", "LoginStep.send.guidance")
         self.ordered("run", "try await work()", "guard session === api", "activeStep.guidance")
         for name, step in [("login", "login"), ("exchange", "swap"),
                            ("queryKey", "queryKey"), ("downloadKey", "downloadKey")]:

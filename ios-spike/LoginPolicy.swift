@@ -74,6 +74,32 @@ struct LoginReply {
         string("userId") ?? string("userId", in: loginData)
     }
 
+    // Report only fixed categories. Never display server text or credentials.
+    static func smsOutcome(status: Int, body: String) -> String {
+        let prefix = "HTTP \(status) · "
+        guard (200..<300).contains(status) else {
+            switch status {
+            case 429: return prefix + "请求过于频繁，请稍后再试"
+            case 401, 403: return prefix + "服务端拒绝请求"
+            case 500...599: return prefix + "服务端异常"
+            default: return prefix + "请求未成功"
+            }
+        }
+        guard let root = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any]
+        else { return prefix + "响应格式无法识别" }
+        guard let reply = LoginReply(status: status, body: body) else {
+            if root["err_resp"] is [String: Any] { return prefix + "收到业务错误响应" }
+            return prefix + (root["data"] == nil ? "缺少 data" : "无法解析 data")
+        }
+        if reply.sent { return prefix + "服务端已确认发送" }
+        guard let flag = reply.data["isSend"] else { return prefix + "缺少 isSend" }
+        if let number = flag as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() {
+            return prefix + "服务端返回未发送"
+        }
+        if (flag as? String)?.lowercased() == "false" { return prefix + "服务端返回未发送" }
+        return prefix + "isSend 格式未识别"
+    }
+
     var sent: Bool {
         let flag = data["isSend"]
         if let number = flag as? NSNumber {

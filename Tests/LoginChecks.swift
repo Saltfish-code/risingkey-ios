@@ -233,3 +233,19 @@ do {
     }
     print("Login identity and guidance: \(checks) assertions")
 }
+
+do {
+    for (status, body, expected) in [
+        (403, "", "拒绝"), (429, "", "频繁"), (503, "", "异常"),
+        (200, "html", "响应格式"), (200, "{}", "缺少 data"),
+        (200, #"{"err_resp":{"msg":"private"}}"#, "业务错误"),
+        (200, #"{"data":{}}"#, "缺少 isSend"),
+        (200, #"{"data":{"isSend":false}}"#, "未发送"),
+        (200, #"{"data":{"isSend":1}}"#, "格式未识别"),
+        (200, #"{"data":{"isSend":true}}"#, "确认发送")
+    ] {
+        let result = LoginReply.smsOutcome(status: status, body: body)
+        precondition(result.contains(expected) && !result.contains("private"))
+    }
+    print("SMS status checks passed")
+}

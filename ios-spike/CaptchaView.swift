@@ -13,7 +13,7 @@ struct CaptchaSheet: View {
         let id = attempt
         VStack(spacing: 12) {
             if !ready && notice.isEmpty { ProgressView() }
-            Text(notice.isEmpty ? (ready ? "请完成下方验证，通过后自动申请短信。" : "正在加载安全验证…") : notice)
+            Text(notice.isEmpty ? (ready ? "点击下方验证，按易盾提示操作。若直接返回结果，将自动申请短信。" : "正在加载安全验证…") : notice)
                 .font(.callout).multilineTextAlignment(.center)
                 .padding(.horizontal).accessibilityIdentifier("captchaStatus")
             Button("重新加载验证") {

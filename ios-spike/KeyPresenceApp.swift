@@ -129,11 +129,11 @@ struct AdvancedView: View {
                         .textContentType(.telephoneNumber)
                         .privacySensitive()
                         .disabled(model.busy)
-                    Button(model.secondsLeft > 0 ? "\(model.secondsLeft) 秒后重发" : "获取验证码") {
+                    Button(model.secondsLeft > 0 ? "\(model.secondsLeft) 秒后可重试" : "获取验证码") {
                         model.requestCaptcha()
                     }
                     .secondaryAction()
-                    .accessibilityHint("先完成安全滑块验证，再发送短信")
+                    .accessibilityHint("先完成安全验证，再发送短信")
                     .disabled(model.busy || model.secondsLeft > 0)
                 }
                 .sheet(isPresented: Binding(
@@ -142,7 +142,7 @@ struct AdvancedView: View {
                 )) {
                     NavigationStack {
                         CaptchaSheet(model: model)
-                            .navigationTitle("安全滑块验证")
+                            .navigationTitle("安全验证")
                             .navigationBarTitleDisplayMode(.inline)
                             .toolbar { Button("取消") { model.cancelCaptcha() } }
                     }
@@ -623,7 +623,7 @@ final class PresenceModel: ObservableObject {
         showCaptcha = false
         let session = api
         let mobile = phone
-        codeStatus = "验证已通过，正在申请短信…"
+        codeStatus = "已收到易盾验证结果，正在申请短信…"
         run {
             do {
                 let sender = RisingKeyAPI(deviceId: Self.deviceID())
@@ -631,7 +631,7 @@ final class PresenceModel: ObservableObject {
                 guard self.api === session else { return }
                 let sent = response.reply?.sent == true
                 self.append("获取验证码 HTTP \(response.status)，isSend=\(sent)")
-                guard sent else { return self.unconfirmedSend() }
+                guard sent else { return self.unconfirmedSend(LoginReply.smsOutcome(status: response.status, body: response.body)) }
                 self.clearLogin()
                 self.stage = .codeSent
                 self.codeStatus = "验证码已发送，请查收短信"
@@ -642,15 +642,15 @@ final class PresenceModel: ObservableObject {
             } catch {
                 guard self.api === session else { return }
                 self.startCountdown()
-                self.codeError((error as? URLError)?.code == .timedOut
-                    ? "请求超时。" + LoginStep.send.guidance : LoginStep.send.guidance)
+                let detail = (error as? URLError)?.code == .timedOut ? "请求超时" : "未取得短信接口响应"
+                self.codeError("已收到易盾验证结果。\n\(detail)\n" + LoginStep.send.guidance)
             }
         }
     }
 
-    private func unconfirmedSend() {
+    private func unconfirmedSend(_ detail: String) {
         startCountdown()
-        codeError(LoginStep.send.guidance)
+        codeError("已收到易盾验证结果。\n\(detail)\n" + LoginStep.send.guidance)
     }
 
     private func startCountdown() {
