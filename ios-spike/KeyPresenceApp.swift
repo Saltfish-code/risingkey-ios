@@ -29,6 +29,7 @@ struct KeyPresenceApp: App {
 }
 
 struct AdvancedView: View {
+    @State private var testingCaptcha = false
     @ObservedObject var model: PresenceModel
     let accountOnly: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -146,6 +147,18 @@ struct AdvancedView: View {
                             .navigationBarTitleDisplayMode(.inline)
                             .toolbar { Button("取消") { model.cancelCaptcha() } }
                     }
+                }
+                if model.stage == .idle {
+                    Button("仅测试易盾（不发短信）") { testingCaptcha = true }
+                        .disabled(model.busy || model.showCaptcha)
+                        .sheet(isPresented: $testingCaptcha) {
+                            NavigationStack {
+                                CaptchaDiagnostic()
+                                    .navigationTitle("易盾自检")
+                                    .navigationBarTitleDisplayMode(.inline)
+                                    .toolbar { Button("完成") { testingCaptcha = false } }
+                            }
+                        }
                 }
                 if model.stage != .idle {
                     Button(model.stage == .ready ? "退出短信登录" : "取消本次登录") {

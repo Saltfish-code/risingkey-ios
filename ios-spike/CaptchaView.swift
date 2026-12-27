@@ -1,6 +1,63 @@
 import SwiftUI
 import WebKit
 
+// This view has no account model, phone field or SMS transport.
+struct CaptchaDiagnostic: View {
+    @State private var attempt = UUID()
+    @State private var events = [String]()
+    @State private var stopped = false
+    @State private var store = WKWebsiteDataStore.nonPersistent()
+
+    var body: some View {
+        let id = attempt
+        VStack(spacing: 10) {
+            Text("按网页提示操作。题型由易盾决定，自检不会申请短信。")
+                .font(.callout)
+            Text(events.isEmpty ? "等待网页加载…" : events.joined(separator: " → "))
+                .font(.footnote).textSelection(.enabled)
+            HStack {
+                Button("重新测试") {
+                    attempt = UUID()
+                    stopped = false
+                    events = []
+                }
+                if !events.isEmpty {
+                    ShareLink(item: "易盾自检（未申请短信） · " + events.joined(separator: " → ")) {
+                        Text("分享自检结果")
+                    }
+                }
+            }.buttonStyle(.bordered)
+            if stopped {
+                Spacer()
+            } else {
+                CaptchaView(store: store, onReady: {
+                    record("组件初始化完成", id)
+                }, onValidate: { _ in
+                    record("已收到验证结果，未申请短信。自检无法确认服务端是否接受。", id, stop: true)
+                }, onError: { message in
+                    record(message, id)
+                }, progress: { step in
+                    record(step, id)
+                })
+                .id(id)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .padding(.top)
+        .padding(.horizontal, 12)
+        .task(id: id) {
+            do { try await Task.sleep(for: .seconds(90)) } catch { return }
+            if !Task.isCancelled { record("自检超时，未申请短信", id, stop: true) }
+        }
+    }
+
+    private func record(_ step: String, _ id: UUID, stop: Bool = false) {
+        guard id == attempt, !stopped else { return }
+        if events.last != step { events = Array(events.suffix(6)) + [step] }
+        stopped = stop
+    }
+}
+
 struct CaptchaSheet: View {
     @ObservedObject var model: PresenceModel
     @State private var attempt = UUID()
@@ -60,6 +117,7 @@ struct CaptchaView: UIViewRepresentable {
     let onReady: () -> Void
     let onValidate: (String) -> Void
     let onError: (String) -> Void
+    var progress: (String) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -110,13 +168,24 @@ struct CaptchaView: UIViewRepresentable {
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
             guard !finished, message.frameInfo.isMainFrame else { return }
             guard let result = message.body as? [String: String] else { return loadFailed() }
-            if result["state"] == "ready" { parent.onReady(); return }
+            if let state = result["state"] {
+                switch state {
+                case "page": parent.progress("网页已打开")
+                case "script": parent.progress("脚本已加载")
+                case "ready": parent.onReady()
+                case "layout": parent.progress("验证区已占位")
+                default: break
+                }
+                return
+            }
             // The widget can close before the verification result arrives.
             if let reason = result["error"] {
                 switch reason {
                 case "cancel": parent.onError("验证窗口已关闭，尚未收到验证结果。可重新加载验证。")
                 case "verify": parent.onError("验证未通过，未申请短信。请重试。")
                 case "empty": parent.onError("未收到有效验证结果，未申请短信。请重新加载验证。")
+                case "blank": parent.onError("验证区仍为空白，请重新加载。")
+                case "script": parent.onError("易盾脚本未能加载，请检查网络。")
                 case "init": parent.onError("验证组件初始化失败，未申请短信。请重新加载验证。")
                 default: loadFailed()
                 }
@@ -153,13 +222,28 @@ struct CaptchaView: UIViewRepresentable {
     <div id="captcha" style="width:100%;max-width:320px;margin:16px auto"></div>
     <script>
     function report(result) { window.webkit.messageHandlers.captcha.postMessage(result); }
+    report({state: "page"});
+    const box = document.getElementById("captcha");
+    let laidOut = false;
+    function checkLayout() {
+        if (!laidOut && box.clientWidth > 0 && box.clientHeight > 0) {
+            laidOut = true;
+            report({state: "layout"});
+        }
+    }
+    if (typeof ResizeObserver === "function") {
+        const observer = new ResizeObserver(checkLayout);
+        observer.observe(box);
+    }
     function initFailed() { report({error: "init"}); }
-    function loadFailed() { report({error: "load"}); }
+    function loadFailed() { report({error: "script"}); }
     const loader = document.createElement("script");
     loader.src = "https://cstaticdun.126.net/load.min.js";
     loader.onerror = loadFailed;
     loader.onload = function() {
-        try {
+        report({state: "script"});
+        function initialize() {
+          try {
             initNECaptcha({
                 captchaId: "bac27f5655674a3ebf31d61ad02a2a3a",
                 element: "#captcha", mode: "embed", width: document.getElementById("captcha").clientWidth + "px",
@@ -173,8 +257,24 @@ struct CaptchaView: UIViewRepresentable {
                         report({validate: data.validate.trim()});
                     }
                 }
-            }, function() { report({state: "ready"}); }, initFailed);
-        } catch (_) { initFailed(); }
+            }, function() {
+                report({state: "ready"});
+                checkLayout();
+                setTimeout(function() {
+                    checkLayout();
+                    if (!laidOut) report({error: "blank"});
+                }, 5000);
+            }, initFailed);
+          } catch (_) { initFailed(); }
+        }
+        // A sheet can still be animating when WebKit starts JavaScript.
+        let frames = 0;
+        function waitForWidth() {
+            if (box.clientWidth > 0) { initialize(); return; }
+            if (++frames >= 120) { report({error: "blank"}); return; }
+            requestAnimationFrame(waitForWidth);
+        }
+        requestAnimationFrame(waitForWidth);
     };
     document.head.appendChild(loader);
     </script>

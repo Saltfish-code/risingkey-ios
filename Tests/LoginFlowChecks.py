@@ -104,6 +104,15 @@ class LoginFlowChecks(unittest.TestCase):
         self.ordered("downloadKey", "clearKey()", "try await api.downloadKey", "guard let key",
                      "api.session.keyId = id", "handshake = IccdHandshake")
 
+    def test_diagnostic_isolation(self):
+        view = (Path(__file__).resolve().parents[1] / "ios-spike/CaptchaView.swift").read_text()
+        diagnostic = view.split("struct CaptchaDiagnostic: View", 1)[1].split("struct CaptchaSheet:", 1)[0]
+        self.assertIn("onValidate: { _ in", diagnostic)
+        self.assertIn("guard id == attempt, !stopped", diagnostic)
+        self.assertNotRegex(diagnostic, r"PresenceModel|sendCode|sendVCode|RisingKeyAPI|URLSession")
+        self.assertNotRegex(view, r'parent\.(?:progress|onError)\(result')
+        self.assertIn("requestAnimationFrame(waitForWidth)", view)
+
     def test_cleanup(self):
         self.ordered("clearLogin", "countdown?.cancel()", "countdown = nil", "secondsLeft = 0",
                      "clearKey()", "stage = .idle", 'vcode = ""', "api = RisingKeyAPI(")
