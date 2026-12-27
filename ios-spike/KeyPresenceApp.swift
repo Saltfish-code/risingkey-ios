@@ -858,6 +858,12 @@ final class PresenceModel: ObservableObject {
         let r = try await api.whiteBoxInit()
         guard acceptsSession(r) else { return }
         append("whiteBoxInitalize HTTP \(r.status)")
+        recordLogin("白盒初始化 HTTP \(r.status)")
+        let wbShape = LoginReply.shape(r.body)
+        recordLogin("白盒响应键 " + wbShape)
+        if let hint = LoginReply.localSMSExplanation(r.body) {
+            recordLogin("白盒提示 " + hint)
+        }
         if let obj = try? JSONSerialization.jsonObject(with: Data(r.body.utf8)) as? [String: Any] {
             var whiteData: [String: Any]? = obj["data"] as? [String: Any]
             if whiteData == nil, let s = obj["data"] as? String,
@@ -867,8 +873,11 @@ final class PresenceModel: ObservableObject {
             if let d = whiteData {
                 let sym = d["symList"] as? [[String: String]] ?? []
                 let asym = d["asymList"] as? [[String: String]] ?? []
+                let symCount = (d["symList"] as? [Any])?.count ?? sym.count
+                let asymCount = (d["asymList"] as? [Any])?.count ?? asym.count
                 let ok = whitebox.setWhiteBoxInfo(symList: sym, asymList: asym)
                 append("WhiteResponse: sym=\(sym.count) asym=\(asym.count) 白盒层就绪=\(ok)")
+                recordLogin("白盒材料 sym=\(symCount) asym=\(asymCount)")
             } else {
                 append("初始化响应缺少可解析的数据")
             }
