@@ -131,18 +131,29 @@ struct LoginReply {
             obj.keys.sorted().prefix(12).joined(separator: ",")
         }
         var out = "根[" + keys(root) + "]"
-        if let d = root["data"] as? [String: Any] {
-            out += " data[" + keys(d) + "]"
-        } else if let arr = root["data"] as? [Any] {
+        let d = root["data"]
+        if let obj = d as? [String: Any] {
+            out += " data[" + keys(obj) + "]"
+        } else if let arr = d as? [Any] {
             out += " data[arr\(arr.count)]"
             if let first = arr.first as? [String: Any] { out += "[" + keys(first) + "]" }
-        } else if let s = root["data"] as? String {
+            if let first = arr.first as? String, let obj = try? JSONSerialization.jsonObject(with: Data(first.utf8)) as? [String: Any] {
+                out += "[" + keys(obj) + "]"
+            }
+        } else if let s = d as? String {
             if let obj = try? JSONSerialization.jsonObject(with: Data(s.utf8)) as? [String: Any] {
                 out += " dataStr[" + keys(obj) + "]"
             } else {
                 out += " dataStr(len \(s.count))"
             }
+        } else if d == nil || d is NSNull {
+            out += " data=null"
+        } else {
+            out += " data<其他类型>"
         }
+        if let code = root["code"] as? NSNumber { out += " code=\(code.stringValue)" }
+        if let code = root["code"] as? String, code.count <= 12 { out += " code=\(code)" }
+        if let extra = root["extraData"] as? [String: Any] { out += " extra[" + keys(extra) + "]" }
         return out
     }
 

@@ -887,8 +887,12 @@ final class PresenceModel: ObservableObject {
         guard session === api else { return }
         guard acceptsSession(r) else { return }
         append("queryKey HTTP \(r.status)")
+        recordLogin("查询钥匙 HTTP \(r.status)")
         let queryShape = LoginReply.shape(r.body)
         recordLogin("查询钥匙响应键 " + queryShape)
+        if let hint = LoginReply.localSMSExplanation(r.body) {
+            recordLogin("查询钥匙提示 " + hint)
+        }
         guard let id = r.reply?.string("keyId") ?? LoginReply.findString("keyId", in: r.body) else {
             codeStatus = LoginStep.queryKey.guidance
             return
