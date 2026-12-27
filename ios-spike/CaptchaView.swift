@@ -181,19 +181,21 @@ struct CaptchaView: UIViewRepresentable {
                 case "script": parent.progress("脚本已加载")
                 case "ready": parent.onReady()
                 case "layout": parent.progress("验证区已占位")
+                case "challenge": parent.progress("验证挑战已弹出")
                 default: break
                 }
                 return
             }
             // The widget can close before the verification result arrives.
             if let reason = result["error"] {
+                let suffix = detailSuffix(result)
                 switch reason {
-                case "cancel": parent.onError("验证窗口已关闭，尚未收到验证结果。可重新加载验证。")
-                case "verify": parent.onError("验证未通过，未申请短信。请重试。")
-                case "empty": parent.onError("未收到有效验证结果，未申请短信。请重新加载验证。")
-                case "blank": parent.onError("验证区仍为空白，请重新加载。")
-                case "script": parent.onError("易盾脚本未能加载，请检查网络。")
-                case "init": parent.onError("验证组件初始化失败，未申请短信。请重新加载验证。")
+                case "cancel": parent.onError("验证窗口已关闭，尚未收到验证结果。可重新加载验证。" + suffix)
+                case "verify": parent.onError("验证未通过，未申请短信。请重试。" + suffix)
+                case "empty": parent.onError("未收到有效验证结果，未申请短信。请重新加载验证。" + suffix)
+                case "blank": parent.onError("验证区仍为空白，请重新加载。" + suffix)
+                case "script": parent.onError("易盾脚本未能加载，请检查网络。" + suffix)
+                case "init": parent.onError("验证组件初始化失败，未申请短信。请重新加载验证。" + suffix)
                 default: loadFailed()
                 }
                 return
@@ -206,6 +208,14 @@ struct CaptchaView: UIViewRepresentable {
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
             loadFailed()
+        }
+
+        private func detailSuffix(_ result: [String: String]) -> String {
+            guard let raw = result["detail"]?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: "\n", with: " "),
+                  !raw.isEmpty else { return "" }
+            return "（" + String(raw.prefix(160)) + "）"
         }
 
         private func loadFailed() {
@@ -225,65 +235,112 @@ struct CaptchaView: UIViewRepresentable {
 
     private static let html = """
     <!doctype html>
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <div id="captcha" style="width:100%;max-width:320px;margin:16px auto"></div>
-    <script>
-    function report(result) { window.webkit.messageHandlers.captcha.postMessage(result); }
-    report({state: "page"});
-    const box = document.getElementById("captcha");
-    let laidOut = false;
-    function checkLayout() {
-        if (!laidOut && box.clientWidth > 0 && box.clientHeight > 0) {
-            laidOut = true;
-            report({state: "layout"});
+    <html>
+    <head>
+      <meta charset="utf-8" />
+      <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+      <style>
+        html, body {
+          margin: 0;
+          padding: 0;
+          width: 100%;
+          height: 100%;
+          background: #141B29;
+          color: #E2E8F0;
+          font-family: sans-serif;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: center;
         }
-    }
-    if (typeof ResizeObserver === "function") {
-        const observer = new ResizeObserver(checkLayout);
-        observer.observe(box);
-    }
-    function initFailed() { report({error: "init"}); }
-    function loadFailed() { report({error: "script"}); }
-    const loader = document.createElement("script");
-    loader.src = "https://cstaticdun.126.net/load.min.js";
-    loader.onerror = loadFailed;
-    loader.onload = function() {
-        report({state: "script"});
-        function initialize() {
-          try {
-            initNECaptcha({
-                captchaId: "bac27f5655674a3ebf31d61ad02a2a3a",
-                element: "#captcha", mode: "embed", width: document.getElementById("captcha").clientWidth + "px",
-                onClose: function() { report({error: "cancel"}); },
-                onVerify: function(err, data) {
-                    if (err) {
-                        report({error: "verify"});
-                    } else if (!data || typeof data.validate !== "string" || !data.validate.trim()) {
-                        report({error: "empty"});
-                    } else {
-                        report({validate: data.validate.trim()});
-                    }
-                }
-            }, function() {
-                report({state: "ready"});
-                checkLayout();
-                setTimeout(function() {
-                    checkLayout();
-                    if (!laidOut) report({error: "blank"});
-                }, 5000);
-            }, initFailed);
-          } catch (_) { initFailed(); }
+        #captcha { width: 100%; }
+        #verifyBtn {
+          background: #38BDF8;
+          color: #0B1120;
+          border: none;
+          border-radius: 12px;
+          padding: 12px 28px;
+          margin-top: 12px;
+          font-size: 15px;
+          font-weight: 600;
         }
-        // A sheet can still be animating when WebKit starts JavaScript.
-        let frames = 0;
-        function waitForWidth() {
-            if (box.clientWidth > 0) { initialize(); return; }
-            if (++frames >= 120) { report({error: "blank"}); return; }
-            requestAnimationFrame(waitForWidth);
+      </style>
+      <script src="https://cstaticdun.126.net/load.min.js"></script>
+    </head>
+    <body>
+      <div id="captcha"></div>
+      <button id="verifyBtn" style="display:none;">点击开始验证</button>
+      <script>
+      function report(result) { window.webkit.messageHandlers.captcha.postMessage(result); }
+      report({state: "page"});
+      var captchaIns = null;
+      var challengeNotified = false;
+      var triggered = false;
+      var btn = document.getElementById("verifyBtn");
+      function checkChallengeVisible() {
+        if (challengeNotified) return;
+        var el = document.querySelector('.yidun_modal, .yidun_popup--show, .yidun_panel');
+        if (el) {
+          var style = window.getComputedStyle(el);
+          if (style.display !== 'none' && style.visibility !== 'hidden' && el.offsetHeight > 40) {
+            challengeNotified = true;
+            report({state: "challenge"});
+          }
         }
-        requestAnimationFrame(waitForWidth);
-    };
-    document.head.appendChild(loader);
-    </script>
+      }
+      function describeError(err) {
+        if (!err) return '未知错误';
+        if (typeof err === 'string') return err;
+        if (err.code) return 'code=' + err.code + ' ' + (err.message || '');
+        try { return JSON.stringify(err); } catch (_) { return '未知错误'; }
+      }
+      function startCaptcha() {
+        if (typeof initNECaptcha !== 'function') {
+          report({error: "script"});
+          return;
+        }
+        setInterval(checkChallengeVisible, 180);
+        initNECaptcha({
+          captchaId: "bac27f5655674a3ebf31d61ad02a2a3a",
+          element: "#captcha",
+          mode: "bind",
+          width: "300px",
+          protocol: "https",
+          onReady: function(instance) {
+            report({state: "ready"});
+          },
+          onVerify: function(err, data) {
+            if (err) {
+              challengeNotified = true;
+              report({error: "verify", detail: describeError(err)});
+              return;
+            }
+            if (!data || typeof data.validate !== "string" || !data.validate.trim()) {
+              report({error: "empty"});
+              return;
+            }
+            report({validate: data.validate.trim()});
+          }
+        }, function(instance) {
+          captchaIns = instance;
+          btn.style.display = "inline-block";
+          btn.onclick = function() { if (captchaIns) captchaIns.verify(); };
+          report({state: "layout"});
+          if (!triggered) {
+            triggered = true;
+            instance.verify();
+          }
+        }, function(err) {
+          report({error: "init", detail: describeError(err)});
+        });
+      }
+      if (document.readyState === "complete") {
+        startCaptcha();
+      } else {
+        window.onload = startCaptcha;
+      }
+      </script>
+    </body>
+    </html>
     """
 }
