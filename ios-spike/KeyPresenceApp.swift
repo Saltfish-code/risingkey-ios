@@ -861,7 +861,7 @@ final class PresenceModel: ObservableObject {
         recordLogin("白盒初始化 HTTP \(r.status)")
         let wbShape = LoginReply.shape(r.body)
         recordLogin("白盒响应键 " + wbShape)
-        if let hint = LoginReply.localSMSExplanation(r.body) {
+        if let hint = LoginReply.hint(r.body) ?? LoginReply.localSMSExplanation(r.body) {
             recordLogin("白盒提示 " + hint)
         }
         if let obj = try? JSONSerialization.jsonObject(with: Data(r.body.utf8)) as? [String: Any] {
@@ -900,7 +900,7 @@ final class PresenceModel: ObservableObject {
         recordLogin("查询钥匙 HTTP \(r.status)")
         let queryShape = LoginReply.shape(r.body)
         recordLogin("查询钥匙响应键 " + queryShape)
-        if let hint = LoginReply.localSMSExplanation(r.body) {
+        if let hint = LoginReply.hint(r.body) ?? LoginReply.localSMSExplanation(r.body) {
             recordLogin("查询钥匙提示 " + hint)
         }
         guard let id = r.reply?.string("keyId") ?? LoginReply.findString("keyId", in: r.body) else {

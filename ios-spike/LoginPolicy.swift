@@ -122,6 +122,26 @@ struct LoginReply {
     private static let smsMessageKeys = ["msg","message","desc","err_msg","err_message","errMsg","errMessage","errorMsg","respMsg","errorMessage","err_desc","error_description","errorDesc","errDesc","description","sub_msg","subMsg","detail","reason","tips","hint","returnMsg","resultMsg","rspMsg","resp_msg","error_msg"]
 
     // Local display only. Reject identifiers, links, numbers and mixed payloads.
+    // Server message with long identifiers masked, for local diagnostics only.
+    static func hint(_ body: String) -> String? {
+        guard let root = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any] else { return nil }
+        if let err = root["err_resp"] as? [String: Any], let msg = err["msg"] as? String, !msg.isEmpty {
+            return maskMessage(msg)
+        }
+        for key in ["message", "msg", "errMsg"] {
+            if let raw = root[key] as? String, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return maskMessage(raw)
+            }
+        }
+        return nil
+    }
+
+    private static func maskMessage(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let masked = trimmed.replacingOccurrences(of: #"[A-Za-z0-9]{6,}"#, with: "*", options: .regularExpression)
+        return String(masked.prefix(60))
+    }
+
     // Diagnostics: key names only, never values.
     static func shape(_ body: String) -> String {
         guard let root = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any] else {
