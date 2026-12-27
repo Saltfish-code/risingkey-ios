@@ -136,6 +136,12 @@ struct AdvancedView: View {
                     .secondaryAction()
                     .accessibilityHint("先完成安全验证，再发送短信")
                     .disabled(model.busy || model.secondsLeft > 0 || model.stage == .ready || model.stage == .awaitingExchange)
+                    if model.stage == .idle {
+                        Button("已有短信验证码，直接登录") { model.beginManualCode() }
+                            .secondaryAction()
+                            .disabled(model.busy || model.showCaptcha)
+                            .accessibilityHint("使用官方 App 发到手机的验证码")
+                    }
                 }
                 .sheet(isPresented: Binding(
                     get: { model.showCaptcha },
@@ -655,6 +661,18 @@ final class PresenceModel: ObservableObject {
         loginEvents = []
         recordLogin("开始易盾验证")
         verification.begin()
+    }
+
+    // Use an SMS code requested outside this app (e.g. the official client).
+    func beginManualCode() {
+        guard !busy, stage == .idle else { return }
+        phone = phone.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard LoginStage.validPhone(phone) else {
+            return codeError("请输入正确的 11 位手机号")
+        }
+        codeStatus = "请输入官方 App 发到该手机号的验证码"
+        recordLogin("手动进入短信登录")
+        stage = .codeSent
     }
 
     func cancelCaptcha() {
