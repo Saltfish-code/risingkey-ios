@@ -74,7 +74,44 @@ struct LoginReply {
         string("userId") ?? string("userId", in: loginData)
     }
 
-    // Report only fixed categories. Never display server text or credentials.
+    // Allow only short machine codes from named error fields, never raw server prose.
+    private static func smsError(_ root: [String: Any]) -> String? {
+        let nested = root["err_resp"] as? [String: Any]
+        guard nested != nil || root["err_code"] != nil || root["errCode"] != nil else { return nil }
+        let fields = [nested ?? [:], root]
+        var safeCode: String?
+        var messages: [String] = []
+        for item in fields {
+            for key in ["err_code", "errCode", "errorCode", "code", "resultCode", "respCode"] {
+                guard safeCode == nil, let raw = item[key] else { continue }
+                let code: String
+                if let s = raw as? String { code = s.trimmingCharacters(in: .whitespacesAndNewlines) }
+                else if let n = raw as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() { code = n.stringValue }
+                else { continue }
+                if code.range(of: #"^(?:-?[0-9]{1,9}|[A-Za-z]{1,5}[-_]?[0-9]{1,8})$"#, options: .regularExpression) != nil {
+                    safeCode = code
+                }
+            }
+            for key in ["msg","message","desc","err_msg","err_message","errMsg","errMessage","errorMsg","respMsg"] {
+                if let message = item[key] as? String { messages.append(message.lowercased()) }
+            }
+        }
+        if nested == nil && ["0","00","0000","000000","200"].contains(safeCode ?? "") { return nil }
+        let groups: [(String,[String])] = [
+            ("请求频率或次数", ["频繁","次数","上限","限流","too many","rate limit"]),
+            ("图形验证", ["易盾","图形","滑块","人机","captcha"]),
+            ("手机号格式", ["手机号格式","手机号码格式","手机号码不正确","invalid phone"]),
+            ("请求签名", ["签名","验签","signature"]),
+            ("请求时间", ["时间戳","timestamp"]),
+            ("请求参数", ["参数","parameter"]),
+            ("身份或权限", ["权限","授权","认证","unauthorized"]),
+            ("系统繁忙", ["繁忙","稍后再试","系统异常"])
+        ]
+        let combined = messages.joined(separator: " ")
+        let hint = groups.first { group in group.1.contains { combined.contains($0) } }?.0
+        let codeText = safeCode.map { "错误码 " + $0 } ?? "无可显示错误码"
+        return "业务错误 · \(codeText) · " + (hint.map { "提示涉及" + $0 } ?? "原因未识别")
+    }
     static func smsOutcome(status: Int, body: String) -> String {
         let prefix = "HTTP \(status) · "
         guard (200..<300).contains(status) else {
@@ -87,8 +124,9 @@ struct LoginReply {
         }
         guard let root = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any]
         else { return prefix + "响应格式无法识别" }
-        guard let reply = LoginReply(status: status, body: body) else {
-            if root["err_resp"] is [String: Any] { return prefix + "收到业务错误响应" }
+        let parsed = LoginReply(status: status, body: body)
+        if parsed?.sent != true, let problem = smsError(root) { return prefix + problem }
+        guard let reply = parsed else {
             return prefix + (root["data"] == nil ? "缺少 data" : "无法解析 data")
         }
         if reply.sent { return prefix + "服务端已确认发送" }

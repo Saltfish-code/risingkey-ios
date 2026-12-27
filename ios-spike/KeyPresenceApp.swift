@@ -168,6 +168,12 @@ struct AdvancedView: View {
                 if !model.codeStatus.isEmpty {
                     Text(model.codeStatus).font(.callout).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
                 }
+                if !model.smsSummary.isEmpty {
+                    ShareLink(item: model.smsSummary) {
+                        Label("分享脱敏诊断", systemImage: "square.and.arrow.up")
+                    }
+                    Text("仅分享请求状态、可显示的错误码和提示类别。").font(.footnote)
+                }
                 Text("短信验证码").font(Design.headline).accessibilityHidden(true)
                 SecureField("短信验证码", text: $model.vcode)
                     .accessibilityLabel("短信验证码")
@@ -226,6 +232,7 @@ struct AdvancedView: View {
 @MainActor
 final class PresenceModel: ObservableObject {
     let hasOwnerService = OwnerAccess().stage != .unavailable
+    @Published var smsSummary = ""
     @Published var showCaptcha = false
     @Published var secondsLeft = 0
     @Published var codeStatus = ""
@@ -574,6 +581,7 @@ final class PresenceModel: ObservableObject {
     private var countdown: Task<Void, Never>?
 
     private func clearLogin() {
+        smsSummary = ""
         showCaptcha = false
         countdown?.cancel()
         countdown = nil
@@ -613,6 +621,7 @@ final class PresenceModel: ObservableObject {
     // MARK: - 接口步骤
 
     func requestCaptcha() {
+        smsSummary = ""
         phone = phone.trimmingCharacters(in: .whitespacesAndNewlines)
         guard LoginStage.validPhone(phone) else {
             return codeError("请输入正确的 11 位手机号")
@@ -662,6 +671,7 @@ final class PresenceModel: ObservableObject {
     }
 
     private func unconfirmedSend(_ detail: String) {
+        smsSummary = "短信申请 · 已收到易盾回调 · " + detail
         startCountdown()
         codeError("已收到易盾验证结果。\n\(detail)\n" + LoginStep.send.guidance)
     }

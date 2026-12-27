@@ -249,3 +249,19 @@ do {
     }
     print("SMS status checks passed")
 }
+
+do {
+    let cases = [
+        (#"{"err_resp":{"code":-42,"msg":"图形验证码错误 private"}}"#, "错误码 -42 · 提示涉及图形验证"),
+        (#"{"data":{"isSend":false},"err_resp":{"code":"E_504","desc":"操作频繁"}}"#, "错误码 E_504 · 提示涉及请求频率"),
+        (#"{"err_resp":{"code":"12345678901","msg":"private"}}"#, "无可显示错误码"),
+        (#"{"err_resp":{"code":true,"message":"private"}}"#, "原因未识别"),
+        (#"{"err_resp":{"code":"private"},"err_code":"500","err_msg":"请求参数错误"}"#, "错误码 500 · 提示涉及请求参数"),
+        (#"{"data":{"isSend":false},"err_code":0}"#, "服务端返回未发送")
+    ]
+    for (body, expected) in cases {
+        let summary = LoginReply.smsOutcome(status: 200, body: body)
+        precondition(summary.contains(expected) && !summary.contains("private") && !summary.contains("12345678901"))
+    }
+    print("SMS redaction checks passed")
+}
