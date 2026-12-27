@@ -43,7 +43,7 @@ class LoginFlowChecks(unittest.TestCase):
             literal = re.match(r'"([^"]*)"\)', argument)
             self.assertIsNotNone(literal)
             for expression in re.findall(r"\\\(([^)]*)\)", literal.group(1)):
-                self.assertTrue(expression in ("response.status", "sent", "r.status", "swap.status", "keyId4", "ksLen", "krLen"))
+                self.assertTrue(expression in ("response.status", "sent", "r.status", "swap.status", "code"))
 
     def test_logout_and_reset(self):
         self.ordered("cancelLogin", "guard !busy else { return }", "clearLogin()")
@@ -101,7 +101,7 @@ class LoginFlowChecks(unittest.TestCase):
                            ("queryKey", "queryKey"), ("downloadKey", "downloadKey")]:
             self.ordered(name, "activeStep = ." + step, "try await api.", "guard session === api",
                          "LoginStep." + step + ".guidance")
-        self.ordered("downloadKey", "clearKey()", "try await api.downloadKey", "guard let key",
+        self.ordered("downloadKey", "clearHandshake()", "try await api.downloadKey", "guard let key",
                      "api.session.keyId = id", "handshake = IccdHandshake")
 
     def test_diagnostic_isolation(self):

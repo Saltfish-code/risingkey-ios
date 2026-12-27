@@ -274,7 +274,7 @@ final class PresenceModel: ObservableObject {
     }
 
     var fullLog: String {
-        logs.reversed().joined(separator: "\n")
+        logs.reversed().filter { !FieldReport.isSensitive($0) }.joined(separator: "\n")
     }
 
     func recordLogin(_ summary: String) {
@@ -314,6 +314,13 @@ final class PresenceModel: ObservableObject {
     var hasKeyID: Bool {
         stage == .ready && !api.session.keyId.isEmpty && api.session.vin == normalizedVIN
     }
+    var searchText: String {
+        if conflict { return "标识冲突，暂停判断" }
+        if targetFresh { return stateText }
+        if everSawTarget { return "信号已过期（超过 15 秒未收到目标广播）" }
+        if running { return suffix.isEmpty ? "浏览附近广播，点选本车" : "正在搜索车辆广播…" }
+        return "未在扫描"
+    }
     @Published var suffix = ""
     @Published var candidates: [String: Int] = [:]
     @Published var running = false
@@ -346,6 +353,9 @@ final class PresenceModel: ObservableObject {
     @Published private(set) var armed = false
     @Published private(set) var handshakeLoaded = false
     @Published private(set) var authDone = false
+    @Published private(set) var linkUp = false
+    @Published private(set) var targetFresh = false
+    @Published private(set) var everSawTarget = false
     @Published private(set) var conflict = false
     @Published var resumeScan = false {
         didSet { remember() }
@@ -502,7 +512,7 @@ final class PresenceModel: ObservableObject {
         if let band { lines.append(band.summary) }
         lines += events
         if !track.isEmpty { lines.append("秒/前后台/信号 " + track.joined(separator: " ")) }
-        return (lines + Array(logs.reversed())).joined(separator: "\n")
+        return (lines + logs.reversed().filter { !FieldReport.isSensitive($0) }).joined(separator: "\n")
     }
 
     private func archive() {
@@ -600,6 +610,13 @@ final class PresenceModel: ObservableObject {
         } else {
             api = restored
         }
+        if let stored = UserDefaults.standard.stringArray(forKey: "fieldReports") {
+            let cleaned = stored.map { FieldReport.scrub($0) }
+            if cleaned != stored {
+                history = cleaned
+                UserDefaults.standard.set(cleaned, forKey: "fieldReports")
+            }
+        }
     }
     private let whitebox = PlaceholderWhitebox()
     private let keySession = KeySession()
@@ -610,8 +627,9 @@ final class PresenceModel: ObservableObject {
     private var activity: Activity<KeyPresenceAttributes>?
 
     func append(_ line: String) {
+        guard !FieldReport.isSensitive(line) else { return }
         logs.insert("\(Date().formatted(date: .omitted, time: .standard)) \(line)", at: 0)
-        if logs.count > 300 { logs.removeLast() }
+        if logs.count > 1000 { logs.removeLast() }
     }
 
     private var activeStep: LoginStep?
@@ -668,6 +686,12 @@ final class PresenceModel: ObservableObject {
         clearKey()
         stage = .idle
         vcode = ""
+        vehicleChoices = []
+        vin = ""
+        authDone = false
+        linkUp = false
+        targetFresh = false
+        everSawTarget = false
         api = RisingKeyAPI(deviceId: Self.deviceID())
         SessionVault.clear()
     }
@@ -829,9 +853,15 @@ final class PresenceModel: ObservableObject {
         codeStatus = "正在交换凭证…"
         try await exchange()
         if stage == .ready {
-            try? await fetchVehicles()
+            do { try await fetchVehicles() } catch {
+                let code = (error as NSError).code
+                append("获取车辆失败 错误码 \(code)")
+            }
             if normalizedVIN.count == 17 {
-                try? await queryKey()
+                do { try await queryKey() } catch {
+                    let code = (error as NSError).code
+                    append("查询钥匙失败 错误码 \(code)")
+                }
             }
         }
     }
@@ -906,9 +936,9 @@ final class PresenceModel: ObservableObject {
 
     func queryKey() async throws {
         guard stage == .ready else { return append("请先完成登录和凭证交换") }
-        clearKey()
         vin = normalizedVIN
         guard vin.count == 17 else { return append("请输入 17 位 VIN") }
+        clearKey()
         api.session.vin = vin
         codeStatus = "正在查询钥匙…"
         activeStep = .queryKey
@@ -935,7 +965,7 @@ final class PresenceModel: ObservableObject {
     func downloadKey() async throws {
         guard hasKeyID else { return append("请先查询钥匙拿到 keyId") }
         let id = api.session.keyId
-        clearKey()
+        clearHandshake()
         codeStatus = "正在下载钥匙…"
         activeStep = .downloadKey
         let session = api
@@ -958,11 +988,7 @@ final class PresenceModel: ObservableObject {
         handshake = IccdHandshake(ksHex: key.ks, keyId: id, krHex: key.krHex)
         handshakeLoaded = true
         authDone = false
-        // 只记长度与尾号，不把密钥材料写进日志。
-        let keyId4 = String(id.suffix(4))
-        let ksLen = key.ks.count
-        let krLen = key.krHex.count
-        append("钥匙已载入 keyId尾4=\(keyId4) ksLen=\(ksLen) krHexLen=\(krLen)")
+        append("钥匙已载入")
         codeStatus = "已载入钥匙数据，尚未验证车辆连接或蓝牙认证。"
     }
 
@@ -981,6 +1007,7 @@ final class PresenceModel: ObservableObject {
     func disconnect() {
         cancelProbe()
         manual = false
+        authDone = false
         iccd?.disconnect()
         append("已取消连接")
     }
@@ -991,6 +1018,7 @@ final class PresenceModel: ObservableObject {
             return
         }
         manual = true
+        authDone = false
         iccd?.connect(to: p)
     }
 
@@ -1003,14 +1031,14 @@ final class PresenceModel: ObservableObject {
     }
 
     func sendRkeChallenge() {
-        guard let iccd, let vrnd = handshake?.vrnd else {
+        guard linkUp, authDone, let iccd, let vrnd = handshake?.vrnd else {
             return append("请先连接并完成蓝牙认证")
         }
         iccd.startRKE(nil, authenticationRandom: vrnd)
     }
 
     func sendRKE(_ action: IccdCommands.RKEAction) {
-        guard let iccd, let vrnd = handshake?.vrnd else {
+        guard linkUp, authDone, let iccd, let vrnd = handshake?.vrnd else {
             return append("请先连接并完成蓝牙认证")
         }
         iccd.startRKE(action, authenticationRandom: vrnd)
@@ -1026,6 +1054,9 @@ final class PresenceModel: ObservableObject {
             append("本轮目标广播 \(hits) 次，附近名称 \(candidates.count) 个")
             cancelSample()
             expiry?.cancel()
+            authDone = false
+            linkUp = false
+            targetFresh = false
             iccd?.disconnect()
             scanner?.stop()
             targetPeripheral = nil
@@ -1040,9 +1071,12 @@ final class PresenceModel: ObservableObject {
                 return append("请输入 12 位英文、数字或可见 ASCII 字符，或留空浏览")
             }
             if hasSnapshot || !results.isEmpty {
-                logs.removeAll()
                 results.removeAll()
             }
+            authDone = false
+            linkUp = false
+            targetFresh = false
+            everSawTarget = false
             observed = nil
             conflict = false
             band = nil
@@ -1074,12 +1108,14 @@ final class PresenceModel: ObservableObject {
             if iccd == nil {
                 iccd = IccdBleClient(onLog: { [weak self] line in self?.append(line) })
                 iccd?.keyProvider = keySession
+                iccd?.onLinkChange = { [weak self] up in
+                    guard let self else { return }
+                    self.linkUp = up
+                    if !up { self.authDone = false }
+                }
                 iccd?.onFrame = { [weak self] flags, seq, payload in
                     guard let self = self else { return }
                     self.append("收到 ICCE 帧 flags=0x\(String(flags, radix: 16)) seq=\(seq) 字节数=\(payload.count)")
-                    if payload.count >= 2, payload[0] == 0x01, payload[1] == 0x01 {
-                        self.append("APDU " + payload.hexString)
-                    }
                     guard payload.count >= 2, payload[0] == 0x01, payload[1] == 0x01,
                           let handshake = self.handshake else { return }
                     do {
@@ -1089,8 +1125,6 @@ final class PresenceModel: ObservableObject {
                             self.keySession.k2 = k2
                             self.keySession.iv = iv
                         }
-                        self.append("认证变量 done=\(result.done) vrnd=\(handshake.vrnd?.hexString ?? "-") prnd=\(handshake.prnd?.hexString ?? "-") k2=\(handshake.k2?.hexString ?? "-") cardiv=\(handshake.cardiv?.hexString ?? "-")")
-                        self.append("回发 APDU 前缀 " + String(result.payload.hexString.prefix(24)) + " 长度 " + String(result.payload.count))
                         try self.iccd?.send(msgId: 0x01, cmdId: 0x01, tlv: result.payload,
                                             encrypted: false, isRequest: false)
                         self.append(result.done ? "本地流程返回，尚未核实车辆授权与车门状态" : "已回发 GetProcessDataResponse（认证 step2）")
@@ -1135,8 +1169,12 @@ final class PresenceModel: ObservableObject {
     private func receive(_ peripheral: CBPeripheral, rssi: Int) {
         guard running else { return }
         guard !conflict else { return }
+        targetFresh = true
+        everSawTarget = true
         if let observed, observed != peripheral.identifier {
             conflict = true
+            targetFresh = false
+            authDone = false
             cancelProbe()
             cancelSample()
             clearRoute()
@@ -1168,6 +1206,8 @@ final class PresenceModel: ObservableObject {
                 if !ScanPolicy.fresh(Date().timeIntervalSince(self.lastSeen)) {
                     self.targetPeripheral = nil
                     self.clearRoute()
+                    self.targetFresh = false
+                    self.authDone = false
                     self.updateLiveActivity("15 秒未收到目标广播", force: true)
                     return
                 }
@@ -1221,7 +1261,7 @@ struct UnlockGuideView: View {
                         .disabled(!model.hasKeyID || model.busy)
                 }
                 Divider()
-                step(2, "扫描并选中车辆", ok: model.running && !model.suffix.isEmpty, text: model.stateText)
+                step(2, "扫描并选中车辆", ok: model.targetFresh && !model.conflict, text: model.searchText)
                 if model.running {
                     Button("停止扫描") { model.toggle() }
                 } else {
@@ -1240,18 +1280,18 @@ struct UnlockGuideView: View {
                     }
                 }
                 Divider()
-                step(3, "连接并完成蓝牙认证", ok: model.authDone,
-                     text: model.authDone ? "认证流程返回完成，是否解锁以车门动作为准。" : "目标锁定后点「连接 ICCE」，等日志出现认证 step2。")
+                step(3, "连接并完成蓝牙认证", ok: model.linkUp && model.authDone,
+                     text: model.linkUp ? (model.authDone ? "本地认证响应已发送（车辆未确认）；可尝试上锁/解锁。" : "已连接，等待车端认证帧…") : "未连接：锁定车辆后点「连接 ICCE」。")
                 Button("连接 ICCE") { model.connectIccd() }
-                    .disabled(!model.running || model.authDone || model.armed || model.probing)
+                    .disabled(!model.running || model.linkUp || model.armed || model.probing)
                 Divider()
-                step(4, "RKE 挑战 → 解锁 / 上锁", ok: false, text: "认证完成后先点「RKE 挑战」，再点解锁或上锁，观察车门。实体钥匙请放远或用屏蔽袋。")
+                step(4, "RKE 挑战 → 解锁 / 上锁", ok: false, text: "本地认证响应发出后再点「上锁」或「解锁」，观察车门。实体钥匙请放远或用屏蔽袋。")
                 HStack {
                     Button("RKE 挑战") { model.sendRkeChallenge() }
                     Button("解锁") { model.sendRKE(.unlock) }
                     Button("上锁") { model.sendRKE(.lock) }
                 }
-                .disabled(!model.authDone || model.armed || model.probing)
+                .disabled(!(model.linkUp && model.authDone) || model.armed || model.probing)
                 Divider()
                 Text("最近日志").font(.headline)
                 ForEach(Array(model.logs.prefix(8).enumerated()), id: \.offset) { _, line in
