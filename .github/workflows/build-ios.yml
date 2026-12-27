@@ -11,6 +11,7 @@ permissions:
 
 jobs:
   build:
+    if: github.repository == 'Saltfish-code/risingkey-ios' && github.ref == 'refs/heads/main'
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -25,6 +26,16 @@ jobs:
 
       - name: Install XcodeGen
         run: HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+
+      - name: Generate NativeConfig
+        env:
+          RK_CAPI_APP_KEY: ${{ secrets.RK_CAPI_APP_KEY }}
+          RK_CAPI_HMAC_KEY: ${{ secrets.RK_CAPI_HMAC_KEY }}
+          RK_CAPI_AES_KEY: ${{ secrets.RK_CAPI_AES_KEY }}
+          RK_AUTHOR_SECRET: ${{ secrets.RK_AUTHOR_SECRET }}
+        run: |
+          set +x
+          python3 Scripts/GenerateNativeConfig.py
 
       - name: Generate Xcode project
         run: xcodegen generate
@@ -42,7 +53,11 @@ jobs:
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" 2>&1 | tee build.log
+            CODE_SIGN_IDENTITY="" 2>&1 | sed -E '/NativeConfig[.]generated[.]swift|\\u[{]/d' | tee build.log
+
+      - name: Remove generated configuration
+        if: always()
+        run: rm -f ios-spike/NativeConfig.generated.swift
 
       - name: Report build errors
         if: failure()
@@ -52,7 +67,12 @@ jobs:
           {
             echo "## iOS build failed (run $GITHUB_RUN_ID)"
             echo '```'
-            grep -n -E "error:|❌|FAILED|BUILD FAILED|does not|Cannot|missing" build.log | tail -n 60
+            if [[ -f build.log ]]; then
+              diagnostics=$(grep -nE 'error:|Precondition failed' build.log | tail -n 60 || true)
+              echo "${diagnostics:-No compiler diagnostics}"
+            else
+              echo "No build log"
+            fi
             echo '```'
           } > report.md
           gh issue create --title "iOS build errors (run $GITHUB_RUN_ID)" --body-file report.md || true

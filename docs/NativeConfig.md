@@ -1,6 +1,15 @@
-# NativeConfig credential decision
+# NativeConfig build setup
 
-**Recommendation.** Keep the active protocol values unchanged for the limited testing of 0.15 (build 19). Limit source and IPA access to trusted testers. Before wider distribution, confirm ownership and revocation options with the service operator. Treat any value shipped to a client as recoverable.
+For local builds create an ignored `.local/NativeConfig.json` object with
+nonempty string entries named `RK_CAPI_APP_KEY`, `RK_CAPI_HMAC_KEY`,
+`RK_CAPI_AES_KEY` and `RK_AUTHOR_SECRET`. Missing entries default to empty
+and stop generation. Run `python3 Scripts/GenerateNativeConfig.py` before
+`xcodegen generate` and repeat after changing credentials. Keep both the
+JSON and generated Swift file private. CI uses only environment variables
+from GitHub Actions secrets on main.
+
+Injection leaves earlier commits and IPA exposure intact. The old
+`reverse/nkcore_config.txt` dump is now ignored.
 
 ## What depends on these values
 
@@ -10,7 +19,7 @@
 
 The slider and SMS request are implemented. SMS delivery, login, token exchange and vehicle listing still require live verification. Login does not grant vehicle control.
 
-## Exposure and options
+## Exposure and historical options
 
 A private repository limits readership. Anyone with source access, a clone or access to a checkout on a runner can still copy literals. Old revisions and downloaded artifacts can outlive changes to access or retention. The local workflow requests 30 days of IPA retention. Actual artifact availability and repository visibility are unverified. An unsigned IPA can be unpacked without installing it. Used constants may be recovered from the executable or at runtime. Signing does not provide secrecy. See [OWASP guidance on embedded keys](https://mas.owasp.org/MASTG-TEST-0214/).
 
