@@ -215,6 +215,10 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
             notifyChar = n
         }
         guard let notify = notifyChar else { return }
+        if !ready, writeChar != nil, notify.isNotifying {
+            ready = true
+            onLog("GATT 就绪，通知已订阅（未认证）")
+        }
         // 先订阅通知（可能触发配对或补全服务），不要求此时已找到写特征。
         if !subscribing {
             subscribing = true
