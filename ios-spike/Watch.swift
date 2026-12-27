@@ -17,11 +17,18 @@ struct Watch {
     private(set) var maxGap: TimeInterval = 0
     private(set) var last: TimeInterval?
     private(set) var lastSignal: Int?
-    private(set) var route = Approach()
+    private(set) var route: Approach
+    private let initialRoute: Approach
+    private let cooldown: TimeInterval
+    private(set) var reminder: UUID?
     private var lastArrival: TimeInterval?
     private var lastDeparture: TimeInterval?
 
-    init(band: SignalBand, now: TimeInterval) {
+    init(band: SignalBand, now: TimeInterval, nearCount: Int = 3, farCount: Int = 4, cooldown: TimeInterval = 30) {
+        let route = Approach(nearCount: nearCount, farCount: farCount)
+        initialRoute = route
+        self.route = route
+        self.cooldown = max(0, cooldown)
         self.band = band
         began = now
     }
@@ -37,7 +44,8 @@ struct Watch {
     }
 
     mutating func clear() {
-        route = Approach()
+        route = initialRoute
+        reminder = nil
         last = nil
         lastSignal = nil
     }
@@ -65,16 +73,26 @@ struct Watch {
         }
         switch event {
         case .arrived:
-            if let t = lastArrival, now - t < 30 { return "冷却内重复靠近，未计入" }
+            if let t = lastArrival, now - t < cooldown { return "冷却内重复靠近，未计入" }
             lastArrival = now
             approaches += 1
+            reminder = UUID()
         case .departed:
-            if let t = lastDeparture, now - t < 30 { return "冷却内重复远离，未计入" }
+            reminder = nil
+            if let t = lastDeparture, now - t < cooldown { return "冷却内重复远离，未计入" }
             lastDeparture = now
             departures += 1
         default: break
         }
         return event.rawValue
+    }
+
+    // A decision can only open the disconnected preview for this specific arrival.
+    mutating func respond(to id: UUID, confirm: Bool, at now: TimeInterval) -> Bool {
+        guard reminder == id else { return false }
+        reminder = nil
+        guard confirm, hold == .normal, route.zone == .near, let last else { return false }
+        return now >= last && now - last < 15
     }
 
     func summary(at now: TimeInterval) -> String {

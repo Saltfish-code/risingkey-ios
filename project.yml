@@ -29,6 +29,8 @@ targets:
           "$TEMP_DIR/RKEChecks"
           xcrun --sdk macosx swiftc -parse-as-library ios-spike/SecondaryKeyGuide.swift Tests/SecondaryKeyGuideChecks.swift -o "$TEMP_DIR/SecondaryKeyGuideChecks"
           "$TEMP_DIR/SecondaryKeyGuideChecks"
+          xcrun --sdk macosx swiftc -parse-as-library ios-spike/SignalSample.swift ios-spike/Approach.swift ios-spike/Watch.swift Tests/ReminderChecks.swift -o "$TEMP_DIR/ReminderChecks"
+          "$TEMP_DIR/ReminderChecks"
           test -s Tests/LoginChecks.swift
           cat ios-spike/LoginPolicy.swift Tests/LoginChecks.swift | xcrun --sdk macosx swift -
           test -s ios-spike/ScanPolicy.swift

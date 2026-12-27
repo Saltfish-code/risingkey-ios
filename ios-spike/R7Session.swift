@@ -396,6 +396,13 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
         }
     }
 
+    func respondToReminder(_ id: UUID, confirm: Bool) -> GarageRoute? {
+        guard engine?.reminder == id else { return nil }
+        let open = engine?.respond(to: id, confirm: confirm && ready && !background, at: now)
+        watch = engine
+        return open == true ? .unlock : nil
+    }
+
     private func healthCheck() {
         guard running, !suspended, engine != nil else { return }
         if manager?.state == .poweredOn, manager?.isScanning == false,

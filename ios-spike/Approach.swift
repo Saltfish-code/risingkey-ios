@@ -31,6 +31,14 @@ struct Approach {
         case near = "首次确认近处", far = "确认远处", arrived = "由远到近", departed = "由近到远"
     }
 
+    private let nearCount: Int
+    private let farCount: Int
+
+    init(nearCount: Int = 3, farCount: Int = 4) {
+        self.nearCount = max(1, nearCount)
+        self.farCount = max(1, farCount)
+    }
+
     private(set) var zone = Zone.unknown
     private var window: [Int] = []
     private var previous: TimeInterval?
@@ -41,7 +49,7 @@ struct Approach {
         guard (-127...20).contains(rssi) else { return nil }
         if let previous {
             let gap = now - previous
-            if gap < 0 || gap >= 15 { self = Approach() }
+            if gap < 0 || gap >= 15 { self = Approach(nearCount: nearCount, farCount: farCount) }
             else if gap < 0.8 { return nil }
             else if gap > 4 { window = []; streak = 0 }
         }
@@ -53,7 +61,7 @@ struct Approach {
         guard next != .unknown, next != zone else { streak = 0; return nil }
         streak = pending == next ? streak + 1 : 1
         pending = next
-        guard streak >= (next == .near ? 3 : 4) else { return nil }
+        guard streak >= (next == .near ? nearCount : farCount) else { return nil }
         let old = zone
         zone = next
         streak = 0

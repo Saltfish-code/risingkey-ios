@@ -71,6 +71,22 @@ struct GarageRoot: View {
                 .navigationTitle("我的")
             }.tabItem { Label("我的", systemImage: "person.fill") }.tag(Tab.account)
         }
+        .safeAreaInset(edge: .top) {
+            if phase == .active, let id = session.watch?.reminder {
+                VStack(spacing: Design.small) {
+                    Text("可能已靠近车辆，请核对目标车。门锁状态未知，车控未接通。")
+                    HStack {
+                        Button("取消") { _ = session.respondToReminder(id, confirm: false) }
+                        Spacer()
+                        Button("确认查看手动解锁") {
+                            if let route = session.respondToReminder(id, confirm: true) {
+                                openPreview(route)
+                            }
+                        }
+                    }.frame(minHeight: Design.target)
+                }.padding().background(Design.panel)
+            }
+        }
         .environment(\.defaultMinListRowHeight, Design.target)
         .onOpenURL { url in
             shortcuts.open(url.absoluteString)
@@ -274,10 +290,14 @@ struct GarageRoot: View {
             showStatus = true
             tab = .home
         } else {
-            preview = route
-            previewID = UUID()
-            tab = .controls
+            openPreview(route)
         }
+    }
+
+    private func openPreview(_ route: GarageRoute) {
+        preview = route
+        previewID = UUID()
+        tab = .controls
     }
 
     private func load(_ data: Data, demo: Bool) throws {
