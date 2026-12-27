@@ -10,11 +10,11 @@ struct ParkingPanel: View {
 
     var body: some View {
         Section("定位与蓝牙 · 可选") {
-            Text("定位权限 · " + parking.permission).font(.subheadline)
-            Text(parking.detail).font(.footnote)
+            Text("定位权限 · " + parking.permission).font(Design.body)
+            Text(parking.detail).font(Design.caption).foregroundStyle(Design.secondaryText)
             if !parking.authorized {
                 Button("申请使用期间定位") { parking.requestAccess() }
-                Text("不开定位也能按原流程测蓝牙。坐标不进入报告。").font(.caption)
+                Text("不开定位也能按原流程测蓝牙。坐标不进入报告。").font(Design.caption).foregroundStyle(Design.secondaryText)
             }
             if session.running && session.active == nil && !session.suspended {
                 if parking.authorized && !parking.enabled && session.watch == nil {
@@ -42,21 +42,21 @@ struct ParkingPanel: View {
                     Button(parking.enabled ? "关闭停车围栏" : "启用停车围栏 · 150 米") {
                         session.toggleFence()
                     }.disabled(parking.locating)
-                    Text("同时监听显著位置变化。区外合并广播，进入时重新请求扫描。停止观察会关闭围栏。").font(.caption)
+                    Text("同时监听显著位置变化。区外合并广播，进入时重新请求扫描。停止观察会关闭围栏。").font(Design.caption).foregroundStyle(Design.secondaryText)
                 }
             } else if !session.running {
-                Text("点开始观察后可联测或记录停车点。").font(.caption)
+                Text("点开始观察后可联测或记录停车点。").font(Design.caption).foregroundStyle(Design.secondaryText)
             }
             if parking.walking {
-                Text(session.lockHint).font(.headline)
+                Text(session.lockHint).font(Design.headline)
                 Button("停止步行联测") { session.finish(interrupted: true) }
             }
-            if !session.geoEvent.isEmpty { Text(session.geoEvent).font(.footnote) }
+            if !session.geoEvent.isEmpty { Text(session.geoEvent).font(Design.caption).foregroundStyle(Design.secondaryText) }
             if !parking.always || !parking.precise {
                 Button("打开系统设置查看定位") {
                     if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                 }.disabled(session.active != nil)
-                Text("停车点需要精确位置。若系统未再询问，可在本 App 的设置中查看授权。").font(.caption)
+                Text("停车点需要精确位置。若系统未再询问，可在本 App 的设置中查看授权。").font(Design.caption).foregroundStyle(Design.secondaryText)
             }
             if parking.hasPoint {
                 Button("删除本机停车点", role: .destructive) { erase = true }

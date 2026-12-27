@@ -29,6 +29,7 @@ struct KeyPresenceApp: App {
 struct AdvancedView: View {
     @ObservedObject var model: PresenceModel
     let accountOnly: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -37,46 +38,48 @@ struct AdvancedView: View {
                 Button("完成") {
                     if model.running { model.toggle() }
                     dismiss()
-                }.frame(minHeight: 44).disabled(model.busy)
+                }.disabled(model.busy)
                 if accountOnly {
-                    Text("短信登录").font(.largeTitle.bold())
+                    Text("短信登录").font(Design.title).accessibilityAddTraits(.isHeader)
                     Text("服务待验证 · 登录不代表获得车辆控制权")
                 }
                 account
                 if !accountOnly {
                     GroupBox("后台蓝牙") {
+                        Text("广播名后 12 位，留空浏览").font(Design.headline).accessibilityHidden(true)
                         TextField("广播名后 12 位，留空浏览", text: $model.suffix)
+                            .accessibilityLabel("广播名后 12 位，留空浏览")
+                            .controlSize(.large)
                             .textFieldStyle(.roundedBorder)
                             .autocorrectionDisabled()
                             .textInputAutocapitalization(.characters)
                             .disabled(model.running)
-                        VStack(spacing: 8) {
-                            HStack {
+                        VStack(spacing: Design.small) {
+                            VStack(alignment: .leading, spacing: Design.small) {
                                 Button(model.running ? "停止扫描" : "开始验证") { model.toggle() }
-                                    .buttonStyle(.borderedProminent)
+                                    .primaryAction()
                                 Text(model.stateText)
-                                    .foregroundStyle(.secondary)
-                                    .font(.footnote)
+                                    .font(Design.caption).foregroundStyle(Design.secondaryText)
                             }
-                            HStack(spacing: 8) {
+                            VStack(alignment: .leading, spacing: Design.small) {
                                 Button("连接 ICCE") { model.connectIccd() }.disabled(model.armed || model.probing)
                                 Button("断开") { model.disconnect() }
                             }
-                            .buttonStyle(.bordered)
+                            .secondaryAction()
                             DisclosureGroup("手动车控实验（未经实车验证）") {
                                 Button("发状态通知") { model.sendAppStatus() }
                                 Button("RKE 挑战") { model.sendRkeChallenge() }
                                 Button("解锁") { model.sendRKE(.unlock) }
                                 Button("上锁") { model.sendRKE(.lock) }
                             }
-                            .buttonStyle(.bordered)
+                            .secondaryAction()
                             .disabled(!model.hasOwnerService || model.armed || model.probing)
                         }
-                        .padding(.vertical, 4)
+                        .padding(.vertical, Design.compact)
                     }
 
                     if !model.candidates.isEmpty {
-                        Text("附近广播（仅本机显示，截图时请遮挡）").font(.headline)
+                        Text("附近广播（仅本机显示，截图时请遮挡）").font(Design.headline)
                         ForEach(model.candidates.keys.sorted(), id: \.self) { name in
                             Button {
                                 model.toggle()
@@ -86,16 +89,16 @@ struct AdvancedView: View {
                             }
                             .disabled(name.count < 12 || ScanPolicy.suffix(String(name.suffix(12))) == nil)
                         }
-                        Text("点选已确认的车辆会停止浏览并填入后缀，再点开始验证。").font(.caption)
+                        Text("点选已确认的车辆会停止浏览并填入后缀，再点开始验证。").font(Design.caption).foregroundStyle(Design.secondaryText)
                     }
                     FieldTestView(model: model)
                     ApproachView(model: model)
                     ReportView(model: model)
-                    Text("日志").font(.headline)
-                    VStack(alignment: .leading, spacing: 4) {
+                    Text("日志").font(Design.headline)
+                    VStack(alignment: .leading, spacing: Design.compact) {
                         ForEach(Array(model.logs.enumerated()), id: \.offset) { entry in
                             Text(entry.element)
-                                .font(.footnote.monospaced())
+                                .font(Design.caption.monospaced())
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -103,6 +106,7 @@ struct AdvancedView: View {
                 }
             }.padding(Design.gap)
         }
+        .buttonStyle(TouchActionStyle())
         .scrollDismissesKeyboard(.immediately)
         .onAppear { if !accountOnly { model.restoreOnce() } }
         .interactiveDismissDisabled(model.running || model.busy)
@@ -110,11 +114,14 @@ struct AdvancedView: View {
     }
 
     private var account: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("验证码由本 App 申请，短信将发送至你的手机。").font(.footnote)
-                VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Design.gap) {
+            VStack(alignment: .leading, spacing: Design.small) {
+                Text("验证码由本 App 申请，短信将发送至你的手机。").font(Design.caption).foregroundStyle(Design.secondaryText)
+                VStack(alignment: .leading, spacing: Design.small) {
+                    Text("手机号").font(Design.headline).accessibilityHidden(true)
                     TextField("手机号", text: $model.phone)
+                        .accessibilityLabel("手机号")
+                        .controlSize(.large)
                         .textFieldStyle(.roundedBorder)
                         .keyboardType(.phonePad)
                         .textContentType(.telephoneNumber)
@@ -123,7 +130,8 @@ struct AdvancedView: View {
                     Button(model.secondsLeft > 0 ? "\(model.secondsLeft) 秒后重发" : "获取验证码") {
                         model.requestCaptcha()
                     }
-                    .buttonStyle(.bordered)
+                    .secondaryAction()
+                    .accessibilityHint("先完成安全滑块验证，再发送短信")
                     .disabled(model.busy || model.secondsLeft > 0)
                 }
                 .sheet(isPresented: Binding(
@@ -151,9 +159,12 @@ struct AdvancedView: View {
                     }
                 }
                 if !model.codeStatus.isEmpty {
-                    Text(model.codeStatus).font(.footnote)
+                    Text(model.codeStatus).font(Design.caption).foregroundStyle(Design.secondaryText)
                 }
+                Text("短信验证码").font(Design.headline).accessibilityHidden(true)
                 SecureField("短信验证码", text: $model.vcode)
+                    .accessibilityLabel("短信验证码")
+                    .controlSize(.large)
                     .textContentType(.oneTimeCode)
                     .privacySensitive()
                     .textFieldStyle(.roundedBorder)
@@ -161,7 +172,7 @@ struct AdvancedView: View {
             }
             .disabled(model.busy)
 
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: Design.small) {
                 Button("短信登录") {
                     model.run { try await model.login() }
                 }.disabled(!model.stage.canLogin(code: model.vcode))
@@ -169,12 +180,15 @@ struct AdvancedView: View {
                     Button("重试凭证交换") { model.run { _ = try await model.exchange() } }
                 }
                 if !accountOnly {
+                    Text("VIN（17 位）").font(Design.headline).accessibilityHidden(true)
                     TextField("VIN（17 位）", text: $model.vin)
+                        .accessibilityLabel("VIN（17 位）")
+                        .controlSize(.large)
                         .privacySensitive()
                         .textFieldStyle(.roundedBorder)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.characters)
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 125))]) {
+                    LazyVGrid(columns: Design.columns(for: typeSize), spacing: Design.small) {
                         Button("获取车辆") { model.run { _ = try await model.fetchVehicles() } }
                             .disabled(model.stage != .ready)
                         Button("白盒初始化") { model.run { try await model.whiteBoxInit() } }
@@ -189,15 +203,15 @@ struct AdvancedView: View {
                     }
                 }
             }
-            .buttonStyle(.bordered)
+            .secondaryAction()
             .disabled(model.busy)
             .confirmationDialog("重置设备号将清除本次登录状态", isPresented: $model.confirmReset) {
                 Button("确认重置", role: .destructive) { model.resetDevice() }
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, Design.compact)
             if model.busy { ProgressView("正在请求，请稍候") }
             if model.stage == .ready { Text("已取得交换凭证 · 车辆授权待验证") }
-            if !accountOnly, let latest = model.logs.first { Text(latest).font(.footnote) }
+            if !accountOnly, let latest = model.logs.first { Text(latest).font(Design.caption).foregroundStyle(Design.secondaryText) }
         }.panel().controlSize(.large)
     }
 }

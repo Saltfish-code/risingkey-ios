@@ -19,6 +19,7 @@ struct GarageRoot: View {
     @State private var failed = false
     @State private var loaded = Date()
     @State private var section = 0
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         TabView(selection: $tab) {
@@ -62,6 +63,7 @@ struct GarageRoot: View {
                 .navigationTitle("我的")
             }.tabItem { Label("我的", systemImage: "person.fill") }.tag(Tab.account)
         }
+        .environment(\.defaultMinListRowHeight, Design.target)
         .onAppear { if !guideSeen { showingGuide = true } }
         .fullScreenCover(isPresented: $showingGuide) {
             FirstUseGuide(session: session, model: model, access: session.ownerAccess) { destination in
@@ -207,17 +209,18 @@ struct GarageRoot: View {
 
     private var statusPage: some View {
         List {
+            if typeSize.isAccessibilitySize { banner }
             if let snapshot, let details {
                 Picker("内容", selection: $section) {
                     Text("概览").tag(0)
                     Text("门窗与座椅").tag(1)
                     Text("轮胎与电池").tag(2)
-                }.pickerStyle(.menu)
+                }.pickerStyle(.navigationLink)
                 if section == 0 {
                     Section {
                         Text(snapshot.summary(now: Date())).lineSpacing(Design.small)
-                        LabeledContent("总里程", value: metric(details.period?.vehOdo, "km"))
-                        LabeledContent("车速", value: metric(details.period?.vehSpeed, "km/h"))
+                        MetricRow("总里程", value: metric(details.period?.vehOdo, "km"))
+                        MetricRow("车速", value: metric(details.period?.vehSpeed, "km/h"))
                     } header: { Text("文件快照") }
                 } else if section == 1 {
                     rows("车门", ["左前门","右前门","左后门","右后门","后备箱","前舱盖"], details.door?.values)
@@ -226,9 +229,9 @@ struct GarageRoot: View {
                 } else {
                     rows("胎压", ["左前","右前","左后","右后"], details.period?.pressures)
                     Section("电池") {
-                        LabeledContent("小电瓶电压", value: metric(details.period?.battVoltage,"V"))
-                        LabeledContent("电池功率绝对值", value: metric(details.period?.power,"kW"))
-                        LabeledContent("百公里电耗", value: metric(details.period?.energy,"kWh"))
+                        MetricRow("小电瓶电压", value: metric(details.period?.battVoltage,"V"))
+                        MetricRow("电池功率绝对值", value: metric(details.period?.power,"kW"))
+                        MetricRow("百公里电耗", value: metric(details.period?.energy,"kWh"))
                     }
                 }
             } else {
@@ -236,11 +239,12 @@ struct GarageRoot: View {
             }
             source
         }.navigationTitle("车辆状态")
-        .safeAreaInset(edge: .top) { banner }
+        .safeAreaInset(edge: .top) { if !typeSize.isAccessibilitySize { banner } }
     }
 
     private var journeys: some View {
         List {
+            if typeSize.isAccessibilitySize { banner }
             if let details {
                 JourneyList(details: details, now: loaded)
             } else {
@@ -248,7 +252,7 @@ struct GarageRoot: View {
             }
             source
         }.navigationTitle("出行与充电")
-        .safeAreaInset(edge: .top) { banner }
+        .safeAreaInset(edge: .top) { if !typeSize.isAccessibilitySize { banner } }
     }
 
     private func load(_ data: Data, demo: Bool) throws {
@@ -286,7 +290,7 @@ struct GarageRoot: View {
     private var banner: some View {
         Label(sourceTitle,
               systemImage: example ? "testtube.2" : "clock")
-            .font(Design.headline).frame(maxWidth: .infinity)
+            .font(Design.headline).foregroundStyle(Design.primaryText).frame(maxWidth: .infinity)
             .padding(Design.small).background(Design.panel)
     }
 
@@ -294,7 +298,7 @@ struct GarageRoot: View {
         Section {
             if let raw = details?.updateTime, raw > 0 && raw < 4102444800000 {
                 let date = Date(timeIntervalSince1970: Double(raw) / (raw >= 1_000_000_000_000 ? 1000 : 1))
-                LabeledContent("快照时间", value: date <= loaded ? date.formatted() : "异常")
+                MetricRow("快照时间", value: date <= loaded ? date.formatted() : "异常")
             }
             Button {
                 do { try load(GarageData.example(now: Date()), demo: true) } catch { failed = true }
@@ -311,9 +315,35 @@ struct GarageRoot: View {
     private func rows(_ title: String, _ keys: [String], _ values: [String]?) -> some View {
         Section(title) {
             ForEach(keys.indices, id: \.self) { i in
-                LabeledContent(keys[i], value: values?[i] ?? "未知")
+                MetricRow(keys[i], value: values?[i] ?? "未知")
             }
         }
+    }
+}
+
+private struct MetricRow: View {
+    let name: String
+    let value: String
+
+    init(_ name: String, value: String) {
+        self.name = name
+        self.value = value
+    }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: Design.small) {
+                Text(name).fixedSize()
+                Spacer(minLength: Design.small)
+                Text(value).foregroundStyle(Design.secondaryText).fixedSize()
+            }
+            VStack(alignment: .leading, spacing: Design.compact) {
+                Text(name)
+                Text(value).foregroundStyle(Design.secondaryText)
+            }.fixedSize(horizontal: false, vertical: true)
+        }
+        .font(Design.body)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -326,7 +356,7 @@ private struct JourneyList: View {
                 if let start = Calendar.current.dateInterval(of: unit, for: now)?.start {
                     let label = unit == .day ? "今天" : (unit == .month ? "本月" : "本周")
                     let km = details.recordedDistance(since: start, through: now)
-                    LabeledContent(label, value: km.map { String(format: "%.1f km", $0) } ?? "无记录")
+                    MetricRow(label, value: km.map { String(format: "%.1f km", $0) } ?? "无记录")
                 }
             }
         }
@@ -347,7 +377,7 @@ private struct JourneyList: View {
             if details.sessions.isEmpty { EmptyStateView(icon: "bolt", title: "无有效充电记录", detail: "请检查导入文件中的记录。") }
             ForEach(Array(details.sessions.enumerated()), id: \.offset) { item in
                 let charge = item.element
-                LabeledContent(Date(timeIntervalSince1970: Double(charge.endTimeMs)/1000).formatted(),
+                MetricRow(Date(timeIntervalSince1970: Double(charge.endTimeMs)/1000).formatted(),
                                value: String(format: "%.1f kWh", charge.addedKwh))
             }
         }
@@ -392,9 +422,8 @@ private struct FirstUseGuide: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Design.large) {
-                HStack(spacing: Design.small) {
+                VStack(alignment: .leading, spacing: Design.small) {
                     Text("第 \(step + 1) 步，共 4 步").font(Design.headline)
-                    Spacer()
                     if step < 3 {
                         Button { finish(nil) } label: {
                             Text("跳过").frame(minWidth: Design.target, minHeight: Design.target)
@@ -425,7 +454,7 @@ private struct FirstUseGuide: View {
                 }
             }.padding(Design.gap)
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: step)
-        }.background(Design.background).tint(Design.accent)
+        }.id(step).background(Design.background).tint(Design.accent)
     }
 }
 

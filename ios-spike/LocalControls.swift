@@ -25,7 +25,7 @@ struct LocalControls: View {
     private func group(_ title: String, _ icon: String, _ actions: [String]) -> some View {
         VStack(alignment: .leading, spacing: Design.small) {
             Label(title, systemImage: icon).font(Design.headline).accessibilityAddTraits(.isHeader)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: typeSize.isAccessibilitySize ? 1 : 2)) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: typeSize >= .xxLarge ? 1 : 2), spacing: Design.small) {
                 ForEach(actions, id: \.self) { action in
                     Button {
                         selection = action
@@ -34,6 +34,7 @@ struct LocalControls: View {
                         Text(action).font(Design.body).fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, minHeight: Design.target)
                     }.secondaryAction().accessibilityLabel(Text(action + "，本地预览，未接通"))
+                        .accessibilityHint("显示操作说明，不发送指令")
                 }
             }
             if let selection, actions.contains(selection) {

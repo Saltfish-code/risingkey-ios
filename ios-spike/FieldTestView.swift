@@ -5,36 +5,35 @@ struct FieldTestView: View {
 
     var body: some View {
         GroupBox("信号标定") {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: Design.small) {
                 Text("选好车辆并开始扫描后，在每个位置站定，保持手机朝向一致。每档保持亮屏 20 秒。")
-                    .font(.footnote).foregroundStyle(.secondary)
-                HStack {
+                    .font(Design.caption).foregroundStyle(Design.secondaryText)
+                VStack(alignment: .leading, spacing: Design.small) {
                     ForEach(SignalSample.positions, id: \.self) { position in
                         Button(position) { model.beginSample(position) }
                     }
                 }
-                .buttonStyle(.bordered)
+                .secondaryAction()
                 .disabled(!model.running || model.suffix.isEmpty || model.sample != nil || model.armed || model.probing || model.conflict)
                 if let sample = model.sample {
                     ProgressView(value: Double(model.elapsed), total: Double(SignalSample.duration))
                         .accessibilityHidden(true)
-                    HStack {
+                    VStack(alignment: .leading, spacing: Design.small) {
                         Text("\(sample.position) · 还剩 \(SignalSample.duration - model.elapsed) 秒 · \(sample.points.count) 个读数")
-                            .font(.footnote.monospacedDigit())
-                        Spacer()
+                            .font(Design.caption.monospacedDigit())
                         Button("取消") { model.cancelSample() }
                     }
                 }
                 ForEach(SignalSample.positions, id: \.self) { position in
                     if let result = model.results[position] {
-                        Text(result.summary).font(.footnote)
+                        Text(result.summary).font(Design.caption).foregroundStyle(Design.secondaryText)
                     }
                 }
                 Text("仅记录信号，不触发车控。标定结束再锁屏测试。")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(Design.caption).foregroundStyle(Design.secondaryText)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 4)
+            .padding(.top, Design.compact)
         }
     }
 }
@@ -44,19 +43,19 @@ struct ReportView: View {
     @State private var confirm = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Design.small) {
             ShareLink(item: FieldReport.calibration(model.report)) {
                 Label("分享信号报告", systemImage: "square.and.arrow.up")
-            }.buttonStyle(.borderedProminent)
+            }.primaryAction()
             Text("本机保存最近 3 轮已归档的报告。分享前可先复制到备忘录核对。")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(Design.caption).foregroundStyle(Design.secondaryText)
             if !model.history.isEmpty {
                 DisclosureGroup("历史报告") {
                     ForEach(model.history.indices, id: \.self) { index in
                         let report = FieldReport.calibration(model.history[index])
                         ShareLink(item: report) {
-                            Label("历史报告 \(index + 1)", systemImage: "doc.text")
-                        }.padding(.vertical, 5)
+                            Label("历史报告 \(index + 1)", systemImage: "doc.text").frame(minHeight: Design.target)
+                        }.padding(.vertical, Design.compact)
                     }
                     Button("清空本机历史报告", role: .destructive) { confirm = true }
                         .confirmationDialog("清空历史报告？当前日志保留。", isPresented: $confirm) {

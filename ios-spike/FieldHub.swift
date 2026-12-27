@@ -12,14 +12,14 @@ struct FieldHub: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: Design.gap) {
                     VStack(alignment: .leading, spacing: Design.gap) {
-                        Label("车旁引导", systemImage: "figure.walk").font(.title.bold())
+                        Label("车旁引导", systemImage: "figure.walk").font(Design.title).accessibilityAddTraits(.isHeader)
                         Text("从驾驶门旁开始。手持和口袋各一轮，可分步分享。只观察蓝牙，无需登录，不执行车控。")
                         Button("开始引导") { guiding = true }.primaryAction()
                             .disabled(session.running || session.preparing)
                         if session.running || session.preparing { Text("请先在蓝牙工具中结束测试并停止观察。") }
                     }.panel()
                     if !last.isEmpty {
-                        Text("含精确到秒的 UTC 时间和信号。").font(.footnote)
+                        Text("含精确到秒的 UTC 时间和信号。").font(Design.caption).foregroundStyle(Design.secondaryText)
                         ShareLink(item: last) { Label("分享最近的引导记录", systemImage: "square.and.arrow.up").panel() }
                     }
                     ClearRow(name: "本机引导副本", detail: "仅清除最近的引导记录，保留工具报告。",
@@ -34,7 +34,7 @@ struct FieldHub: View {
         .fullScreenCover(isPresented: $guiding) { GuidedRound(last: $last) }
         .sheet(isPresented: $tools) {
             R7View(session: session).safeAreaInset(edge: .bottom) {
-                Button("收起工具") { tools = false }.frame(minHeight: 44)
+                Button("收起工具") { tools = false }.buttonStyle(TouchActionStyle())
             }
         }
     }
@@ -58,13 +58,13 @@ private struct GuidedRound: View {
                 VStack(alignment: .leading, spacing: Design.gap) {
                     if !confirmed { setup }
                     else if guide.stage == .done {
-                        Label("两轮记录已整理", systemImage: "doc.text").font(.title.bold())
+                        Label("两轮记录已整理", systemImage: "doc.text").font(Design.title).accessibilityAddTraits(.isHeader)
                         Text("请用官方方式确认车锁，再分享记录。本次仅观察蓝牙，不能确认车锁动作。")
                     } else {
-                        Text("第 \(guide.number) / 8 步 · \(guide.carry)").font(.headline)
+                        Text("第 \(guide.number) / 8 步 · \(guide.carry)").font(Design.headline)
                         ProgressView(value: Double(guide.number), total: 8)
                             .accessibilityHidden(true)
-                        Text(guide.leg.rawValue).font(.largeTitle.bold())
+                        Text(guide.leg.rawValue).font(Design.title).accessibilityAddTraits(.isHeader)
                         switch guide.stage {
                         case .ready: ready
                         case .recording: recording
@@ -74,7 +74,7 @@ private struct GuidedRound: View {
                     }
                     if !guide.reports.isEmpty && guide.stage != .recording {
                         ShareLink(item: guide.export) { Label("分享本次全部记录", systemImage: "square.and.arrow.up").panel() }
-                        Text("仅保留最近一次引导副本。含精确到秒的 UTC 时间和信号，不含广播名、坐标或账号。").font(.footnote)
+                        Text("仅保留最近一次引导副本。含精确到秒的 UTC 时间和信号，不含广播名、坐标或账号。").font(Design.caption).foregroundStyle(Design.secondaryText)
                     }
                 }.padding(Design.gap)
             }
@@ -111,31 +111,31 @@ private struct GuidedRound: View {
     private func option(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label(title, systemImage: selected ? "checkmark.circle.fill" : "circle")
-                .foregroundStyle(selected ? Design.accent : .white).panel()
-        }.accessibilityAddTraits(selected ? .isSelected : [])
+                .foregroundStyle(selected ? Design.accent : Design.primaryText).panel()
+        }.accessibilityLabel(Text(title)).accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     @ViewBuilder private var setup: some View {
         if !preferences {
-            Text("准备第一轮").font(.largeTitle.bold())
+            Text("准备第一轮").font(Design.title).accessibilityAddTraits(.isHeader)
             Text("停好车，站到驾驶门旁。保持官方钥匙原状，选一条无车通行的安全路线。结束后请用官方方式确认车锁。")
             option("先手持 · 推荐", selected: !guide.pocket) { guide.choose(pocket: false) }
             option("先放口袋", selected: guide.pocket) { guide.choose(pocket: true) }
-            Text("选择实际环境（默认地库）").font(.headline)
+            Text("选择实际环境（默认地库）").font(Design.headline)
             ForEach(["地库","室外","另一车库"], id: \.self) { value in
                 option(value, selected: place == value) { place = value }
             }
             Button("确认携带方式和环境") { preferences = true }.primaryAction()
         } else if !session.running {
-            Text("官方钥匙状态").font(.title.bold())
+            Text("官方钥匙状态").font(Design.title).accessibilityAddTraits(.isHeader)
             Text("查看官方 App 的蓝牙连接提示。无法核实时推荐保留状态不明，无需断开或解绑。")
             ForEach(KeyMode.allCases, id: \.self) { mode in
                 option(mode.rawValue, selected: session.mode == mode) { session.mode = mode }
             }
             Button("确认，查找车辆") { session.scan() }.primaryAction()
-            Button("返回选择携带方式") { preferences = false }.frame(minHeight: 44)
+            Button("返回选择携带方式") { preferences = false }.buttonStyle(TouchActionStyle())
         } else {
-            Text("确认自己的车辆").font(.title.bold())
+            Text("确认自己的车辆").font(Design.title).accessibilityAddTraits(.isHeader)
             Text("只选已核实的蓝牙名称。可与官方钥匙页面的设备名核对，无法确认就结束引导，勿猜选。")
             if !session.ready {
                 ProgressView("等待蓝牙开启和授权")
@@ -152,12 +152,12 @@ private struct GuidedRound: View {
                         .disabled(duplicate).privacySensitive()
                 }
             }
-            Button("返回设置并重试") { session.stop() }.frame(minHeight: 44)
+            Button("返回设置并重试") { session.stop() }.buttonStyle(TouchActionStyle())
         }
     }
 
     @ViewBuilder private var ready: some View {
-        Text(guide.leg.instruction).font(.title2.bold()).panel()
+        Text(guide.leg.instruction).font(Design.title).panel()
         if guide.pocket {
             Text(guide.leg == .near ? "点开始后放入同一口袋，不锁屏。约 20 秒后取出查看。" : "锁屏后放入同一口袋，到时间再取出。")
         } else { Text("全程自然手持，保持手机朝向一致。") }
@@ -178,19 +178,19 @@ private struct GuidedRound: View {
         TimelineView(.periodic(from: guide.started, by: 1)) { tick in
             let seconds = guide.remaining(tick.date)
             VStack(alignment: .leading, spacing: Design.gap) {
-                Text("\(seconds) 秒").font(.largeTitle.bold()).monospacedDigit()
+                Text("\(seconds) 秒").font(Design.title).monospacedDigit()
                     .accessibilityLabel("还剩 \(seconds) 秒")
                 ProgressView(value: Double(seconds), total: guide.leg == .near ? 20 : (guide.background != nil && guide.returned == nil ? 45 : 6))
                     .accessibilityHidden(true)
                 Text(guide.leg == .near ? "保持亮屏，原地不动" :
                         guide.returned != nil ? "保持亮屏，正在复核" :
-                        seconds == 0 ? "现在按侧键锁屏" : "保持亮屏，先别锁屏").font(.title.bold())
+                        seconds == 0 ? "现在按侧键锁屏" : "保持亮屏，先别锁屏").font(Design.title).accessibilityAddTraits(.isHeader)
                 if guide.returned == nil {
-                    Text(guide.leg.instruction).font(.title3)
+                    Text(guide.leg.instruction).font(Design.body)
                 }
             }.panel()
         }
-        Button("中断本步并保留数据", role: .destructive) { session.finish(interrupted: true) }.frame(minHeight: 44)
+        Button("中断本步并保留数据", role: .destructive) { session.finish(interrupted: true) }.dangerAction()
     }
 
     @ViewBuilder private var markButton: some View {
@@ -206,11 +206,11 @@ private struct GuidedRound: View {
 
     @ViewBuilder private var review: some View {
         markButton
-        if let issue = guide.issue { Text(issue).font(.title2.bold()).panel() }
+        if let issue = guide.issue { Text(issue).font(Design.title).panel() }
         else {
             Text(missing ? "目标读数不足或有空窗。记录已保留，可核对蓝牙后重试，也可继续对照。" : "本步数据已记录，车锁状态待验证。").panel()
             if !guide.canAdvance {
-                Text("若已到位，请点上方按钮记录时间。若未到位，请重试本步。").font(.headline)
+                Text("若已到位，请点上方按钮记录时间。若未到位，请重试本步。").font(Design.headline)
             }
             if guide.canAdvance {
                 Button(guide.number == 8 ? "整理两轮记录" : guide.number == 4 ? "换携带方式，开始下一轮" : "下一步") {
@@ -218,7 +218,7 @@ private struct GuidedRound: View {
                 }.primaryAction()
             }
         }
-        Button("重试本步") { guide.retry() }.frame(minHeight: 44)
+        Button("重试本步") { guide.retry() }.buttonStyle(TouchActionStyle())
         if guide.number == 1 {
             Button("重新选择车辆") {
                 confirmed = false
@@ -226,7 +226,7 @@ private struct GuidedRound: View {
                 guide = FieldGuide()
                 guide.choose(pocket: carry)
                 session.select(nil)
-            }.frame(minHeight: 44)
+            }.buttonStyle(TouchActionStyle())
         }
     }
 }

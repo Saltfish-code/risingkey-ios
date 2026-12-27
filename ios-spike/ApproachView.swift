@@ -6,13 +6,13 @@ struct ApproachView: View {
 
     var body: some View {
         GroupBox("近车验证 · 不控制车门") {
-            VStack(alignment: .leading, spacing: 9) {
-                Text(model.step).font(.headline)
+            VStack(alignment: .leading, spacing: Design.small) {
+                Text(model.step).font(Design.headline)
                 if let band = model.band {
-                    Text(band.summary).font(.subheadline.monospacedDigit())
-                    Text(model.zoneText).foregroundStyle(.secondary)
+                    Text(band.summary).font(Design.body.monospacedDigit())
+                    Text(model.zoneText).foregroundStyle(Design.secondaryText)
                 }
-                Text(model.link).font(.footnote)
+                Text(model.link).font(Design.caption).foregroundStyle(Design.secondaryText)
                 if model.armed || model.probing {
                     Button("取消单次连接测试") { model.cancelProbe() }
                 } else {
@@ -25,11 +25,11 @@ struct ApproachView: View {
                 Toggle("下次打开时恢复目标扫描", isOn: $model.resumeScan)
                     .disabled(!model.running || model.suffix.isEmpty)
                 Text("仅保存本机扫描目标和标定结果。停止扫描会取消恢复。重启后不会自动连接。")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(Design.caption).foregroundStyle(Design.secondaryText)
                 if !model.running {
                     Button("忘记本机目标与标定", role: .destructive) { model.forgetProfile() }
                 }
-            }.frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(.top, Design.compact)
         }
     }
 }

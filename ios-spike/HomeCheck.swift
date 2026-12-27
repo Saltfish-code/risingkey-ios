@@ -22,7 +22,7 @@ struct HomeCheck: View {
                 NavigationStack {
                     List {
                         Section("本机检查 · 不扫描、不登录") {
-                            Text(report).font(.callout).lineSpacing(5)
+                            Text(report).font(Design.body).lineSpacing(Design.compact)
                             Button("打开系统设置") {
                                 if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                             }

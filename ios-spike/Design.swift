@@ -4,7 +4,10 @@ enum Design {
     static let background = Color(red: 0.035, green: 0.055, blue: 0.085)
     static let panel = Color(red: 0.09, green: 0.13, blue: 0.18)
     static let accent = Color(red: 0.40, green: 0.90, blue: 0.86)
-    static let success = Color.mint
+    static let primaryText = Color.white
+    static let success = Color(red: 0.40, green: 0.92, blue: 0.72)
+    static let vehicleFinish = LinearGradient(colors: [primaryText, accent], startPoint: .top, endPoint: .bottom)
+    static let vehicleGlow = EllipticalGradient(colors: [accent.opacity(0.25), background])
     static let warning = Color(red: 1, green: 0.65, blue: 0.18)
     static let danger = Color(red: 1, green: 0.58, blue: 0.56)
     static let unknown = Color(white: 0.75)
@@ -21,6 +24,26 @@ enum Design {
     static let large: CGFloat = 24
     static let gap: CGFloat = 16
     static let radius: CGFloat = 22
+    static let tileWidth: CGFloat = 136
+
+    static func columns(for size: DynamicTypeSize) -> [GridItem] {
+        if size >= .xxLarge { return [GridItem(.flexible())] }
+        return [GridItem(.adaptive(minimum: tileWidth), spacing: small)]
+    }
+}
+
+struct TouchActionStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        let tint = configuration.role == .destructive ? Design.danger : Design.accent
+        configuration.label
+            .foregroundStyle(enabled ? tint : Design.unknown)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(minWidth: Design.target, minHeight: Design.target)
+            .contentShape(Rectangle())
+            .opacity(configuration.isPressed ? 0.8 : 1)
+    }
 }
 
 extension View {
@@ -38,7 +61,7 @@ extension View {
     }
 
     func primaryAction() -> some View {
-        buttonStyle(.borderedProminent).controlSize(.large).foregroundStyle(Design.background)
+        buttonStyle(.borderedProminent).controlSize(.large).tint(Design.accent).foregroundStyle(Design.background)
     }
 }
 
@@ -98,33 +121,34 @@ struct VehicleHero: View {
         }.panel().accessibilityElement(children: .combine)
     }
 
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var explaining = false
     var body: some View {
         VStack(spacing: Design.gap) {
-            ZStack {
-                RadialGradient(colors: [Design.accent.opacity(0.25), Design.background],
-                               center: .center, startRadius: 0, endRadius: 180)
-                Image(systemName: "car.side.fill").resizable().scaledToFit()
-                    .foregroundStyle(.linearGradient(colors: [.white, Design.accent], startPoint: .top, endPoint: .bottom))
-                    .padding(36).accessibilityHidden(true)
-            }.frame(height: 185)
+            Image(systemName: "car.side.fill").resizable().scaledToFit()
+                .foregroundStyle(Design.vehicleFinish)
+                .padding(Design.large)
+                .frame(maxWidth: Design.tileWidth * 2 + Design.small)
+                .background(Design.vehicleGlow)
+                .accessibilityHidden(true)
             Text(sourceTitle).font(Design.headline)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 136), spacing: Design.small)], spacing: Design.small) {
+            LazyVGrid(columns: Design.columns(for: typeSize), spacing: Design.small) {
                 tile("当前门锁", "未知")
                 tile("车门记录", doorRecord)
                 tile("文件电量", charge)
                 tile("文件续航", snapshot?.period?.display(snapshot?.period?.imcuVehElecRng, 0...3000, " km") ?? "未知")
             }
             Text("车控未接通 · 以下按钮仅显示说明").font(Design.body)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 120, maximum: 160))], spacing: Design.gap) {
+            LazyVGrid(columns: Design.columns(for: typeSize), spacing: Design.small) {
                 ForEach(["上锁", "解锁"], id: \.self) { action in
                     Button { explaining = true } label: {
-                        VStack {
+                        VStack(spacing: Design.small) {
                             Image(systemName: action == "上锁" ? "lock.fill" : "lock.open.fill")
-                                .font(Design.title).frame(width: 68, height: 68).background(Design.panel, in: Circle())
-                            Text(action)
+                                .font(Design.title).padding(Design.small).background(Design.panel, in: Circle())
+                                .accessibilityHidden(true)
+                            Text(action).font(Design.body)
                         }
-                    }.accessibilityHint("显示说明，不发送指令").accessibilityLabel(Text(action + "，车控未接通"))
+                    }.buttonStyle(TouchActionStyle()).accessibilityHint("显示说明，不发送指令").accessibilityLabel(Text(action + "，车控未接通"))
                 }
             }
         }.alert("车控未接通", isPresented: $explaining) {
