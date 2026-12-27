@@ -194,6 +194,12 @@ struct AdvancedView: View {
                     DisclosureGroup("查看本次登录记录") {
                         Text(model.smsSummary).font(.footnote).textSelection(.enabled)
                     }
+                    if !model.logs.isEmpty {
+                        ShareLink(item: model.fullLog) {
+                            Label("分享完整日志", systemImage: "doc.text")
+                        }
+                    }
+
                 }
                 Text("短信验证码").font(Design.headline).accessibilityHidden(true)
                 SecureField("短信验证码", text: $model.vcode)
@@ -265,6 +271,10 @@ final class PresenceModel: ObservableObject {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
         return (["登录诊断 \(version) (\(build))"] + loginEvents).joined(separator: "\n")
+    }
+
+    var fullLog: String {
+        logs.reversed().joined(separator: "\n")
     }
 
     func recordLogin(_ summary: String) {
@@ -1080,7 +1090,7 @@ final class PresenceModel: ObservableObject {
                             self.keySession.iv = iv
                         }
                         self.append("认证变量 done=\(result.done) vrnd=\(handshake.vrnd?.hexString ?? "-") prnd=\(handshake.prnd?.hexString ?? "-") k2=\(handshake.k2?.hexString ?? "-") cardiv=\(handshake.cardiv?.hexString ?? "-")")
-                        self.append("回发 APDU " + result.payload.hexString)
+                        self.append("回发 APDU 前缀 " + String(result.payload.hexString.prefix(24)) + " 长度 " + String(result.payload.count))
                         try self.iccd?.send(msgId: 0x01, cmdId: 0x01, tlv: result.payload,
                                             encrypted: false, isRequest: false)
                         self.append(result.done ? "本地流程返回，尚未核实车辆授权与车门状态" : "已回发 GetProcessDataResponse（认证 step2）")
@@ -1246,6 +1256,9 @@ struct UnlockGuideView: View {
                 Text("最近日志").font(.headline)
                 ForEach(Array(model.logs.prefix(8).enumerated()), id: \.offset) { _, line in
                     Text(line).font(.caption.monospaced()).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                ShareLink(item: model.fullLog) {
+                    Label("分享完整日志", systemImage: "doc.text")
                 }
             }
             .padding()
