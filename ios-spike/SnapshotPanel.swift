@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 import UniformTypeIdentifiers
 
 struct GarageRoot: View {
@@ -9,7 +10,6 @@ struct GarageRoot: View {
     @AppStorage("garage.guideSeen") private var guideSeen = false
     @State private var showingGuide = false
     @State private var tab: Tab = .home
-    @State private var confirmingForget = false
     @State private var advanced = false
     @State private var login = false
     @State private var snapshot: VehicleSnapshot?
@@ -90,9 +90,7 @@ struct GarageRoot: View {
                 try load(data, demo: false)
             } catch { failed = true }
         }
-        .alert("未载入新数据", isPresented: $failed) {
-            Button("知道了", role: .cancel) {}
-        } message: { Text("原有显示保持不变。请使用单车脱敏 JSON，最大 64 KB。") }
+
     }
 
     private var observation: String {
@@ -134,25 +132,26 @@ struct GarageRoot: View {
 
     private var keySection: some View {
         Section("钥匙管理") {
-            StatusBadge(text: session.providerInstalled ? "数字钥匙待验证" : "数字钥匙未接通",
-                        color: Design.warning)
+            NavigationLink {
+                // No scoped gate is connected yet. Never infer provisioning from login or BLE.
+                List {
+                    KeyDetails(state: .unknown, hasProfile: session.hasProfile)
+                    profileClear
+                }.navigationTitle("钥匙详情")
+            } label: {
+                Label("钥匙详情 · 未接通", systemImage: "key").frame(minHeight: Design.target)
+            }
             Button { tab = .field } label: {
                 Text("标定配置 · 前往实测").frame(minHeight: Design.target)
             }.secondaryAction()
-            if session.hasProfile {
-                Button(role: .destructive) { confirmingForget = true } label: {
-                    Text("忘记本机标定配置").frame(minHeight: Design.target)
-                }.dangerAction()
-                .disabled(session.running || session.preparing)
-                .confirmationDialog("忘记本机标定配置？", isPresented: $confirmingForget, titleVisibility: .visible) {
-                    Button("忘记配置", role: .destructive) {
-                        if !session.running && !session.preparing { session.forgetWatch() }
-                    }
-                } message: { Text("仅移除保存的观察配置，保留实测记录。") }
-            } else {
-                Text("暂无可忘记的标定配置").foregroundStyle(Design.secondaryText)
-            }
         }
+    }
+
+    @AppStorage("guided.last") private var guidedReport = ""
+
+    private var hasRecords: Bool {
+        !guidedReport.isEmpty || !session.saved.isEmpty || !session.visit.rows.isEmpty ||
+            !model.history.isEmpty || UserDefaults.standard.object(forKey: "r7LastReport") != nil
     }
 
     private var settingsSection: some View {
@@ -160,26 +159,50 @@ struct GarageRoot: View {
             Button { showingGuide = true } label: {
                 Label("首次使用引导", systemImage: "map").frame(minHeight: Design.target)
             }
-            Toggle("无感解锁", isOn: .constant(false)).disabled(true)
-                .accessibilityLabel("无感解锁未接通")
             Text("无感解锁未接通，无法开启。实时活动仅用于展示实测进度，通知不能确认门锁状态。")
-                .font(Design.caption).foregroundStyle(Design.secondaryText)
+                .font(Design.body)
+            NotificationSettingsRow()
             NavigationLink {
                 List {
-                    Text("车况文件仅在内存中显示。清除显示不会删除原文件。引导副本请在「实测」中清除。")
+                    ClearRow(name: "实测记录", detail: "移除引导副本、已存工具报告和本轮采样。保留停车点、标定和已导出的文件。",
+                             busy: observing || model.running, available: hasRecords) {
+                        guard !observing, !model.running else { return false }
+                        model.clearHistory()
+                        session.visit.rows.removeAll()
+                        session.saved = ""
+                        let defaults = UserDefaults.standard
+                        let keys = ["guided.last", "r7LastReport", "r7LastReport.v2"]
+                        for key in keys { defaults.removeObject(forKey: key) }
+                        return (keys + ["fieldReports"]).allSatisfy { defaults.object(forKey: $0) == nil }
+                    }
                     sourceClear
+                    profileClear
                 }.navigationTitle("隐私与数据清除")
             } label: { Text("隐私与数据清除").frame(minHeight: Design.target) }
         }
     }
 
+    private var observing: Bool { session.running || session.preparing || session.active != nil }
+
+    private var profileClear: some View {
+        ClearRow(name: "标定配置", detail: "仅忘记本机保存的观察配置。下次需重新标定，实测记录保留。",
+                 busy: observing, available: session.hasProfile) {
+            guard !observing else { return false }
+            session.forgetWatch()
+            return UserDefaults.standard.object(forKey: "r7.watchProfile") == nil
+        }
+    }
+
     private var sourceClear: some View {
-        Button(role: .destructive) {
+        ClearRow(name: "车况导入", detail: "清除内存中的车况、行程、充电或示例显示。保留原文件。",
+                 busy: false, available: snapshot != nil) {
+            failed = false
             snapshot = nil
             details = nil
             example = false
-        } label: { Text("清除本次显示").frame(minHeight: Design.target) }
-        .dangerAction().disabled(snapshot == nil)
+            section = 0
+            return true
+        }
     }
 
     private var statusPage: some View {
@@ -230,6 +253,7 @@ struct GarageRoot: View {
 
     private func load(_ data: Data, demo: Bool) throws {
         let (status, extra) = try GarageData.load(data)
+        failed = false
         snapshot = status
         details = extra
         example = demo
@@ -244,8 +268,12 @@ struct GarageRoot: View {
         }.frame(minHeight: Design.target).panel().contentShape(Rectangle())
     }
 
-    private var importButton: some View {
-        Button { importing = true } label: {
+    @ViewBuilder private var importButton: some View {
+        if failed {
+            Text("未载入新数据，原有显示保持不变。请重试并选择不超过 64 KB 的单车脱敏 JSON。")
+                .font(Design.body).foregroundStyle(Design.danger)
+        }
+        Button { failed = false; importing = true } label: {
             Text("导入单车脱敏 JSON").frame(maxWidth: .infinity, minHeight: Design.target)
         }
     }
@@ -272,9 +300,7 @@ struct GarageRoot: View {
                 do { try load(GarageData.example(now: Date()), demo: true) } catch { failed = true }
             } label: { Text("查看虚构示例").frame(minHeight: Design.target) }
             importButton.secondaryAction()
-            if snapshot != nil {
-                sourceClear
-            }
+            sourceClear
         } footer: { Text("仅在本机内存查看，不上传，不写入蓝牙报告。不能用于确认当前锁态。") }
     }
 
@@ -400,5 +426,123 @@ private struct FirstUseGuide: View {
             }.padding(Design.gap)
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: step)
         }.background(Design.background).tint(Design.accent)
+    }
+}
+
+private struct KeyDetails: View {
+    let state: ProvisioningGate.State
+    let hasProfile: Bool
+
+    private var status: String {
+        switch state {
+        case .unknown: return "未知"
+        case .unprovisioned: return "未开通"
+        case .provisioning: return "开通中"
+        case .provisioned: return "已开通"
+        case .invalid: return "已失效"
+        }
+    }
+
+    // Match the local observation profile used by R7Session.resumeProfile().
+    private struct Profile: Decodable {
+        let id: UUID
+        let band: SignalBand
+        let group: String
+    }
+
+    private var configuration: String {
+        guard hasProfile else { return "无 · 请前往实测标定" }
+        guard let data = UserDefaults.standard.data(forKey: "r7.watchProfile"),
+              let profile = try? JSONDecoder().decode(Profile.self, from: data),
+              KeyMode(rawValue: profile.group) != nil, profile.band.enter > profile.band.leave
+        else { return "有 · 配置异常，请重新标定" }
+        return "有 · 配置齐全，需到车旁核实"
+    }
+
+    var body: some View {
+        Section("数字钥匙") {
+            StatusBadge(text: "离线开通状态 · " + status, color: Design.warning)
+            Text("数字钥匙未接通。尚无厂商确认的开通结果，暂不提供开通入口。请使用官方钥匙。")
+        }
+        Section("本机标定配置") {
+            Text(configuration)
+            Text("标定仅用于蓝牙观察，不能证明钥匙有效。").foregroundStyle(Design.secondaryText)
+        }
+    }
+}
+
+private struct NotificationSettingsRow: View {
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.openURL) private var openURL
+    @State private var status = "读取中"
+    @State private var failed = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Design.small) {
+            Label("通知权限 · " + status, systemImage: "bell").font(Design.headline)
+            Button {
+                failed = false
+                if let url = URL(string: UIApplication.openSettingsURLString) {
+                    openURL(url) { accepted in failed = !accepted }
+                } else { failed = true }
+            } label: { Text("打开系统设置").frame(minHeight: Design.target) }
+            .secondaryAction()
+            if failed {
+                Text("无法打开，请在系统设置中找到本 App，查看通知权限。").foregroundStyle(Design.danger)
+            }
+        }.task(id: phase) {
+            guard phase == .active else { return }
+            let settings = await UNUserNotificationCenter.current().notificationSettings()
+            guard !Task.isCancelled else { return }
+            switch settings.authorizationStatus {
+            case .notDetermined: status = "尚未请求"
+            case .denied: status = "已拒绝"
+            case .authorized: status = "已允许"
+            case .provisional: status = "临时允许静默通知"
+            case .ephemeral: status = "限时允许"
+            @unknown default: status = "未知，请查看系统设置"
+            }
+        }
+    }
+}
+
+struct ClearRow: View {
+    let name: String
+    let detail: String
+    let busy: Bool
+    let available: Bool
+    let clear: () -> Bool
+    @State private var confirming = false
+    @State private var result: Bool?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Design.small) {
+            Text(name).font(Design.headline)
+            Text(detail).font(Design.body).foregroundStyle(Design.secondaryText)
+            Button(role: .destructive) { confirming = true } label: {
+                Text("清除" + name).frame(minHeight: Design.target)
+            }.dangerAction().disabled(busy || !available)
+            .confirmationDialog("确认清除" + name + "？", isPresented: $confirming, titleVisibility: .visible) {
+                Button("确认清除", role: .destructive) {
+                    let success = clear()
+                    result = success
+                    UIAccessibility.post(notification: .announcement, argument: message(success))
+                }
+                Button("取消", role: .cancel) {}
+            } message: { Text(detail) }
+            if busy {
+                Text("请先在实测或诊断中停止观察和采样。").foregroundStyle(Design.warning)
+            } else if let result {
+                Text(message(result)).foregroundStyle(result ? Design.accent : Design.danger)
+            } else if !available {
+                Text("暂无可清除的数据").foregroundStyle(Design.secondaryText)
+            }
+        }
+        .onChange(of: available) { _, value in if value { result = nil } }
+        .onChange(of: busy) { _, value in if value { result = nil } }
+    }
+
+    private func message(_ success: Bool) -> String {
+        success ? "已清除" + name : name + "未完全清除，请停止实测后重试，或重启应用再检查。"
     }
 }

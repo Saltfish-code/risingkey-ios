@@ -21,7 +21,11 @@ struct FieldHub: View {
                     if !last.isEmpty {
                         Text("含精确到秒的 UTC 时间和信号。").font(.footnote)
                         ShareLink(item: last) { Label("分享最近的引导记录", systemImage: "square.and.arrow.up").panel() }
-                        Button("清除本机引导副本", role: .destructive) { last = "" }.frame(minHeight: 44)
+                    }
+                    ClearRow(name: "本机引导副本", detail: "仅清除最近的引导记录，保留工具报告。",
+                             busy: false, available: !last.isEmpty) {
+                        last = ""
+                        return last.isEmpty
                     }
                     Button { tools = true } label: { Label("蓝牙工具与诊断", systemImage: "wrench.and.screwdriver").panel() }
                 }.padding(Design.gap)
