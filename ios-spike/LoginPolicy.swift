@@ -133,6 +133,9 @@ struct LoginReply {
         var out = "根[" + keys(root) + "]"
         if let d = root["data"] as? [String: Any] {
             out += " data[" + keys(d) + "]"
+        } else if let arr = root["data"] as? [Any] {
+            out += " data[arr\(arr.count)]"
+            if let first = arr.first as? [String: Any] { out += "[" + keys(first) + "]" }
         } else if let s = root["data"] as? String {
             if let obj = try? JSONSerialization.jsonObject(with: Data(s.utf8)) as? [String: Any] {
                 out += " dataStr[" + keys(obj) + "]"

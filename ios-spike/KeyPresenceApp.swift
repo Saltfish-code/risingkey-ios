@@ -562,7 +562,27 @@ final class PresenceModel: ObservableObject {
         return id
     }
 
-    private lazy var api = RisingKeyAPI(deviceId: PresenceModel.deviceID())
+    private var api: RisingKeyAPI
+
+    init() {
+        var restored = RisingKeyAPI(deviceId: PresenceModel.deviceID())
+        if let saved = SessionVault.load(), let tsp = saved["tspToken"], !tsp.isEmpty {
+            if let device = saved["deviceId"], !device.isEmpty { restored.session.deviceId = device }
+            if let udid = saved["udid"] { restored.session.udid = udid }
+            restored.session.capiToken = saved["capiToken"] ?? ""
+            restored.session.tspToken = tsp
+            restored.session.userId = saved["userId"]
+            restored.session.tenantCode = saved["tenantCode"] ?? "R_Tenant"
+            restored.session.vin = saved["vin"] ?? ""
+            restored.session.keyId = saved["keyId"] ?? ""
+            api = restored
+            stage = .ready
+            vin = saved["vin"] ?? ""
+            codeStatus = "已恢复上次登录"
+        } else {
+            api = restored
+        }
+    }
     private let whitebox = PlaceholderWhitebox()
     private let keySession = KeySession()
     private var scanner: BlePresenceScanner?
@@ -629,6 +649,7 @@ final class PresenceModel: ObservableObject {
         stage = .idle
         vcode = ""
         api = RisingKeyAPI(deviceId: Self.deviceID())
+        SessionVault.clear()
     }
 
     func cancelLogin() {
@@ -787,6 +808,12 @@ final class PresenceModel: ObservableObject {
         stage = .awaitingExchange
         codeStatus = "正在交换凭证…"
         try await exchange()
+        if stage == .ready {
+            try? await fetchVehicles()
+            if normalizedVIN.count == 17 {
+                try? await queryKey()
+            }
+        }
     }
 
     func fetchVehicles() async throws {
@@ -818,6 +845,7 @@ final class PresenceModel: ObservableObject {
             stage = .ready
             codeStatus = "短信登录成功"
             recordLogin("凭证交换成功")
+            SessionVault.save(api.session)
         } else {
             recordLogin("未取得交换凭证")
             codeStatus = LoginStep.swap.guidance
@@ -859,11 +887,14 @@ final class PresenceModel: ObservableObject {
         guard session === api else { return }
         guard acceptsSession(r) else { return }
         append("queryKey HTTP \(r.status)")
-        guard let id = r.reply?.string("keyId") else {
+        let queryShape = LoginReply.shape(r.body)
+        recordLogin("查询钥匙响应键 " + queryShape)
+        guard let id = r.reply?.string("keyId") ?? LoginReply.findString("keyId", in: r.body) else {
             codeStatus = LoginStep.queryKey.guidance
             return
         }
         api.session.keyId = id
+        SessionVault.save(api.session)
         codeStatus = "查询成功，尚未下载钥匙。"
     }
 
