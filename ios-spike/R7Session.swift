@@ -495,7 +495,9 @@ final class R7Session: NSObject, ObservableObject, @preconcurrency CBCentralMana
             output.append("普通采样 · " + mode.rawValue + " · " + visit.quality(mode) + " · " + visit.replay(mode))
         }
         for row in visit.rows {
-            output.append(row.summary(row.road?.target ?? visit.target))
+            let target = row.road?.target ?? visit.target
+            output.append(row.summary(target))
+            output.append(FieldReport.interpret(row, target: target))
             if let road = row.road { output.append(road.report(row)) }
             if row.trial == .screen { output.append(FieldReport.diagnostic(row)) }
             let line = row.road == nil ? row.series(visit.target) : ""

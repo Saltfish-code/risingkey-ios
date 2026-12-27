@@ -103,6 +103,7 @@ struct FieldGuide {
         lines.append("时长 \(row.wallSeconds)s · 回调 \(row.total) · 目标 \(signal?.callbacks ?? 0)")
         if leg != .near { lines.append(FieldReport.diagnostic(row)) }
         lines.append("逐秒 dBm " + row.series(target))
+        lines.append(FieldReport.interpret(row, target: target))
         if let issue { lines.append(issue) }
         reports.append(lines.joined(separator: "\n"))
         appendMark()
@@ -131,6 +132,29 @@ struct FieldGuide {
 }
 
 enum FieldReport {
+    static func interpret(_ row: Capture, target: UUID?) -> String {
+        var facts = [String]()
+        if row.interrupted || row.truncated { facts.append("采集不完整") }
+        if row.total == 0 { facts.append("未记录任何蓝牙回调") }
+        if let target {
+            if let signal = row.buckets[target], signal.callbacks > 0 {
+                facts.append("目标回调 \(signal.callbacks) 次，有效信号 \(signal.samples.count) 个秒格")
+                if signal.median == nil { facts.append("不足 5 个秒格，无法计算中位数") }
+            } else if row.truncated {
+                facts.append("设备记录超限，目标回调情况未知")
+            } else if row.total > 0 {
+                facts.append("有其他广播回调，未记录目标回调")
+            }
+        } else {
+            facts.append("未选目标，无法判断目标信号")
+        }
+        if row.total > 0 && row.missingSegments {
+            facts.append("至少一个完整的 15 秒段内未记录任何回调")
+        }
+        return "观察：" + facts.joined(separator: "，") +
+            "\n原因未定：单轮无法判断车辆是否停播、系统是否限制回调或官方钥匙是否干扰。请在相同条件下复测。"
+    }
+
     static func diagnostic(_ row: Capture) -> String {
         // Exclude parking proximity and location bins from both report types.
         var bluetooth = row

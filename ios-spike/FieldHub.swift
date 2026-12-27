@@ -64,6 +64,7 @@ private struct GuidedRound: View {
                         Text("请用官方方式确认车锁，再分享记录。本次仅观察蓝牙，不能确认车锁动作。")
                     } else {
                         Text("第 \(guide.number) / 8 步 · \(guide.carry)").font(Design.headline)
+                            .accessibilityLabel("共 8 步，第 \(guide.number) 步，\(guide.carry)")
                         ProgressView(value: Double(guide.number), total: 8)
                             .accessibilityHidden(true)
                         Text(guide.leg.rawValue).font(Design.title).accessibilityAddTraits(.isHeader)
@@ -113,6 +114,7 @@ private struct GuidedRound: View {
     private func option(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title).underline(selected)
+                .fixedSize(horizontal: false, vertical: true)
                 .foregroundStyle(selected ? Design.accent : Design.primaryText).panel()
         }.accessibilityLabel(Text(title)).accessibilityAddTraits(selected ? .isSelected : [])
     }

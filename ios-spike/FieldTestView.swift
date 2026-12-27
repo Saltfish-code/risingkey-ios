@@ -11,6 +11,7 @@ struct FieldTestView: View {
                 VStack(alignment: .leading, spacing: Design.small) {
                     ForEach(SignalSample.positions, id: \.self) { position in
                         Button(position) { model.beginSample(position) }
+                            .accessibilityLabel(Text("开始标定，" + position))
                     }
                 }
                 .secondaryAction()
@@ -22,11 +23,13 @@ struct FieldTestView: View {
                         Text("\(sample.position) · 还剩 \(SignalSample.duration - model.elapsed) 秒 · \(sample.points.count) 个读数")
                             .font(Design.caption.monospacedDigit())
                         Button("取消") { model.cancelSample() }
+                            .accessibilityLabel("取消本次信号标定")
                     }
                 }
                 ForEach(SignalSample.positions, id: \.self) { position in
                     if let result = model.results[position] {
-                        Text(result.summary).font(Design.caption).foregroundStyle(Design.secondaryText)
+                        Text(result.summary).font(.body).foregroundStyle(Design.primaryText)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 Text("仅记录信号，不触发车控。标定结束再锁屏测试。")
@@ -55,7 +58,9 @@ struct ReportView: View {
                         let report = FieldReport.calibration(model.history[index])
                         ShareLink(item: report) {
                             Text("历史报告 \(index + 1)").frame(minHeight: Design.target)
-                        }.padding(.vertical, Design.compact)
+                        }
+                        .accessibilityLabel("分享历史信号报告，第 \(index + 1) 份")
+                        .padding(.vertical, Design.compact)
                     }
                     Button("清空本机历史报告", role: .destructive) { confirm = true }
                         .confirmationDialog("清空历史报告？当前日志保留。", isPresented: $confirm) {

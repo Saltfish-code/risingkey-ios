@@ -34,6 +34,8 @@ do {
             开始 1970-01-01T00:00:00Z
             时长 20s · 回调 5 · 目标 5
             逐秒 dBm -61,-61,-61,-61,-61,–,–,–,–,–,–,–,–,–,–,–,–,–,–,–
+            观察：目标回调 5 次，有效信号 5 个秒格
+            原因未定：单轮无法判断车辆是否停播、系统是否限制回调或官方钥匙是否干扰。请在相同条件下复测。
             """)
         } else {
             guide.mark(zero)
@@ -58,6 +60,17 @@ do {
     precondition(guide.export.components(separatedBy: "已回到车边 1970-01-01T00:00:58Z").count == 3)
     precondition(!guide.export.contains("private") && !guide.export.contains(target.uuidString))
     precondition(guide.export.contains("没有后台回调"))
+    precondition(guide.export.contains("观察：未记录任何蓝牙回调"))
+    precondition(FieldReport.interpret(screen, target: nil).contains("未选目标"))
+    var sparse = screen
+    sparse.add(UUID(), name: "private", rssi: -70, elapsed: 1)
+    let other = FieldReport.interpret(sparse, target: target)
+    precondition(other.contains("未记录目标回调") && other.contains("15 秒段"))
+    precondition(!other.contains("private") && !other.contains(target.uuidString))
+    sparse.add(target, name: nil, rssi: 127, elapsed: 2)
+    sparse.interrupted = true
+    let partial = FieldReport.interpret(sparse, target: target)
+    precondition(partial.contains("采集不完整") && partial.contains("有效信号 0 个秒格"))
     var retry = FieldGuide()
     retry.choose(pocket: true)
     retry.start(zero)
