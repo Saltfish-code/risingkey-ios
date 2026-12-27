@@ -143,7 +143,7 @@ struct CaptchaView: UIViewRepresentable {
             URLQueryItem(name: "enableClose", value: "true")
         ]
         return components?.url
-    }()
+    }
 
     private static let androidUserAgent = "Mozilla/5.0 (Linux; Android 14; ALN-AL00 Build/HUAWEIALN-AL00; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/114.0.5735.196 Mobile Safari/537.36"
 
