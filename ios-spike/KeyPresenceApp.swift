@@ -274,9 +274,8 @@ final class PresenceModel: ObservableObject {
         didSet { invalidateIdentity(previousPhone: oldValue, previousVIN: vin) }
     }
     @Published var vcode = ""
-    @Published var vin = "" {
-        didSet { invalidateIdentity(previousPhone: phone, previousVIN: oldValue) }
-    }
+    // Editing VIN after login must not drop the session (VIN is chosen per vehicle).
+    @Published var vin = ""
     private var identity: LoginIdentity {
         LoginIdentity(phone: phone, vin: vin, device: Self.deviceID())
     }

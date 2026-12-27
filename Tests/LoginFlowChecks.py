@@ -81,7 +81,7 @@ class LoginFlowChecks(unittest.TestCase):
 
     def test_identity_invalidation(self):
         self.assertIn("didSet { invalidateIdentity(previousPhone: oldValue, previousVIN: vin)", SOURCE)
-        self.assertIn("didSet { invalidateIdentity(previousPhone: phone, previousVIN: oldValue)", SOURCE)
+        self.assertNotIn("previousVIN: oldValue", SOURCE)
         self.ordered("invalidateIdentity", "device: api.session.deviceId", "identity.requiresLogout", "clearLogin()")
         self.ordered("run", "invalidateIdentity(", "guard session === api", "try await work()")
         self.ordered("sendCode", "verification.consume(requestID)", "try await sender.sendVCode", "guard self.api === session", "guard sent else", "self.api = sender", "self.stage = .codeSent")
