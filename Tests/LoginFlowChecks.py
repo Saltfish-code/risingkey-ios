@@ -31,7 +31,7 @@ class LoginFlowChecks(unittest.TestCase):
                         "config.urlCache = nil", "config.urlCredentialStorage = nil"):
             self.assertTrue(setting in API)
         self.assertFalse(re.search(r"URLSession.shared|UserDefaults|SecItem|httpCookieStorage\s*=", API))
-        self.assertEqual(API.count("transport.data(for: req)"), 3)
+        self.assertEqual(API.count("transport.data(for: req)"), 4)
         self.assertFalse(re.search(r"UserDefaults.*(?:session|token|vcode|validate)", SOURCE, re.I))
 
     def test_login_logs(self):
