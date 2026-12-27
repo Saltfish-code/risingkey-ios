@@ -232,9 +232,21 @@ class LoginFlowChecks(unittest.TestCase):
         self.assertIn("field.resetOfficialKeyState(reason: \"vehicleChanged\")", SOURCE)
         self.assertIn("field.noteOfficialKeyState(token: token)", method("noteOfficialKeyState"))
         diag = (Path(__file__).resolve().parents[1] / "ios-spike/FieldDiagnosticsView.swift").read_text()
-        for token in ("notActivated", "activatedNotConnected", "connected", "replacePrompt"):
+        for token in ("notActivated", "notConnectedUnknown", "activatedNotConnected", "connected", "replacePrompt"):
             self.assertIn('model.noteOfficialKeyState("%s")' % token, diag)
-        self.assertIn("官方副卡状态: \\(keyState) · 来源 \\(keySource)", (Path(__file__).resolve().parents[1] / "ios-spike/FieldSession.swift").read_text())
+        self.assertIn('Button("未连接（激活未知）")', diag)
+        self.assertIn('Button("已激活未连接")', diag)
+        self.assertIn("只有官方明确显示已激活才选「已激活未连接」", diag)
+        session = (Path(__file__).resolve().parents[1] / "ios-spike/FieldSession.swift").read_text()
+        self.assertIn("官方副卡状态: \\(keyState) · 来源 \\(keySource)", session)
+        self.assertIn("未连接（激活未知）", session)
+        self.assertIn("已激活，当前未连接/已关闭", session)
+        self.assertIn("private var stagedOfficialToken: String?", session)
+        self.assertIn("officialKeyStateCarried", session)
+        self.assertIn("if let token = stagedOfficialToken,", session)
+        self.assertIn("!isTerminal(r), r.phase != \"恢复受限\"", session)
+        self.assertIn("let shownOfficial = terminal ? stagedLabel : (r.officialKeyState ?? stagedLabel)", session)
+        self.assertIn("stagedOfficialToken = nil", session)
         self.assertIn("官方显示已连接不代表自研 App 车辆确认或可执行 RKE", diag)
 
     def test_cleanup(self):

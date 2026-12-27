@@ -140,6 +140,8 @@ final class FieldSession {
     private(set) var report: FieldRoundReport?
     private(set) var snapshot: FieldSnapshot = .empty
     private(set) var observationToken = 0
+    /// E07：本次账号+车辆观察中用户目视的官方副卡状态（暂存）；开始新目标轮时带入，切账号/换车清零。
+    private var stagedOfficialToken: String?
     private(set) var ignoredForeignEventCount = 0
     private(set) var shareCancelledCount = 0
     /// 本轮从未发送车辆动作；保留计数替身给离线测试断言为 0。
@@ -256,8 +258,19 @@ final class FieldSession {
         r.lastReliablePhase = "搜索中"
         r.keyMaterialReady = keyMaterialReady
         r.uiFlags = pendingUIFlags
+        if let token = stagedOfficialToken,
+           let entry = FieldSession.officialKeyStates.first(where: { $0.token == token }) {
+            r.officialKeyState = entry.label
+            r.officialKeySource = "用户目视官方App页面"
+        } else {
+            r.officialKeyState = "未知（未核对）"
+            r.officialKeySource = nil
+        }
         report = r
         recordEvent("startRound", detail: "round#\(index)") { _, _, _ in }
+        if let token = stagedOfficialToken {
+            recordEvent("officialKeyStateCarried", detail: "state=\(token)") { _, _, _ in }
+        }
         _ = observationToken
     }
 
@@ -676,32 +689,49 @@ final class FieldSession {
     static let officialKeyStates: [(token: String, label: String)] = [
         ("unknown", "未知（未核对）"),
         ("notActivated", "未激活（官方显示立即激活）"),
+        ("notConnectedUnknown", "未连接（激活未知）"),
         ("activatedNotConnected", "已激活，当前未连接/已关闭"),
         ("connected", "已连接（官方页面显示已连接）"),
         ("replacePrompt", "官方提示替换/解绑/覆盖（已停止，未操作）")
     ]
 
+    private var stagedOfficialLabel: String {
+        guard let token = stagedOfficialToken,
+              let entry = FieldSession.officialKeyStates.first(where: { $0.token == token }) else {
+            return "未知（未核对）"
+        }
+        return entry.label
+    }
+
     /// E07：只记录用户目视官方 App（副卡）页面原文；不改变车辆确认、认证或 RKE 状态。
+    /// 有活动轮次时写入当前轮；无活动轮次或只剩历史终态时只暂存到本次观察，不改写历史报告；
+    /// 下一次开始目标轮时由 startRound 带入。
     func noteOfficialKeyState(token: String) {
         guard let entry = FieldSession.officialKeyStates.first(where: { $0.token == token }) else { return }
-        guard let r = report, r.roundIndex > 0, r.phase != "恢复受限" else { return }
-        recordEvent("officialKeyStateMarked", detail: "state=\(token)") { rr, _, _ in
-            rr.officialKeyState = entry.label
-            rr.officialKeySource = token == "unknown" ? nil : "用户目视官方App页面"
+        stagedOfficialToken = token == "unknown" ? nil : token
+        if let r = report, r.roundIndex > 0, !isTerminal(r), r.phase != "恢复受限" {
+            recordEvent("officialKeyStateMarked", detail: "state=\(token)") { rr, _, _ in
+                rr.officialKeyState = entry.label
+                rr.officialKeySource = token == "unknown" ? nil : "用户目视官方App页面"
+            }
+        } else {
+            publish()
         }
     }
 
-    /// E07：切换账号/换车后不沿用官方副卡钥匙状态。
+    /// E07：切换账号/换车后不沿用官方副卡钥匙状态（清空暂存；只改活动轮次，不改写历史终态报告）。
     func resetOfficialKeyState(reason: String) {
-        guard let r = report else { return }
+        stagedOfficialToken = nil
         let safe = (reason == "accountChanged" || reason == "vehicleChanged") ? reason : "unknown"
-        if var rr = report {
-            rr.officialKeyState = "未知（未核对）"
-            rr.officialKeySource = nil
-            report = rr
+        guard let r = report else {
+            publish()
+            return
         }
-        if r.roundIndex > 0 && r.phase != "恢复受限" {
-            recordEvent("officialKeyStateReset", detail: "reason=\(safe)", persist: true) { _, _, _ in }
+        if r.roundIndex > 0, !isTerminal(r), r.phase != "恢复受限" {
+            recordEvent("officialKeyStateReset", detail: "reason=\(safe)") { rr, _, _ in
+                rr.officialKeyState = "未知（未核对）"
+                rr.officialKeySource = nil
+            }
         } else {
             publish()
         }
@@ -895,8 +925,11 @@ final class FieldSession {
     }
 
     private func publish() {
+        let stagedLabel = stagedOfficialLabel
         guard let r = report else {
-            snapshot = .empty
+            var empty = FieldSnapshot.empty
+            empty.officialKeyState = stagedLabel
+            snapshot = empty
             onChange?(snapshot)
             return
         }
@@ -904,6 +937,8 @@ final class FieldSession {
         let connecting = r.linkState == "连接中"
         let terminal = isTerminal(r)
         let shown = r.saveFailed ? "保存失败" : r.status
+        // 界面“当前记录”显示活动轮次的值；历史终态报告不改写，显示本次暂存（无则未知）。
+        let shownOfficial = terminal ? stagedLabel : (r.officialKeyState ?? stagedLabel)
         var s = FieldSnapshot(
             roundIndex: r.roundIndex,
             roundId: r.roundId,
@@ -925,7 +960,7 @@ final class FieldSession {
             saveNotice: r.saveNotice,
             lastPersistedSeq: r.saveSeqPersisted,
             recoveryNotice: r.recoveryNotice,
-            officialKeyState: r.officialKeyState ?? "未知（未核对）",
+            officialKeyState: shownOfficial,
             ended: r.ended,
             hasReport: r.roundIndex > 0)
         s.vehicleConfirmed = false

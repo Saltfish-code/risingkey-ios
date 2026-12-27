@@ -647,58 +647,88 @@ do {
     expect(s.snapshot.status == "本轮已看到" && s.report?.firstCause == nil, "E02", "用户取消后旧连接的迟到失败不得改成断开")
 }
 
-// E07 官方副卡状态合成检查：白名单枚举、来源、不改变车辆确认/RKE、切账号/换车重置、旧版缺字段报告仍可读。
+// E07 官方副卡状态合成检查：暂存/带入新轮、历史报告不改写、无历史/恢复旧报告/浏览转目标/切换账号车辆、两种原文文案、旧报告兼容。
 do {
     let fs = MemoryFieldFileSystem()
     let store = FieldReportStore(directory: "/offline/e07", fs: fs)
     var clock: Int64 = 0
     let s = FieldSession(info: info, store: store, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
-    s.startRound(keyMaterialReady: true)
-    expect(s.snapshot.officialKeyState == "未知（未核对）", "E07", "默认应为未知（未核对）")
-    expect(s.exportSummary().contains("官方副卡状态: 未知（未核对）"), "E07", "摘要应显示默认未知")
-    let keyCases: [(String, String)] = [
-        ("notActivated", "未激活"), ("activatedNotConnected", "已激活，当前未连接"),
-        ("connected", "已连接"), ("replacePrompt", "官方提示替换/解绑/覆盖")
-    ]
-    for (token, prefix) in keyCases {
-        clock += 10
-        s.noteOfficialKeyState(token: token)
-        expect(s.snapshot.officialKeyState.hasPrefix(prefix), "E07", "token \(token) 文案不符：\(s.snapshot.officialKeyState)")
-        expect(s.report?.officialKeySource == "用户目视官方App页面", "E07", "应标来源用户目视")
-        expect(s.snapshot.vehicleConfirmed == false && s.snapshot.canSendRKE == false, "E07", "官方状态不得给自研确认或启用 RKE")
-        expect(s.exportSummary().contains("来源 用户目视官方App页面"), "E07", "摘要应标来源")
-    }
-    let keep = s.snapshot.officialKeyState
+    // A. 无历史报告：只暂存到本次观察，不凭空建报告；开新轮时带入。
+    expect(s.report == nil && s.snapshot.officialKeyState == "未知（未核对）", "E07", "默认应为未知（未核对）")
+    s.noteOfficialKeyState(token: "connected")
+    expect(s.report == nil, "E07", "无历史时记录不应凭空建报告")
+    expect(s.snapshot.officialKeyState.hasPrefix("已连接"), "E07", "暂存状态应显示在界面")
     s.noteOfficialKeyState(token: "arbitrary")
-    expect(s.snapshot.officialKeyState == keep, "E07", "非白名单 token 应被忽略")
-    s.noteOfficialKeyState(token: "connected")
-    s.resetOfficialKeyState(reason: "accountChanged")
-    expect(s.snapshot.officialKeyState == "未知（未核对）" && s.report?.officialKeySource == nil, "E07", "切账号应重置为未知且来源为空")
-    s.noteOfficialKeyState(token: "connected")
-    s.resetOfficialKeyState(reason: "vehicleChanged")
-    expect(s.snapshot.officialKeyState == "未知（未核对）", "E07", "换车应重置为未知")
+    expect(s.snapshot.officialKeyState.hasPrefix("已连接"), "E07", "非白名单 token 应被忽略")
+    clock = 10
+    s.startRound(keyMaterialReady: true)
+    expect(s.report?.officialKeyState?.hasPrefix("已连接") == true && s.report?.officialKeySource == "用户目视官方App页面", "E07", "新轮应带入暂存状态与来源")
+    expect(s.snapshot.vehicleConfirmed == false && s.snapshot.canSendRKE == false, "E07", "官方已连接不得确认车辆或启用 RKE")
+    expect(s.exportSummary().contains("官方副卡状态: 已连接（官方页面显示已连接） · 来源 用户目视官方App页面"), "E07", "摘要应含带入状态与来源")
+    // 两种原文：仅“未连接/已关闭”与明确“已激活未连接”必须区分。
+    s.noteOfficialKeyState(token: "notConnectedUnknown")
+    expect(s.report?.officialKeyState == "未连接（激活未知）", "E07", "仅未连接应为未连接（激活未知）")
+    expect(s.exportSummary().contains("官方副卡状态: 未连接（激活未知）"), "E07", "导出应显示未连接（激活未知）")
+    s.noteOfficialKeyState(token: "activatedNotConnected")
+    expect(s.report?.officialKeyState == "已激活，当前未连接/已关闭", "E07", "明确已激活才记已激活未连接")
+    expect(s.exportSummary().contains("官方副卡状态: 已激活，当前未连接/已关闭"), "E07", "导出应区分两种原文")
+    // B. 浏览转目标：停止当前轮并新开目标轮时暂存继续带入；旧轮归档文件不被改写。
     s.noteOfficialKeyState(token: "replacePrompt")
-    let restored = FieldSession(info: info, store: store)
+    clock = 20
+    s.userStop()
+    let oldRoundFile = fs.files.keys.sorted().last.flatMap { fs.files[$0] }
+    expect(oldRoundFile != nil, "E07", "旧轮应已落盘")
+    clock = 30
+    s.startRound(keyMaterialReady: true)
+    expect(s.report?.roundIndex == 2 && s.report?.officialKeyState?.hasPrefix("官方提示替换/解绑/覆盖") == true, "E07", "浏览转目标应带入暂存状态")
+    let oldDataAfter = fs.files.keys.sorted().first.flatMap { fs.files[$0] }
+    expect(oldDataAfter == oldRoundFile, "E07", "新轮不得改写旧轮文件")
+    // C. 有历史终态报告时：记录只更新本次暂存与界面，不改写历史报告；导出仍为历史值。
+    clock = 40
+    s.userStop()
+    let round2File = fs.files.keys.sorted().last.flatMap { fs.files[$0] }
+    clock = 50
+    s.noteOfficialKeyState(token: "notActivated")
+    expect(s.snapshot.officialKeyState.hasPrefix("未激活"), "E07", "历史终态后记录应显示为当前暂存")
+    expect(fs.files.keys.sorted().last.flatMap { fs.files[$0] } == round2File, "E07", "历史终态报告不得被当前记录改写")
+    expect(s.exportSummary().contains("官方提示替换/解绑/覆盖"), "E07", "导出当前历史报告仍保持原值")
+    // D. 恢复旧报告后：旧报告保留原状态；本次暂存默认未知；新轮带入新记录。
+    let restored = FieldSession(info: info, store: store, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
     _ = restored.recoverOnLaunch()
-    expect(restored.snapshot.officialKeyState.hasPrefix("官方提示替换/解绑/覆盖"), "E07", "重启后应恢复已记录状态")
-    expect(restored.snapshot.vehicleConfirmed == false, "E07", "恢复后车辆确认仍为否")
-    var stripped = false
+    expect(restored.snapshot.officialKeyState == "未知（未核对）", "E07", "重启后本次观察暂存应为未知")
+    expect(restored.exportSummary().contains("官方提示替换/解绑/覆盖"), "E07", "重启读取旧报告保留原状态")
+    restored.noteOfficialKeyState(token: "notConnectedUnknown")
+    clock = 60
+    restored.startRound(keyMaterialReady: true)
+    expect(restored.report?.roundIndex == 3 && restored.report?.officialKeyState == "未连接（激活未知）", "E07", "恢复旧报告后新轮应带入新暂存")
+    // E. 切换账号/车辆：清活动轮次与暂存；历史终态文件不改写。
+    restored.noteOfficialKeyState(token: "connected")
+    restored.resetOfficialKeyState(reason: "accountChanged")
+    expect(restored.report?.officialKeyState == "未知（未核对）" && restored.report?.officialKeySource == nil, "E07", "切账号应清活动轮次状态")
+    restored.noteOfficialKeyState(token: "connected")
+    clock = 70
+    restored.userStop()
+    let round3File = fs.files.keys.sorted().last.flatMap { fs.files[$0] }
+    restored.noteOfficialKeyState(token: "connected")
+    restored.resetOfficialKeyState(reason: "vehicleChanged")
+    expect(restored.snapshot.officialKeyState == "未知（未核对）", "E07", "换车后界面应未知")
+    expect(fs.files.keys.sorted().last.flatMap { fs.files[$0] } == round3File, "E07", "换车重置不得改写历史终态报告")
+    clock = 80
+    restored.startRound(keyMaterialReady: true)
+    expect(restored.report?.roundIndex == 4 && restored.report?.officialKeyState == "未知（未核对）", "E07", "换车后新轮应带未知")
+    // F. 旧版缺 officialKeyState/officialKeySource 字段仍可解码，不触发恢复受限。
     for (path, data) in fs.files {
         if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             var dict = obj
             dict.removeValue(forKey: "officialKeyState")
             dict.removeValue(forKey: "officialKeySource")
-            if let nd = try? JSONSerialization.data(withJSONObject: dict) {
-                fs.files[path] = nd
-                stripped = true
-            }
+            if let nd = try? JSONSerialization.data(withJSONObject: dict) { fs.files[path] = nd }
         }
     }
-    expect(stripped, "E07", "应找到可改写的旧格式报告")
-    let legacy = FieldSession(info: info, store: store)
+    let legacy = FieldSession(info: info, store: store, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
     let legacyResult = legacy.recoverOnLaunch()
     if case .loaded = legacyResult {
-        expect(legacy.snapshot.officialKeyState == "未知（未核对）", "E07", "旧报告缺新字段应显示未知（未核对）")
+        expect(legacy.snapshot.officialKeyState == "未知（未核对）", "E07", "旧报告缺新字段应显示未知")
     } else {
         expect(false, "E07", "旧报告缺 officialKeyState 字段时应仍可读取")
     }
