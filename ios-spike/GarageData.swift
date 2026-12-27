@@ -48,7 +48,13 @@ struct GarageData: Decodable {
     struct Trip: Decodable {
         let startTimeMs, endTimeMs: Int64
         let distanceKm: Double
-        let startSoc, endSoc: Double?
+        let startSoc, endSoc, energyKwh: Double?
+
+        var averageSpeedKmh: Double? {
+            guard valid else { return nil }
+            return distanceKm * 3_600_000 / Double(endTimeMs - startTimeMs)
+        }
+
         var valid: Bool {
             startTimeMs > 0 && endTimeMs > startTimeMs && endTimeMs < 4102444800000 && (0...5000).contains(distanceKm)
         }
@@ -100,8 +106,7 @@ struct GarageData: Decodable {
         "period":{"bmsPackSocDsp":65,"imcuVehElecRng":300,"vehOdo":16820,"vehSpeed":0,"elecConsumePer100Km":16.8,"acInCarTemperature":25,"outsideCarTemperature":19,
         "frontLeftTirePressure":252,"frontRightTirePressure":250,"rearLeftTirePressure":248,"rearRightTirePressure":251,
         "frontLeftWindowPosition":0,"frontRightWindowPosition":0,"rearLeftWindowPosition":0,"rearRightWindowPosition":0,"battVoltage":12.7},
-        "ac":{"acStatus":0},"trips":[{"startTimeMs":\(t-4200000),"endTimeMs":\(t-1200000),"distanceKm":26.5,"startSoc":71,"endSoc":65},
-        {"startTimeMs":\(t-90000000),"endTimeMs":\(t-88400000),"distanceKm":14.8}],
+        "ac":{"acStatus":0},
         "charges":[{"startTimeMs":\(t-180000000),"endTimeMs":\(t-170000000),"addedKwh":28.7}]}
         """.utf8)
     }
@@ -179,6 +184,7 @@ extension GarageData.Trip {
         self.endTimeMs = endTimeMs
         guard let distanceKm: Double = fields.number("distanceKm") else { throw VehicleSnapshot.ImportError.unsupported }
         self.distanceKm = distanceKm
+        energyKwh = fields.number("energyKwh").flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
         startSoc = fields.number("startSoc").flatMap { (0...100).contains($0) ? $0 : nil }
         endSoc = fields.number("endSoc").flatMap { (0...100).contains($0) ? $0 : nil }
     }

@@ -302,7 +302,7 @@ struct GarageRoot: View {
             if let details {
                 JourneyList(details: details, now: loaded)
             } else {
-                EmptyStateView(icon: "chart.bar", title: "尚未载入行程", detail: "查看虚构示例或导入脱敏行程和充电数据。")
+                EmptyStateView(icon: "chart.bar", title: "尚未载入行程", detail: "未连接行程服务。请导入含行程或充电记录的脱敏文件。")
             }
             source
         }.navigationTitle("出行与充电")
@@ -416,6 +416,40 @@ private struct MetricRow: View {
     }
 }
 
+private extension GarageData.Trip {
+    var departure: String { Date(timeIntervalSince1970: Double(startTimeMs) / 1000).formatted() }
+    var summary: String {
+        let minutes = (endTimeMs - startTimeMs) / 60000
+        let duration = minutes == 0 ? "不足 1 分钟" : "\(minutes) 分钟"
+        return String(format: "%.1f km", distanceKm) + " · " + duration
+    }
+    var energyText: String { energyKwh.map { String(format: "%.1f kWh", $0) } ?? "暂无数据" }
+}
+
+private struct TripDetail: View {
+    let trip: GarageData.Trip
+
+    var body: some View {
+        List {
+            Section("导入记录 · 非实时") {
+                Text(trip.departure)
+                Text(trip.summary)
+                EmptyStateView(icon: "map", title: "暂无路线", detail: "当前未接入轨迹数据。")
+            }
+            Section("能耗与车速") {
+                MetricRow("耗电", value: trip.energyText)
+                MetricRow("平均速度", value: trip.averageSpeedKmh.map { String(format: "%.1f km/h", $0) } ?? "暂无数据")
+                MetricRow("出发电量 (SOC)", value: soc(trip.startSoc))
+                MetricRow("到达电量 (SOC)", value: soc(trip.endSoc))
+            }
+        }.navigationTitle("行程详情")
+    }
+
+    private func soc(_ value: Double?) -> String {
+        value.map { String(format: "%.0f%%", $0) } ?? "暂无数据"
+    }
+}
+
 private struct JourneyList: View {
     let details: GarageData
     let now: Date
@@ -430,14 +464,16 @@ private struct JourneyList: View {
             }
         }
         Section("行驶记录") {
-            if details.journeys.isEmpty { EmptyStateView(icon: "car", title: "无有效行程", detail: "请检查导入文件中的记录。") }
+            if details.journeys.isEmpty { EmptyStateView(icon: "car", title: "暂无行程", detail: "未连接行程服务。请导入含有效行程的脱敏文件。") }
             ForEach(Array(details.journeys.enumerated()), id: \.offset) { item in
                 let trip = item.element
-                VStack(alignment: .leading, spacing: Design.compact) {
-                    Text(Date(timeIntervalSince1970: Double(trip.startTimeMs) / 1000).formatted()).font(Design.caption)
-                    Text(String(format: "%.1f km", trip.distanceKm) + " · \((trip.endTimeMs-trip.startTimeMs)/60000) 分钟")
-                    if let a = trip.startSoc, let b = trip.endSoc, (0...100).contains(a), (0...100).contains(b) {
-                        Text(String(format: "电量 %.0f%% → %.0f%%", a, b)).foregroundStyle(Design.secondaryText)
+                NavigationLink {
+                    TripDetail(trip: trip)
+                } label: {
+                    VStack(alignment: .leading, spacing: Design.compact) {
+                        Text(trip.departure).font(Design.caption)
+                        Text(trip.summary)
+                        Text("耗电 " + trip.energyText).foregroundStyle(Design.secondaryText)
                     }
                 }
             }

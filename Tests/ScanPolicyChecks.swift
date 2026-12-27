@@ -334,8 +334,11 @@ do {
     let now = Date(timeIntervalSince1970: 1789000000)
     let (status, data) = try GarageData.load(GarageData.example(now: now))
     precondition(status.lock?.locked == true && status.online == false)
-    precondition(data.journeys.count == 2 && data.sessions.first?.addedKwh == 28.7)
-    precondition(data.distance(since: now.addingTimeInterval(-86400), through: now) == 26.5)
+    precondition(data.journeys.isEmpty && data.sessions.first?.addedKwh == 28.7)
+    let (_, history) = try GarageData.load(Data(#"{"trips":[{"startTimeMs":1000,"endTimeMs":1801000,"distanceKm":26.5,"energyKwh":4.2},{"startTimeMs":1,"endTimeMs":900,"distanceKm":0,"energyKwh":-1}]}"#.utf8))
+    precondition(history.journeys.count == 2 && history.journeys.first?.averageSpeedKmh == 53)
+    precondition(history.journeys.first?.energyKwh == 4.2 && history.journeys.last?.energyKwh == nil)
+    precondition(history.distance(since: Date(timeIntervalSince1970: 1), through: now) == 26.5)
     precondition(data.period?.windows == ["已关","已关","已关","已关"])
     let partial = #"{"period":{"frontLeftWindowPosition":4,"frontRightWindowPosition":24,"rearLeftWindowPosition":-1,"frontLeftTirePressure":0},"seat":{"frSeatVentLvl":9},"trips":[{"startTimeMs":99,"endTimeMs":3,"distanceKm":5}]}"#
     let (_, invalid) = try GarageData.load(Data(partial.utf8))

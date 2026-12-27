@@ -18,20 +18,30 @@ nav button{flex:1;cursor:pointer;transition:background .14s}
 nav [aria-pressed=true]{background:#162a49;color:#64b5ff}
 nav button:active{background:#242c38}
 svg{width:22px;height:22px;display:block;margin:0 auto;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round}
-button:disabled{padding:0}
-.caption{display:block;margin-top:4px;font-size:10px;color:#5f6a7a}
-button:disabled svg{background:#1a2029;border-radius:50%;padding:11px;width:44px;height:44px}
-.locks button:disabled svg{width:88px;height:88px;padding:25px}
+button{cursor:pointer}
+.caption{display:block;margin-top:4px;font-size:12px;font-weight:500;letter-spacing:.4px;color:#8591a3}
+#quick svg,.locks svg{background:#1a2029;border-radius:50%;padding:11px;width:44px;height:44px}
+.locks svg{width:88px;height:88px;padding:25px}
 .locks{max-width:280px;margin:12px auto}
 p,.row,small{font-size:13px;color:#9aa4b2;text-align:center}
 strong{display:block;color:#64b5ff;font-size:34px}
-.hero{width:100%;height:145px;background:radial-gradient(ellipse,#64b5ff40,transparent 70%);stroke:none}
+.hero{width:100%;height:100%;background:radial-gradient(ellipse,#64b5ff40,transparent 70%);stroke:none}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:16px 0}
 .grid article{margin:0}
 summary{cursor:pointer;min-height:44px;line-height:44px}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 #quick,#groups{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;text-align:center;margin-bottom:16px}
-#quick .caption,#groups .caption{font-size:12px;color:#9aa4b2}
+#quick button,#groups button,.locks button{color:#64b5ff;padding:0}
+button .caption,.warning .caption,.danger .caption{color:inherit}
+.warning{color:#f5b73b}.danger{color:#f05252}
+.vehicle{position:relative;max-width:350px;margin:auto;aspect-ratio:340/150}
+.spot{position:absolute;transform:translate(-50%,-50%);padding:0}
+.spot:after{content:"";display:block;margin:auto;width:11px;height:11px;border:2px solid white;border-radius:50%;background:#10151d;box-shadow:0 0 0 6px #3499ff73}
+.spot:is(:active,:focus-visible,:hover):after{background:#64b5ff;transform:scale(1.35)}
+#history,.trip{width:100%;border-radius:16px;background:#171e28;text-align:left;padding:14px;color:inherit;font-size:16px}
+#history span{float:right;color:#64b5ff}
+#records .trip{margin-top:10px;color:inherit;padding:14px}
+#records small{display:block;text-align:left;margin-top:6px}
 #groups svg{background:#64b5ff17;border-radius:50%;width:44px;height:44px;padding:11px}
 #groups button,dialog button{cursor:pointer;color:#64b5ff;padding:0}
 button:enabled:active{opacity:.7}
@@ -48,10 +58,18 @@ dialog .grid{background:#171e28;border-radius:18px;padding:8px}
 <article><p style="text-align:left;margin:0 0 10px">未读取实时车况</p>
 <div class="row" id="strip"></div></article>
 <div class="energy"></div>
-<svg class="hero" viewBox="0 0 340 132" aria-hidden="true">
+<div class="vehicle">
+<svg class="hero" viewBox="0 0 340 150" aria-hidden="true">
 <defs><linearGradient id="paint" x2="0" y2="1"><stop stop-color="#e8edf5"/><stop offset="1" stop-color="#64b5ff"/></linearGradient></defs>
+<ellipse cx="170" cy="119" rx="159" ry="11" fill="black" style="filter:blur(5px)"/>
 <path fill="url(#paint)" fill-rule="evenodd" d="M12 85Q14 63 30 60L84 49Q118 19 151 18H192Q220 18 270 49L317 57Q329 59 330 73V93L305 99A30 30 0 0 0 245 99H98A30 30 0 0 0 38 99L12 92ZM97 50L162 48V25Q127 23 97 50M172 25V48H252Q213 21 172 25"/>
 <g stroke="#91caff" stroke-width="9"><circle cx="68" cy="98" r="18"/><circle cx="275" cy="98" r="18"/></g></svg>
+<button class="spot" aria-label="车灯" style="left:10%;top:46%"></button>
+<button class="spot" aria-label="车窗" style="left:43%;top:25%"></button>
+<button class="spot" aria-label="车门" style="left:48%;top:59%"></button>
+<button class="spot" aria-label="充电口" style="left:70%;top:45%"></button>
+<button class="spot" aria-label="尾门" style="left:90%;top:46%"></button>
+</div>
 <center>当前门锁未知</center>
 <div class="locks" id="locks"></div>
 <p>车控与无感解锁未接通，请使用官方钥匙并现场确认。</p>
@@ -62,7 +80,7 @@ dialog .grid{background:#171e28;border-radius:18px;padding:8px}
 <section hidden>
 <h1>信息</h1><p>未读取实时车况</p><div class="energy"></div>
 <div class="grid"></div>
-<article>停车位置</article><article>车况文件<p>尚未载入记录 · 导入单车脱敏 JSON</p></article><article>行程与充电<p>暂无数据</p></article>
+<article>停车位置</article><article>车况文件<p>尚未载入记录 · 导入单车脱敏 JSON</p></article><button id="history">行程与充电<span>›</span></button>
 </section>
 <section hidden>
 <h1>我的</h1>
@@ -79,7 +97,42 @@ dialog .grid{background:#171e28;border-radius:18px;padding:8px}
 <output></output>
 <div class="grid"></div>
 </dialog>
+<dialog id="records" aria-labelledby="heading">
+<header><h2 id="heading">行程与充电</h2><form method="dialog"><button>完成</button></form></header>
+<div id="content"></div>
+</dialog>
 <script>
+const records=document.querySelector('#records')
+const content=document.querySelector('#content')
+const trips=[
+  {date:'12月26日 18:10',km:26.5,min:50,kwh:4.2,start:71,end:65},
+  {date:'12月25日 09:25',km:14.8,min:24,kwh:2.8,start:83,end:79}
+]
+const summary=t=>t.date+'<small>'+t.km+' km · '+t.min+' 分钟 · 耗电 '+t.kwh+' kWh</small>'
+function tripList(sample){
+  records.querySelector('h2').textContent='行程与充电'
+  content.innerHTML=sample?'<p class="warning">虚构示例 · 仅供预览</p>':'<p>暂无行程或充电记录 · 未连接数据服务</p>'
+  if(sample) for(const t of trips){
+    const row=document.createElement('button')
+    row.className='trip'
+    row.innerHTML=summary(t)
+    row.onclick=()=>{
+      records.querySelector('h2').textContent='行程详情'
+      content.innerHTML='<p class="warning">虚构示例 · 仅供预览</p><article>'+summary(t)+
+        '<p>暂无路线 · 未接入轨迹数据</p>平均速度 '+(60*t.km/t.min).toFixed(1)+' km/h<br>出发电量 (SOC) '+t.start+'%<br>到达电量 (SOC) '+t.end+'%</article><button>返回行程列表</button>'
+      content.querySelector('button').onclick=()=>tripList(true)
+      content.querySelector('button').focus()
+    }
+    content.append(row)
+  }
+  const toggle=document.createElement('button')
+  toggle.textContent=sample?'退出示例':'查看虚构行程示例'
+  toggle.onclick=()=>tripList(!sample)
+  content.append(toggle)
+  content.querySelector('button').focus()
+}
+document.querySelector('#history').onclick=()=>{tripList(false);records.showModal()}
+
 const paths={
   车门:'M4 20V10L10 4H20V20ZM5 11H20M14 14H17',
   车窗:'M6 20V4L2 8M6 4L10 8M18 4V20L14 16M18 20L22 16',
@@ -98,10 +151,10 @@ const paths={
 }
 const icon=k=>'<svg aria-hidden="true" viewBox="0 0 24 24"><path d="'+paths[k]+'"/></svg>'
 const fill=(selector,keys,render)=>document.querySelector(selector).innerHTML=keys.split(' ').map(render).join('')
-const disabled=k=>'<button disabled aria-label="'+k+'，车控未接通">'+icon(k)+'</button>'
+const control=k=>'<button aria-label="'+k+'">'+icon(k)+(k==='上锁'||k==='解锁'?'':caption(k))+'</button>'
 const caption=k=>'<span class="caption">'+k+'</span>'
-fill('#locks','上锁 解锁',disabled)
-fill('#quick','空调 尾门 寻车 车窗',k=>'<div>'+disabled(k)+caption(k)+'</div>')
+fill('#locks','上锁 解锁',control)
+fill('#quick','空调 尾门 寻车 车窗',control)
 paths.车身组=paths.车控
 paths.充电组=paths.充电
 const groups={
@@ -112,9 +165,15 @@ const groups={
 }
 const sheet=document.querySelector('dialog')
 const feedback=sheet.querySelector('output')
-fill('#groups',Object.keys(groups).join(' '),k=>'<button aria-haspopup="dialog">'+icon(k)+caption(k)+'</button>')
-for(const button of document.querySelectorAll('#groups button')) button.onclick=()=>{
-  const name=button.textContent
+fill('#groups',Object.keys(groups).join(' '),control)
+groups.门锁='上锁 解锁'
+const targets={车门:'门锁',上锁:'门锁',解锁:'门锁',车灯:'灯光寻车',寻车:'灯光寻车',车窗:'车身组',尾门:'车身组',充电口:'充电组',空调:'空调组'}
+for(const button of document.querySelectorAll('#groups button,#quick button,#locks button,.spot')){
+  const part=button.getAttribute('aria-label')
+  button.setAttribute('aria-haspopup','dialog')
+  button.onclick=()=>openGroup(targets[part]||part)
+}
+function openGroup(name){
   sheet.querySelector('h2').textContent=name
   feedback.textContent=''
   fill('dialog .grid',groups[name],action=>'<button>'+action+'</button>')

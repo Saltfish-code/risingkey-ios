@@ -1,6 +1,7 @@
 import SwiftUI
 
-enum ControlGroup: String, CaseIterable, Identifiable {
+enum ControlGroup: String, Identifiable {
+    case locks = "门锁"
     case climate = "空调组"
     case bodywork = "车身组"
     case locate = "灯光寻车"
@@ -10,6 +11,7 @@ enum ControlGroup: String, CaseIterable, Identifiable {
 
     var icon: String {
         switch self {
+        case .locks: return "lock"
         case .climate: return "thermometer.medium"
         case .bodywork: return "car.side"
         case .locate: return "lightbulb"
@@ -32,7 +34,7 @@ struct LocalControls: View {
                     StatusBadge(text: "本地预览·未接通", color: Design.warning)
                     Text("点按查看说明。这里不显示实时车况，也不会发送指令。")
                         .font(Design.body).foregroundStyle(Design.secondaryText)
-                    if group == nil { section("门锁", "lock", ["上锁", "解锁"]) }
+                    if group == nil || group == .locks { section("门锁", "lock", ["上锁", "解锁"]) }
                     if group == nil || group == .climate {
                         section("空调", "fan", ["开启空调", "关闭空调", "目标温度"])
                         section("座椅", "car.side", ["主驾通风", "主驾加热", "副驾通风", "副驾加热"])

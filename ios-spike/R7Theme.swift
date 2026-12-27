@@ -19,7 +19,7 @@ enum R7Theme {
     static let danger = rgb(0xF05252)
     static let textPrimary = rgb(0xE8EDF5)
     static let secondary = rgb(0x9AA4B2)
-    static let tertiary = rgb(0x5F6A7A)
+    static let tertiary = rgb(0x8591A3)
     static let rim = LinearGradient(colors: [.white.opacity(0.24), .white.opacity(0.05)],
                                     startPoint: .top, endPoint: .bottom)
 }
