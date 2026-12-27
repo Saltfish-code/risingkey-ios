@@ -1062,6 +1062,9 @@ final class PresenceModel: ObservableObject {
                 iccd?.onFrame = { [weak self] flags, seq, payload in
                     guard let self = self else { return }
                     self.append("收到 ICCE 帧 flags=0x\(String(flags, radix: 16)) seq=\(seq) 字节数=\(payload.count)")
+                    if payload.count >= 2, payload[0] == 0x01, payload[1] == 0x01 {
+                        self.append("APDU " + payload.hexString)
+                    }
                     guard payload.count >= 2, payload[0] == 0x01, payload[1] == 0x01,
                           let handshake = self.handshake else { return }
                     do {
