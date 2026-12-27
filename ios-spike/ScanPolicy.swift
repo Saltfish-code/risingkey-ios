@@ -16,7 +16,14 @@ enum ScanPolicy {
         (-127...20).contains(rssi) ? "\(rssi) dBm" : "信号未知"
     }
 
+    static let freshnessWindow: TimeInterval = 15
+
     static func fresh(_ age: TimeInterval) -> Bool {
-        age >= 0 && age < 15
+        age >= 0 && age < freshnessWindow
+    }
+
+    /// 过期计时器下一次唤醒前应等待的秒数；0 表示已过期应立即撤回新鲜度。
+    static func freshnessWait(age: TimeInterval) -> TimeInterval {
+        max(0, freshnessWindow - age)
     }
 }

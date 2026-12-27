@@ -634,6 +634,29 @@ final class FieldSession {
 
     // MARK: - 备注、噪声与隐私哨兵
 
+    /// BLE 失败回调的统一入口：PresenceModel.handleIccdFailure 与离线入口测试共用此转换。
+    /// phase == "超时"（20 秒连接/订阅超时）记为超时首因，不伪装成普通断开或系统错误；
+    /// 本地已发送后的写入失败走异步失败；其余系统断开走 disconnect（无错误时域=无、码=空）。
+    func iccdFailure(phase: String, domain: String?, code: Int?) {
+        guard let r = report else { return }
+        if isTerminal(r) {
+            // 已终态（超时/失败/停止等）后再来的系统断开只追加为后续事件，不改首因与结果。
+            if phase == "断开" || phase == "连接" || phase == "订阅" || phase == "蓝牙状态" {
+                disconnect(domain: domain, code: code)
+            }
+            return
+        }
+        // 用户取消后 linkState 回到未连接：旧连接的迟到回调不能改状态。
+        guard r.linkState == "连接中" || r.linkState == "已就绪" || r.linkState == "本地已发送" else { return }
+        if phase == "超时" {
+            deadline()
+        } else if phase == "写入", r.localResponseSent, r.linkState == "本地已发送" {
+            asyncFailure(domain: domain ?? "异步", code: code)
+        } else {
+            disconnect(domain: domain, code: code)
+        }
+    }
+
     /// 认证/协议里程碑（只接受固定名称与白名单细节，不含报文内容）。
     func noteProtocol(_ name: String, detail: String = "") {
         guard let r = report, r.roundIndex > 0, r.phase != "恢复受限" else { return }

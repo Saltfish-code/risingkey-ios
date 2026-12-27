@@ -154,9 +154,10 @@ class LoginFlowChecks(unittest.TestCase):
         self.assertIn("authFailed = true", catch)
         self.assertIn("field.asyncFailure(domain: \"本地\"", catch)
         failure = method("handleIccdFailure")
-        self.assertIn("phase == \"写入\" && fieldSnap.localResponseSent", failure)
-        self.assertIn("field.asyncFailure(domain: domain ?? \"异步\", code: code)", failure)
-        self.assertIn("field.disconnect(domain: domain, code: code)", failure)
+        self.assertIn("field.iccdFailure(phase: phase, domain: domain, code: code)", failure)
+        self.assertIn("!suppressIccdFailure", failure)
+        self.assertNotIn("field.asyncFailure", failure)
+        self.assertNotIn("field.disconnect", failure)
         self.ordered("disconnect", "authDone = false", "field.userCancelledConnection()", "iccd?.disconnect()")
         self.ordered("sendRKE", "guard canRKE", "iccd.startRKE")
         self.ordered("sendRkeChallenge", "guard canRKE", "iccd.startRKE")
@@ -185,6 +186,36 @@ class LoginFlowChecks(unittest.TestCase):
                      "field.appForeground()", "field.logout()", "field.noteGuideDismissed()"):
             self.assertIn(call, SOURCE)
         self.assertIn("FieldDiagnosticsView(model: model)", SOURCE)
+
+    def test_review_e02_e05_e06(self):
+        # E02: BLE failure callback entry maps timeout to timeout first-cause, not generic disconnect.
+        failure = method("handleIccdFailure")
+        self.assertIn("guard running, !suppressIccdFailure else { return }", failure)
+        self.assertIn("field.iccdFailure(phase: phase, domain: domain, code: code)", failure)
+        self.assertNotIn("field.disconnect(domain: domain, code: code)", failure)
+        session = (Path(__file__).resolve().parents[1] / "ios-spike/FieldSession.swift").read_text()
+        entry = re.search(r"    func iccdFailure\(.*?\n    \}", session, re.S)
+        self.assertIsNotNone(entry)
+        body = entry.group()
+        self.assertIn('if phase == "超时"', body)
+        self.assertIn("deadline()", body)
+        self.assertIn('asyncFailure(domain: domain ?? "异步", code: code)', body)
+        self.assertIn('r.linkState == "连接中" || r.linkState == "已就绪" || r.linkState == "本地已发送"', body)
+        self.assertIn("if isTerminal(r)", body)
+        policy = (Path(__file__).resolve().parents[1] / "ios-spike/ScanPolicy.swift").read_text()
+        self.assertIn("static func freshnessWait(age: TimeInterval) -> TimeInterval", policy)
+        # E05: expiry timer reschedules from lastSeen until stale, foreground re-checks, no one-shot return.
+        self.ordered("startExpiry", "while !Task.isCancelled",
+                     "ScanPolicy.freshnessWait(age: Date().timeIntervalSince(self.lastSeen))",
+                     "self.expireTarget()")
+        self.assertNotIn("15_000_000_000", method("startExpiry"))
+        self.ordered("expireTarget", "observationGeneration += 1", "field.markTargetStale()")
+        self.assertIn("else if !ScanPolicy.fresh(Date().timeIntervalSince(lastSeen))", method("recordPhase"))
+        self.assertIn("expireTarget()", method("recordPhase"))
+        # E06: pending candidate must still exist in the current candidate table and clears on stop.
+        self.assertIn("if let pickedName = pendingPick, model.candidates[pickedName] != nil", SOURCE)
+        self.assertIn("guard model.candidates[pickedName] != nil else", SOURCE)
+        self.assertIn(".onChange(of: model.running) { _, _ in pendingPick = nil }", SOURCE)
 
     def test_cleanup(self):
         self.ordered("clearLogin", "countdown?.cancel()", "countdown = nil", "secondsLeft = 0",

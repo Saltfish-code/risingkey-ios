@@ -587,6 +587,66 @@ do {
     expect(diskStore.listReportFiles().isEmpty, "DISK", "清理历史失败")
 }
 
+// E02 入口检查：从 BLE 失败回调实际使用的 FieldSession.iccdFailure 驱动（而不是直接调用 deadline/disconnect）。
+// 1) 20 秒连接/订阅超时 → 超时首因；随后迟到断开只记后续事件；重启仍保留超时首因。
+do {
+    let fs = MemoryFieldFileSystem()
+    let store = FieldReportStore(directory: "/offline/entry-timeout", fs: fs)
+    var clock: Int64 = 0
+    let s = FieldSession(info: info, store: store, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
+    s.startRound(keyMaterialReady: true)
+    clock = 10; s.markTargetSeen()
+    clock = 20; _ = s.requestConnect()
+    clock = 20020
+    s.iccdFailure(phase: "超时", domain: nil, code: nil)
+    expect(s.snapshot.status == "超时", "E02", "超时入口应得 超时，实际 \(s.snapshot.status)")
+    expect(s.report?.firstCause?.isTimeout == true && s.report?.firstCause?.hasSystemError == false, "E02", "首因应为超时且无系统错误")
+    expect(s.report?.firstCause?.phase == "连接中", "E02", "超时阶段应为连接中")
+    expect(s.report?.firstCause?.domain == "无" && s.report?.firstCause?.code == nil, "E02", "超时首因域为无、码为空，不得伪造 0")
+    clock = 25000
+    s.iccdFailure(phase: "断开", domain: "CB", code: 7)
+    expect(s.snapshot.status == "超时", "E02", "迟到断开不得覆盖超时首因")
+    expect(s.report?.firstCause?.isTimeout == true, "E02", "首因仍应为超时")
+    expect(s.report?.laterErrors.last?.domain == "CB" && s.report?.laterErrors.last?.code == 7, "E02", "迟到断开应记为后续事件")
+    expect(s.snapshot.vehicleConfirmed == false, "E02", "不得显示认证成功")
+    let restored = FieldSession(info: info, store: store)
+    _ = restored.recoverOnLaunch()
+    expect(restored.snapshot.status == "超时" && restored.report?.firstCause?.isTimeout == true, "E02", "重启后应保留超时首因")
+}
+// 2) 本地响应已发送后写入失败 → 异步失败（失败阶段=本地已发送），撤回完成标记并禁用动作；迟到成功无效。
+do {
+    let fs = MemoryFieldFileSystem()
+    let store = FieldReportStore(directory: "/offline/entry-write", fs: fs)
+    var clock: Int64 = 0
+    let s = FieldSession(info: info, store: store, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
+    s.startRound(keyMaterialReady: true)
+    clock = 10; s.markTargetSeen()
+    clock = 20; _ = s.requestConnect()
+    clock = 30; s.linkReady()
+    clock = 40; s.localResponseReturned()
+    clock = 50; s.iccdFailure(phase: "写入", domain: "CB", code: 7)
+    expect(s.snapshot.status == "失败", "E02", "写入失败入口应为失败，实际 \(s.snapshot.status)")
+    expect(s.report?.firstCause?.phase == "本地已发送", "E02", "失败阶段应为本地已发送")
+    expect(s.snapshot.localResponseSent == false && s.snapshot.authFailed == true, "E02", "应撤回完成标记")
+    expect(s.snapshot.canSendRKE == false && s.snapshot.vehicleConfirmed == false, "E02", "失败后禁用动作且不显示认证通过")
+    clock = 60; s.lateSuccess()
+    expect(s.snapshot.status == "失败" && s.snapshot.localResponseSent == false, "E02", "迟到成功不得覆盖失败")
+}
+// 3) 用户取消后，旧连接的迟到失败不得把本轮改成断开。
+do {
+    let fs = MemoryFieldFileSystem()
+    let store = FieldReportStore(directory: "/offline/entry-cancel", fs: fs)
+    var clock: Int64 = 0
+    let s = FieldSession(info: info, store: store, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
+    s.startRound(keyMaterialReady: true)
+    clock = 10; s.markTargetSeen()
+    clock = 20; _ = s.requestConnect()
+    clock = 30; s.userCancelledConnection()
+    expect(s.snapshot.status == "本轮已看到", "E02", "取消连接后回到本轮已看到")
+    clock = 40; s.iccdFailure(phase: "连接", domain: nil, code: nil)
+    expect(s.snapshot.status == "本轮已看到" && s.report?.firstCause == nil, "E02", "用户取消后旧连接的迟到失败不得改成断开")
+}
+
 let eventTotal = vectors.cases.reduce(0) { $0 + $1.events.count }
 print("------------------------------------------------------------")
 print("OFFLINE CASES: \(passCount)/\(vectors.cases.count) cases passed, \(eventTotal) events, \(failures.count) failures")

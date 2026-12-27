@@ -380,6 +380,7 @@ final class PresenceModel: ObservableObject {
     private var attemptToken = 0
     private var observationGeneration = 0
     private var localDisconnect = false
+    private var suppressIccdFailure = false
     private var bluetoothWasUnavailable = false
 
     var canConnectIccd: Bool {
@@ -613,14 +614,22 @@ final class PresenceModel: ObservableObject {
             backgroundSeconds += seconds
             let wasFresh = targetFresh
             field.appForeground()
-            if wasFresh && !targetFresh {
-                expiry?.cancel()
-                expiry = nil
-                observationGeneration += 1
-                targetPeripheral = nil
-                authDone = false
-                clearRoute()
-                append("后台空窗超过 15 秒，旧目标新鲜度已失效，等待新广播")
+            if wasFresh {
+                if !targetFresh {
+                    expiry?.cancel()
+                    expiry = nil
+                    observationGeneration += 1
+                    targetPeripheral = nil
+                    authDone = false
+                    clearRoute()
+                    append("后台空窗超过 15 秒，旧目标新鲜度已失效，等待新广播")
+                } else if !ScanPolicy.fresh(Date().timeIntervalSince(lastSeen)) {
+                    expireTarget()
+                    append("回到前台校验：已超过 15 秒未收到目标广播，等待新广播")
+                } else {
+                    observationGeneration += 1
+                    startExpiry(generation: observationGeneration)
+                }
             }
             append("回到前台，后台 \(seconds) 秒，目标广播 \(backgroundHits) 次")
             archive()
@@ -1098,6 +1107,7 @@ final class PresenceModel: ObservableObject {
         manual = false
         attemptToken += 1
         localDisconnect = true
+        suppressIccdFailure = true
         let wasActive = connecting || linkUp
         connecting = false
         authDone = false
@@ -1126,6 +1136,7 @@ final class PresenceModel: ObservableObject {
         }
         manual = true
         attemptToken += 1
+        suppressIccdFailure = false
         authDone = false
         authFailed = false
         connecting = true
@@ -1173,6 +1184,7 @@ final class PresenceModel: ObservableObject {
             observationGeneration += 1
             attemptToken += 1
             localDisconnect = true
+            suppressIccdFailure = true
             connecting = false
             authFailed = false
             authDone = false
@@ -1206,6 +1218,7 @@ final class PresenceModel: ObservableObject {
             conflict = false
             attemptToken += 1
             localDisconnect = false
+            suppressIccdFailure = false
             observationGeneration += 1
             bluetoothWasUnavailable = false
             band = nil
@@ -1304,17 +1317,18 @@ final class PresenceModel: ObservableObject {
     }
 
     private func handleIccdFailure(phase: String, domain: String?, code: Int?) {
-        guard running else { return }
+        guard running, !suppressIccdFailure else { return }
         connecting = false
         authDone = false
-        authFailed = phase == "写入"
-        if fieldSnap.ended { return }
-        if phase == "写入" && fieldSnap.localResponseSent {
-            field.asyncFailure(domain: domain ?? "异步", code: code)
+        authFailed = phase == "写入" && fieldSnap.localResponseSent && !fieldSnap.ended
+        if phase == "超时" {
+            // E02：20 秒连接/订阅超时是超时首因，不是普通断开，也不附带系统错误。
+            append("连接或订阅超时（记为超时首因）")
+        } else if phase == "写入" && fieldSnap.localResponseSent {
             append("异步写入失败，已撤回本地完成标记")
-        } else {
-            field.disconnect(domain: domain, code: code)
         }
+        field.iccdFailure(phase: phase, domain: domain, code: code)
+        if fieldSnap.ended { authDone = false }
     }
 
     private func handleIccdFrame(flags: UInt8, seq: UInt8, payload: Data) {
@@ -1349,19 +1363,33 @@ final class PresenceModel: ObservableObject {
         }
     }
 
+    private func expireTarget() {
+        guard running, targetFresh else { return }
+        observationGeneration += 1
+        targetPeripheral = nil
+        clearRoute()
+        targetFresh = false
+        authDone = false
+        field.markTargetStale()
+        updateLiveActivity("15 秒未收到目标广播", force: true)
+    }
+
+    /// E05：每次醒来按「距最后观察」重新计算剩余时间；未到点继续睡，到点立即撤回新鲜度。
     private func startExpiry(generation: Int) {
         expiry?.cancel()
         expiry = Task { [weak self] in
-            do { try await Task.sleep(nanoseconds: 15_000_000_000) } catch { return }
-            guard let self, !Task.isCancelled, self.running,
-                  self.observationGeneration == generation else { return }
-            guard !ScanPolicy.fresh(Date().timeIntervalSince(self.lastSeen)) else { return }
-            self.targetPeripheral = nil
-            self.clearRoute()
-            self.targetFresh = false
-            self.authDone = false
-            self.field.markTargetStale()
-            self.updateLiveActivity("15 秒未收到目标广播", force: true)
+            while !Task.isCancelled {
+                guard let self, self.running, self.targetFresh,
+                      self.observationGeneration == generation else { return }
+                let wait = ScanPolicy.freshnessWait(age: Date().timeIntervalSince(self.lastSeen))
+                if wait <= 0 {
+                    self.expireTarget()
+                    return
+                }
+                do {
+                    try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000) + 20_000_000)
+                } catch { return }
+            }
         }
     }
 
@@ -1399,12 +1427,9 @@ final class PresenceModel: ObservableObject {
             observationGeneration += 1
             field.markTargetSeen()
             startExpiry(generation: observationGeneration)
-        } else if now.timeIntervalSince(lastSeen) >= 1 {
-            observationGeneration += 1
-            startExpiry(generation: observationGeneration)
         }
-        field.noteTargetRefresh()
         lastSeen = now
+        field.noteTargetRefresh()
         if observed == nil { observed = peripheral.identifier; remember() }
         hits += 1
         processSignal(peripheral, rssi)
@@ -1520,11 +1545,16 @@ struct UnlockGuideView: View {
                             pendingPick = name
                         }
                     }
-                    if let pickedName = pendingPick {
+                    // E06：只对当前候选表中仍存在的名称显示确认；停止/重扫后旧选择自动失效。
+                    if let pickedName = pendingPick, model.candidates[pickedName] != nil {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("待确认：\(pickedName)").font(.footnote).fixedSize(horizontal: false, vertical: true)
                             HStack {
                                 Button("确认是本车，开始指定目标扫描") {
+                                    guard model.candidates[pickedName] != nil else {
+                                        pendingPick = nil
+                                        return
+                                    }
                                     let picked = String(pickedName.suffix(12))
                                     guard ScanPolicy.suffix(picked) != nil else { return }
                                     pendingPick = nil
@@ -1574,6 +1604,7 @@ struct UnlockGuideView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { Button("关闭") { dismiss() } }
         .interactiveDismissDisabled(model.busy)
+        .onChange(of: model.running) { _, _ in pendingPick = nil }
         .onDisappear { model.noteGuideClosed() }
     }
 

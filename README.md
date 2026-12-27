@@ -1,4 +1,4 @@
-# RisingKey iOS · 0.51（Build 61）
+# RisingKey iOS · 0.52（Build 62）
 
 ## 当前状态
 
