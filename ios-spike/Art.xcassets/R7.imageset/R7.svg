@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="340" height="150" viewBox="0 0 340 150" fill="none">
+<defs>
+  <linearGradient id="pearl" x2="0%" y2="100%">
+    <stop stop-color="#f9ffff"/><stop offset=".32" stop-color="#83a7c8"/>
+    <stop offset=".49" stop-color="#e3f5ff"/><stop offset=".54" stop-color="#91b0cd"/>
+    <stop offset=".78" stop-color="#365573"/><stop offset=".93" stop-color="#88abc7"/><stop offset="1" stop-color="#142338"/>
+  </linearGradient>
+  <linearGradient id="glass" x2="85%" y2="65%">
+    <stop stop-color="#7297b6"/><stop offset=".54" stop-color="#213448"/><stop offset="1" stop-color="#07111e"/>
+  </linearGradient>
+  <linearGradient id="alloy" x2="35%" y2="100%">
+    <stop stop-color="#fbffff"/><stop offset=".45" stop-color="#53677d"/><stop offset="1" stop-color="#bdd9ed"/>
+  </linearGradient>
+  <linearGradient id="floor" x2="0%" y2="100%">
+    <stop stop-color="#84b8de" stop-opacity=".32"/><stop offset="1" stop-color="#84b8de" stop-opacity="0"/>
+  </linearGradient>
+  <radialGradient id="shade"><stop offset=".55" stop-color="#010308"/><stop offset="1" stop-color="#010308" stop-opacity="0"/></radialGradient>
+</defs>
+<ellipse cx="170" cy="119" rx="169" ry="17" fill="url(#shade)"/>
+<path d="M22 127L319 126L292 141H48Z" fill="url(#floor)"/>
+<path d="M45 126H91L102 148H36ZM247 126H293L304 148H236Z" fill="url(#shade)"/>
+<path d="M13 93L31 73H310L324 100L295 112H39Z" fill="#080e17"/>
+<path d="M11 99L14 79Q18 67 35 63L86 51Q133 21 159 21Q205 17 251 36L302 53L322 51L316 57L325 66L329 91L321 101L298 106C301 58 239 58 242 107H96C99 58 37 58 40 106L17 104Z" fill="url(#pearl)"/>
+<path d="M21 70Q37 61 95 53L288 54L318 60Q156 54 21 70" fill="#f9ffff" opacity=".65"/>
+<path d="M86 52Q130 21 161 21Q211 18 254 38L293 52L246 51L101 56Z" fill="#0a1421"/>
+<path d="M106 52Q134 27 164 26L171 26L165 51ZM179 26Q207 26 231 34L239 49L176 51ZM237 35L278 49H246Z" fill="url(#glass)"/>
+<path d="M98 53Q135 22 163 23Q213 20 265 43" stroke="#ddf5ff" stroke-width="1.3"/>
+<path d="M103 55L284 50" stroke="#7995ae"/>
+<path d="M100 99Q172 99 239 77L233 98Z" fill="#d1edff" opacity=".29"/>
+<path d="M95 103L223 97L241 92L239 109L98 110ZM14 84L23 81L18 97L37 103H12ZM300 99L328 84L325 101L301 106Z" fill="#142436"/>
+<path d="M105 54Q98 72 106 101L215 97L244 65L241 51M171 52L169 99" stroke="#23374a" stroke-width=".65"/>
+<path d="M152 62H164M221 60H232" stroke="#364e65" stroke-width="2.4"/>
+<path d="M152 61H164M221 59H232M106 104L224 99" stroke="#cee7f7"/>
+<path d="M106 55L111 46Q128 44 122 52L115 54L116 57Z" fill="#102233"/>
+<path d="M110 49Q113 45 123 48" stroke="#b9def6" stroke-width="2"/>
+<path d="M16 76L52 68L30 76L26 89L20 90Z" fill="#192d46"/>
+<path d="M17 75L47 69M22 81L26 80" stroke="#e4ffff" stroke-width="2"/>
+<path d="M286 62L322 60L325 68L308 67Z" fill="#511932"/>
+<path d="M294 63L323 63" stroke="#ff5265" stroke-width="2"/>
+<rect x="248" y="60" width="14" height="10" rx="3" stroke="#56738d" stroke-width=".7"/>
+<g transform="translate(68 102)">
+  <circle r="25" fill="#080b10" stroke="#232e3b" stroke-width="2"/>
+  <circle r="19" fill="#101823" stroke="url(#alloy)" stroke-width="2"/>
+  <circle r="14" fill="#34404b"/>
+  <circle r="12" stroke="#212933" stroke-width="2"/>
+  <path d="M10 -8Q17 -3 13 6L9 5Z" fill="#da6640"/>
+  <path transform="rotate(0)" d="M-3 0L-6 -18L-3 -18L0 -7L6 -17L10 -16L3 0Z" fill="url(#alloy)"/>
+  <path transform="rotate(72)" d="M-3 0L-6 -18L-3 -18L0 -7L6 -17L10 -16L3 0Z" fill="url(#alloy)"/>
+  <path transform="rotate(144)" d="M-3 0L-6 -18L-3 -18L0 -7L6 -17L10 -16L3 0Z" fill="url(#alloy)"/>
+  <path transform="rotate(216)" d="M-3 0L-6 -18L-3 -18L0 -7L6 -17L10 -16L3 0Z" fill="url(#alloy)"/>
+  <path transform="rotate(288)" d="M-3 0L-6 -18L-3 -18L0 -7L6 -17L10 -16L3 0Z" fill="url(#alloy)"/>
+  <circle r="5" fill="#172234" stroke="#93a6b9"/><circle r="2" fill="#bdcedc"/>
+</g>
+<g transform="translate(270 102)">
+  <circle r="25" fill="#080b10" stroke="#232e3b" stroke-width="2"/>
+  <circle r="19" fill="#101823" stroke="url(#alloy)" stroke-width="2"/>
+  <circle r="14" fill="#34404b"/>
+  <circle r="12" stroke="#212933" stroke-width="2"/>
+  <path d="M10 -8Q17 -3 13 6L9 5Z" fill="#da6640"/>
+  <path transform="rotate(0)" d="M-3 0L-6 -18L-3 -18L0 -7L6 -17L10 -16L3 0Z" fill="url(#alloy)"/>
+  <path transform="rotate(72)" d="M-3 0L-6 -18L-3 -18L0 -7L6 -17L10 -16L3 0Z" fill="url(#alloy)"/>
+  <path transform="rotate(144)" d="M-3 0L-6 -18L-3 -18L0 -7L6 -17L10 -16L3 0Z" fill="url(#alloy)"/>
+  <path transform="rotate(216)" d="M-3 0L-6 -18L-3 -18L0 -7L6 -17L10 -16L3 0Z" fill="url(#alloy)"/>
+  <path transform="rotate(288)" d="M-3 0L-6 -18L-3 -18L0 -7L6 -17L10 -16L3 0Z" fill="url(#alloy)"/>
+  <circle r="5" fill="#172234" stroke="#93a6b9"/><circle r="2" fill="#bdcedc"/>
+</g>
+</svg>

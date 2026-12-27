@@ -28,11 +28,38 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     private var reassembly = Data()
     private var expectedSeq = 1
 
-    init(onLog: @escaping (String) -> Void) {
+    enum Link: String {
+        case starting = "准备中", scanning = "扫描中", connecting = "连接中"
+        case connected = "已连接", disconnected = "未连接"
+    }
+
+    private var scanTarget: UUID?
+    private let report: ((Link, String) -> Void)?
+
+    // Home attempts are foreground, user-initiated and never restored.
+    init(onLog: @escaping (String) -> Void, target: UUID? = nil,
+         report: ((Link, String) -> Void)? = nil) {
+        self.scanTarget = target
+        self.report = report
         self.onLog = onLog
         super.init()
         central = CBCentralManager(delegate: self, queue: .main,
-                                   options: [CBCentralManagerOptionRestoreIdentifierKey: "risingkey.icce"])
+                                   options: target == nil ? [CBCentralManagerOptionRestoreIdentifierKey: "risingkey.icce"] : nil)
+        if target != nil {
+            timeout = Timer.scheduledTimer(withTimeInterval: 15, repeats: false) { [weak self] _ in
+                self?.fail("未发现目标，请靠近车辆后重试")
+            }
+        }
+    }
+
+    func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
+                        advertisementData: [String: Any], rssi RSSI: NSNumber) {
+        guard peripheral.identifier == scanTarget else { return }
+        central.stopScan()
+        scanTarget = nil
+        timeout?.invalidate()
+        report?(.connecting, "正在检查钥匙服务")
+        connect(to: peripheral)
     }
 
     func connect(to candidate: CBPeripheral) {
@@ -40,7 +67,7 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         guard peripheral == nil else { return onLog("已有连接或正在连接，请先断开") }
         // CBPeripheral 必须由发起连接的 central 获取。
         guard let p = central.retrievePeripherals(withIdentifiers: [candidate.identifier]).first else {
-            return onLog("设备已不可用，请重新扫描")
+            return fail("设备已不可用，请重新扫描")
         }
         peripheral = p
         p.delegate = self
@@ -77,6 +104,8 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     }
 
     private func clear() {
+        scanTarget = nil
+        if central.isScanning { central.stopScan() }
         rke.reset()
         timeout?.invalidate()
         timeout = nil
@@ -90,8 +119,9 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     }
 
     private func fail(_ message: String) {
-        onLog(message)
         disconnect()
+        report?(.disconnected, message)
+        onLog(message)
     }
 
     /// 发送一条 ICCE 命令；encrypted=true 时用会话密钥 AES-128-CBC 加密
@@ -118,7 +148,14 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     // MARK: - CBCentralManagerDelegate
 
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
-        if central.state != .poweredOn { clear() }
+        if central.state == .poweredOn, scanTarget != nil {
+            central.scanForPeripherals(withServices: nil)
+            if central.isScanning { report?(.scanning, "正在查找已记住的目标") }
+            else { fail("无法开始扫描") }
+        } else if central.state != .poweredOn {
+            clear()
+            report?(.disconnected, central.state == .unauthorized ? "请在设置中允许蓝牙访问" : "蓝牙不可用，请检查系统设置")
+        }
         onLog("ICCE 蓝牙状态: \(central.state.rawValue)")
     }
 
@@ -135,12 +172,14 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
         guard self.peripheral === peripheral else { return }
         clear()
+        report?(.disconnected, "连接失败，请重试")
         onLog("连接失败，错误码 \((error as NSError?)?.code ?? -1)")
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         guard self.peripheral === peripheral else { return }
         clear()
+        report?(.disconnected, "连接已断开")
         onLog("蓝牙已断开，错误码 \((error as NSError?)?.code ?? 0)")
     }
 
@@ -173,10 +212,22 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         timeout?.invalidate()
         timeout = nil
         ready = writeChar != nil
+        if report != nil {
+            guard ready else { return fail("钥匙服务不支持写入") }
+            report?(.connected, "仅蓝牙链路，钥匙未认证")
+        }
         onLog(ready ? "GATT 就绪，通知已订阅（未认证）" : "已订阅，仅接收，不支持带响应写入")
     }
 
+    func peripheral(_ peripheral: CBPeripheral, didModifyServices invalidatedServices: [CBService]) {
+        guard self.peripheral === peripheral,
+              invalidatedServices.contains(where: { $0.uuid == Self.serviceUUID }) else { return }
+        fail("钥匙服务已失效，请重新连接")
+    }
+
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
+        // The home indicator needs subscription state only.
+        guard report == nil else { return }
         guard self.peripheral === peripheral, characteristic === notifyChar,
               error == nil, let data = characteristic.value else { return }
         guard let parsed = IccdFramer.parse(data) else {

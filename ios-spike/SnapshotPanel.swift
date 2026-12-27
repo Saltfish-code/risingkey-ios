@@ -3,6 +3,8 @@ import UserNotifications
 import UniformTypeIdentifiers
 
 struct GarageRoot: View {
+    @StateObject private var keyLink = HomeKeyLink()
+    @AppStorage("road.target") private var rememberedTarget = ""
     @StateObject private var session = R7Session()
     @StateObject private var model = PresenceModel()
     @Environment(\.scenePhase) private var phase
@@ -38,6 +40,19 @@ struct GarageRoot: View {
                     if let route = preview {
                         Label(route.title + " · 未接通，未发送指令", systemImage: route.symbol)
                             .font(Design.caption).foregroundStyle(Design.warning)
+                    }
+                    Button {
+                        keyLink.toggle(target: rememberedTarget, busy: session.running || session.preparing || model.running)
+                    } label: {
+                        HStack {
+                            Image(systemName: "key.fill")
+                            Text("蓝牙钥匙 · " + keyLink.state.rawValue)
+                            Spacer()
+                            Text(keyLink.action).foregroundStyle(Design.accent)
+                        }.font(Design.headline).frame(minHeight: Design.target).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                    if !keyLink.detail.isEmpty {
+                        Text(keyLink.detail).font(Design.caption).foregroundStyle(Design.secondaryText)
                     }
                     HomeOverview(parking: session.parking, status: status,
                                  sourceTitle: sourceTitle, loaded: loaded)
@@ -81,8 +96,12 @@ struct GarageRoot: View {
         Button { tab = target } label: {
             Image(systemName: icon).font(.headline)
                 .frame(maxWidth: .infinity, minHeight: Design.target).padding(.vertical, 4)
-                .contentShape(Capsule())
-        }.buttonStyle(CapsuleItemStyle(selected: tab == target))
+                .contentShape(Rectangle())
+                .foregroundStyle(tab == target ? Design.accent : Design.secondaryText)
+                .overlay(alignment: .bottom) {
+                    if tab == target { Circle().fill(Design.accent).frame(width: 5, height: 5) }
+                }
+        }.buttonStyle(.plain)
             .accessibilityLabel(Text(title))
             .accessibilityAddTraits(tab == target ? .isSelected : [])
     }
@@ -129,7 +148,7 @@ struct GarageRoot: View {
                 item(.controls, "车控", "car.side")
                 item(.info, "信息", "chart.bar")
                 item(.account, "我的", "person")
-            }.padding(5).background(Design.panel, in: Capsule())
+            }.padding(5)
                 .padding(.horizontal, Design.large).padding(.vertical, Design.small)
         }
         .safeAreaInset(edge: .top) {
@@ -154,6 +173,10 @@ struct GarageRoot: View {
         }
         .onChange(of: shortcuts.pending, initial: true) { _, _ in followShortcut() }
         .onChange(of: showingGuide) { _, _ in followShortcut() }
+        .onChange(of: rememberedTarget) { _, _ in keyLink.stop() }
+        .onChange(of: advanced || field || session.running || session.preparing) { _, busy in
+            if busy { keyLink.stop() }
+        }
         .sensoryFeedback(.selection, trigger: tab)
         .sheet(isPresented: $catalog) { LocalControls() }
         .fullScreenCover(isPresented: $showingGuide) {
@@ -168,6 +191,7 @@ struct GarageRoot: View {
             session.comingBack()
         }
         .onChange(of: phase) { _, value in
+            if value == .background && keyLink.state != .connected { keyLink.stop() }
             session.phase(value)
             if advanced { model.recordPhase(value) }
         }

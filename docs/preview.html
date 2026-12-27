@@ -10,13 +10,17 @@ main{height:min(100dvh,852px);max-width:393px;margin:auto;background:#080a0e;dis
 section{overflow:auto;padding:16px;flex:1}
 h1{font-size:18px;text-align:center;margin:4px 0 18px}
 h1 small{float:right;color:#f5b73b}
-article,nav,details{background:#12161d;border:1px solid #ffffff0d;border-top-color:#ffffff30;border-radius:22px;padding:14px;margin-bottom:16px}
+article,details{background:#12161d;border:1px solid #ffffff0d;border-top-color:#ffffff30;border-radius:22px;padding:14px;margin-bottom:16px}
 nav,.row,.locks{display:flex;text-align:center;align-items:center;justify-content:space-evenly}
-nav{flex:none;border:0;padding:5px;border-radius:50px;margin:8px 24px 18px}
+nav{flex:none;border:0;padding:5px;margin:8px 24px 18px}
 button{font:inherit;color:#9aa4b2;background:none;border:0;border-radius:40px;padding:5px;min-width:44px;min-height:44px;font-size:13px}
-nav button{flex:1;cursor:pointer;transition:background .14s}
-nav [aria-pressed=true]{background:#162a49;color:#64b5ff}
-nav button:active{background:#242c38}
+nav button{flex:1;border-radius:0}
+nav [aria-pressed=true]{color:#64b5ff}
+nav button:after{content:"";display:block;width:5px;height:5px;border-radius:50%;margin:6px auto 0}
+nav [aria-pressed=true]:after{background:currentColor}
+#key{display:flex;width:100%;align-items:center;gap:8px;color:inherit;font-size:16px}
+#key svg{margin:0;color:#64b5ff}
+#key span{margin-left:auto;color:#64b5ff}
 svg{width:22px;height:22px;display:block;margin:0 auto;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round}
 button{cursor:pointer}
 .caption{display:block;margin-top:4px;font-size:12px;font-weight:500;letter-spacing:.4px;color:#8591a3}
@@ -55,20 +59,18 @@ dialog .grid{background:#171e28;border-radius:18px;padding:8px}
 <main>
 <section>
 <h1><small>未接通</small>飞凡 R7</h1>
+<button id="key" aria-controls="keyHelp" aria-expanded="false"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="8" cy="8" r="5"/><path d="M12 12l9 9m-3-3 3-3m-6 0 2-2"/></svg>蓝牙钥匙 · 未连接<span>连接</span></button>
+<p id="keyHelp" hidden>离线预览无法连接蓝牙。请在 App 中记住目标后点按连接。扫描中可取消，断开后可重新连接。蓝牙已连接不代表钥匙已认证。</p>
 <article><p style="text-align:left;margin:0 0 10px">未读取实时车况</p>
 <div class="row" id="strip"></div></article>
 <div class="energy"></div>
 <div class="vehicle">
-<svg class="hero" viewBox="0 0 340 150" aria-hidden="true">
-<defs><linearGradient id="paint" x2="0" y2="1"><stop stop-color="#e8edf5"/><stop offset="1" stop-color="#64b5ff"/></linearGradient></defs>
-<ellipse cx="170" cy="119" rx="159" ry="11" fill="black" style="filter:blur(5px)"/>
-<path fill="url(#paint)" fill-rule="evenodd" d="M12 85Q14 63 30 60L84 49Q118 19 151 18H192Q220 18 270 49L317 57Q329 59 330 73V93L305 99A30 30 0 0 0 245 99H98A30 30 0 0 0 38 99L12 92ZM97 50L162 48V25Q127 23 97 50M172 25V48H252Q213 21 172 25"/>
-<g stroke="#91caff" stroke-width="9"><circle cx="68" cy="98" r="18"/><circle cx="275" cy="98" r="18"/></g></svg>
-<button class="spot" aria-label="车灯" style="left:10%;top:46%"></button>
-<button class="spot" aria-label="车窗" style="left:43%;top:25%"></button>
-<button class="spot" aria-label="车门" style="left:48%;top:59%"></button>
-<button class="spot" aria-label="充电口" style="left:70%;top:45%"></button>
-<button class="spot" aria-label="尾门" style="left:90%;top:46%"></button>
+<img class="hero" alt="" src="../ios-spike/Art.xcassets/R7.imageset/R7.svg">
+<button class="spot" aria-label="车灯" style="left:11%;top:51%"></button>
+<button class="spot" aria-label="车窗" style="left:45%;top:26%"></button>
+<button class="spot" aria-label="车门" style="left:49%;top:61%"></button>
+<button class="spot" aria-label="充电口" style="left:75%;top:43%"></button>
+<button class="spot" aria-label="尾门" style="left:92%;top:40%"></button>
 </div>
 <center>当前门锁未知</center>
 <div class="locks" id="locks"></div>
@@ -102,6 +104,12 @@ dialog .grid{background:#171e28;border-radius:18px;padding:8px}
 <div id="content"></div>
 </dialog>
 <script>
+const keyButton=document.querySelector('#key')
+keyButton.onclick=()=>{
+  const help=document.querySelector('#keyHelp')
+  help.hidden=!help.hidden
+  keyButton.setAttribute('aria-expanded',!help.hidden)
+}
 const records=document.querySelector('#records')
 const content=document.querySelector('#content')
 const trips=[

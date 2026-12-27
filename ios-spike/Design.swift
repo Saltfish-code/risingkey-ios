@@ -6,7 +6,6 @@ enum Design {
     static let accent = R7Theme.accentPrimary
     static let primaryText = R7Theme.textPrimary
     static let success = R7Theme.stateLocked
-    static let vehicleFinish = LinearGradient(colors: [primaryText, accent], startPoint: .top, endPoint: .bottom)
     static let vehicleGlow = EllipticalGradient(colors: [accent.opacity(0.25), background])
     static let warning = R7Theme.warning
     static let danger = R7Theme.danger
@@ -158,22 +157,18 @@ private struct VehicleModel: View {
             let w = proxy.size.width
             let h = proxy.size.height
             ZStack {
-                Ellipse().fill(.black.opacity(0.85))
-                    .frame(width: w * 0.95, height: h * 0.14)
-                    .blur(radius: 6).position(x: w / 2, y: h * 0.84)
-                Image(systemName: "car.side.fill")
-                    .resizable().foregroundStyle(Design.vehicleFinish)
-                    .frame(width: w * 0.96, height: h * 0.74)
-                    .position(x: w / 2, y: h * 0.46)
+                // Keep the rendered model independent of the interactive overlay.
+                Image("R7").resizable().scaledToFit()
                     .accessibilityHidden(true)
+                    .allowsHitTesting(false)
                 spot("车灯", .locate).position(x: w * 0.11, y: h * 0.51)
                 spot("车窗", .bodywork).position(x: w * 0.45, y: h * 0.26)
                 spot("车门", .locks).position(x: w * 0.49, y: h * 0.61)
-                spot("充电口", .charging).position(x: w * 0.71, y: h * 0.49)
-                spot("尾门", .bodywork).position(x: w * 0.90, y: h * 0.35)
+                spot("充电口", .charging).position(x: w * 0.75, y: h * 0.43)
+                spot("尾门", .bodywork).position(x: w * 0.92, y: h * 0.40)
             }
         }
-        .frame(height: 148).frame(maxWidth: 350)
+        .aspectRatio(340.0 / 150.0, contentMode: .fit).frame(maxWidth: 350)
         .background(Design.vehicleGlow)
     }
 

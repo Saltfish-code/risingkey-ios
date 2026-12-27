@@ -23,17 +23,3 @@ enum R7Theme {
     static let rim = LinearGradient(colors: [.white.opacity(0.24), .white.opacity(0.05)],
                                     startPoint: .top, endPoint: .bottom)
 }
-
-struct CapsuleItemStyle: ButtonStyle {
-    let selected: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduced
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .foregroundStyle(selected ? Design.accent : Design.secondaryText)
-            .background(configuration.isPressed ? R7Theme.pressed :
-                        (selected ? R7Theme.accentDeep.opacity(0.35) : Color.clear), in: Capsule())
-            .scaleEffect(configuration.isPressed && !reduced ? 0.96 : 1)
-            .animation(reduced ? nil : .easeOut(duration: 0.14), value: configuration.isPressed)
-    }
-}
