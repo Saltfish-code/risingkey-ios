@@ -5,8 +5,10 @@ import CoreFoundation
 enum SMSVerification {
     static let widgetID = "bac27f5655674a3ebf31d61ad02a2a3a"
 
+    // reverse/o0/llI0.java passes captchaId = null to CapiGetVCodePayload;
+    // widgetID is used by the Yidun WebView only, not by graphicVerificationV2.
     static func payload(encryptedMobile: String, validation: String) -> [String: String] {
-        ["captchaId": widgetID, "mobilePhone": encryptedMobile, "NECaptchaValidate": validation]
+        ["mobilePhone": encryptedMobile, "NECaptchaValidate": validation]
     }
 }
 
