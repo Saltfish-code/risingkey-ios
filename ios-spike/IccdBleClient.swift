@@ -7,21 +7,24 @@ protocol IccdSessionKeyProvider: AnyObject {
     var iv: Data? { get }
 }
 
-/// 连接 GATT FFE0，写 FFFD，订阅 FFFE；按 ICCE 帧格式收发。
+/// 连接 GATT FFE0，写 FFFD，订阅 FFE1/FFFE；按 ICCE 帧格式收发。
 final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
 
     static let serviceUUID = CBUUID(string: "0000FFE0-0000-1000-8000-00805F9B34FB")
     static let writeUUID = CBUUID(string: "0000FFFD-0000-1000-8000-00805f9b34fb")
-    static let notifyUUID = CBUUID(string: "0000ffe1-0000-1000-8000-00805f9b34fb")
+    static let notifyUUID = CBUUID(string: "0000ffe1-0000-1000-8000-00805F9B34FB")
 
 
     weak var keyProvider: IccdSessionKeyProvider?
     var onLog: (String) -> Void
     var onFrame: ((UInt8, UInt8, Data) -> Void)?
     var onLinkChange: ((Bool) -> Void)?
+    /// 异步失败：阶段、系统错误域（可为 nil=无错误）、系统错误码（可为 nil=无码）。
+    var onFailure: ((_ phase: String, _ domain: String?, _ code: Int?) -> Void)?
 
     private var timeout: Timer?
     private var ready = false
+    private var connecting = false
     private var central: CBCentralManager!
     private var peripheral: CBPeripheral?
     private var writeChar: CBCharacteristic?
@@ -64,20 +67,31 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         connect(to: peripheral)
     }
 
-    func connect(to candidate: CBPeripheral) {
-        guard central.state == .poweredOn else { return onLog("连接端蓝牙未就绪") }
-        guard peripheral == nil else { return onLog("已有连接或正在连接，请先断开") }
+    @discardableResult
+    func connect(to candidate: CBPeripheral) -> Bool {
+        guard central.state == .poweredOn else {
+            onLog("连接端蓝牙未就绪")
+            onFailure?("蓝牙状态", nil, nil)
+            return false
+        }
+        guard peripheral == nil else {
+            onLog("已有连接或正在连接，请先断开")
+            return false
+        }
         // CBPeripheral 必须由发起连接的 central 获取。
         guard let p = central.retrievePeripherals(withIdentifiers: [candidate.identifier]).first else {
-            return fail("设备已不可用，请重新扫描")
+            fail("设备已不可用，请重新扫描", phase: "连接")
+            return false
         }
         peripheral = p
+        connecting = true
         p.delegate = self
         onLog("正在连接，等待服务和通知订阅")
         timeout = Timer.scheduledTimer(withTimeInterval: 20, repeats: false) { [weak self] _ in
-            self?.fail("连接或订阅超时")
+            self?.fail("连接或订阅超时", phase: "超时")
         }
         central.connect(p, options: nil)
+        return true
     }
 
     func disconnect() {
@@ -116,16 +130,18 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         writeChar = nil
         notifyChars = []
         ready = false
+        connecting = false
         subscribing = false
         reassembly.removeAll()
         expectedSeq = 1
         onLinkChange?(false)
     }
 
-    private func fail(_ message: String) {
+    private func fail(_ message: String, phase: String? = nil, domain: String? = nil, code: Int? = nil) {
         disconnect()
         report?(.disconnected, message)
         onLog(message)
+        if let phase { onFailure?(phase, domain, code) }
     }
 
     /// 发送一条 ICCE 命令；encrypted=true 时用会话密钥 AES-128-CBC 加密
@@ -170,8 +186,10 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
             if central.isScanning { report?(.scanning, "正在查找已记住的目标") }
             else { fail("无法开始扫描") }
         } else if central.state != .poweredOn {
+            let wasConnecting = connecting
             clear()
             report?(.disconnected, central.state == .unauthorized ? "请在设置中允许蓝牙访问" : "蓝牙不可用，请检查系统设置")
+            if wasConnecting { onFailure?("蓝牙状态", nil, nil) }
         }
         onLog("ICCE 蓝牙状态: \(central.state.rawValue)")
     }
@@ -188,16 +206,20 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
         guard self.peripheral === peripheral else { return }
+        let ns = error as NSError?
         clear()
         report?(.disconnected, "连接失败，请重试")
-        onLog("连接失败，错误码 \((error as NSError?)?.code ?? -1)")
+        onLog("连接失败，错误域 \(FieldPrivacy.domain(ns?.domain)) 错误码 \(FieldPrivacy.codeText(ns?.code))")
+        onFailure?("连接", ns?.domain, ns?.code)
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         guard self.peripheral === peripheral else { return }
+        let ns = error as NSError?
         clear()
         report?(.disconnected, "连接已断开")
-        onLog("蓝牙已断开，错误码 \((error as NSError?)?.code ?? 0)")
+        onLog("蓝牙已断开，错误域 \(FieldPrivacy.domain(ns?.domain)) 错误码 \(FieldPrivacy.codeText(ns?.code))")
+        onFailure?("断开", ns?.domain, ns?.code)
     }
 
     // MARK: - CBPeripheralDelegate
@@ -206,8 +228,12 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         guard self.peripheral === peripheral else { return }
         let services = peripheral.services ?? []
         onLog("发现服务 " + services.map { $0.uuid.uuidString }.joined(separator: ","))
-        guard error == nil, !services.isEmpty else {
-            return fail("未发现目标服务或服务发现失败")
+        if let ns = error as NSError? {
+            onLog("发现服务失败 错误域 \(FieldPrivacy.domain(ns.domain)) 错误码 \(ns.code)")
+            return fail("未发现目标服务或服务发现失败", phase: "发现服务", domain: ns.domain, code: ns.code)
+        }
+        guard !services.isEmpty else {
+            return fail("未发现目标服务或服务发现失败", phase: "发现服务")
         }
         // Official DigitalKeyService scans every service: write=FFFD, notify=FFE1, read=FFFE.
         for s in services { peripheral.discoverCharacteristics(nil, for: s) }
@@ -221,7 +247,10 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
             return "\(c.uuid.uuidString)=\(c.properties.rawValue)" + (descriptors.isEmpty ? "" : "[d:\(descriptors)]")
         }.joined(separator: " ")
         onLog("特征 \(service.uuid.uuidString): \(desc.isEmpty ? "无" : desc)")
-        guard error == nil else { return }
+        if let ns = error as NSError? {
+            onLog("发现特征失败 错误域 \(FieldPrivacy.domain(ns.domain)) 错误码 \(ns.code)")
+            return fail("发现服务特征失败", phase: "发现特征", domain: ns.domain, code: ns.code)
+        }
         if writeChar == nil, let w = chars.first(where: { $0.uuid == Self.writeUUID }) { writeChar = w }
         // 官方同时订阅 FFE1（配对通知）与 FFFE（车端认证/测距数据）；这里订阅所有 notify/indicate 特征。
         for c in chars where c.properties.contains(.notify) || c.properties.contains(.indicate) {
@@ -237,14 +266,18 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         guard self.peripheral === peripheral,
               notifyChars.contains(where: { $0 === characteristic }) else { return }
         if let error {
-            onLog("通知订阅失败 \(characteristic.uuid.uuidString) 错误码 \((error as NSError).code)")
-            return fail("通知订阅失败或中断")
+            let ns = error as NSError
+            onLog("通知订阅失败 \(characteristic.uuid.uuidString) 错误域 \(FieldPrivacy.domain(ns.domain)) 错误码 \(ns.code)")
+            return fail("通知订阅失败或中断", phase: "订阅", domain: ns.domain, code: ns.code)
         }
-        guard characteristic.isNotifying else { return fail("通知订阅失败或中断") }
+        guard characteristic.isNotifying else {
+            return fail("通知订阅失败或中断", phase: "订阅")
+        }
         guard !ready, notifyChars.allSatisfy({ $0.isNotifying }) else { return }
         timeout?.invalidate()
         timeout = nil
         ready = true
+        connecting = false
         onLinkChange?(true)
         if report != nil {
             report?(.connected, "仅蓝牙链路，钥匙未认证")
@@ -258,13 +291,18 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     }
 
     func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
-        if let error { onLog("写入失败 错误码 \((error as NSError).code)") }
+        guard self.peripheral === peripheral else { return }
+        if let error {
+            let ns = error as NSError
+            onLog("写入失败 错误域 \(FieldPrivacy.domain(ns.domain)) 错误码 \(ns.code)")
+            onFailure?("写入", ns.domain, ns.code)
+        }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didModifyServices invalidatedServices: [CBService]) {
         guard self.peripheral === peripheral,
               invalidatedServices.contains(where: { $0.uuid == Self.serviceUUID }) else { return }
-        fail("钥匙服务已失效，请重新连接")
+        fail("钥匙服务已失效，请重新连接", phase: "服务已失效")
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
@@ -272,7 +310,12 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         guard report == nil else { return }
         guard self.peripheral === peripheral,
               notifyChars.contains(where: { $0 === characteristic }),
-              error == nil, let data = characteristic.value else { return }
+              error == nil, let data = characteristic.value else {
+            if let ns = error as NSError? {
+                onLog("接收通知错误 错误域 \(FieldPrivacy.domain(ns.domain)) 错误码 \(ns.code)")
+            }
+            return
+        }
         guard let parsed = IccdFramer.parse(data) else {
             onLog("帧 CRC 校验失败或格式不符，忽略 \(data.count) 字节")
             return
