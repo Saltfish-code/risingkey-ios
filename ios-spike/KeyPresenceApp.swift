@@ -76,7 +76,7 @@ struct AdvancedView: View {
                                 Button("上锁") { model.sendRKE(.lock) }
                             }
                             .secondaryAction()
-                            .disabled(!model.hasOwnerService || model.armed || model.probing)
+                            .disabled(model.armed || model.probing)
                         }
                         .padding(.vertical, Design.compact)
                     }
