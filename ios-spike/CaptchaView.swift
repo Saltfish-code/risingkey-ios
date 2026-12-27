@@ -136,7 +136,7 @@ struct CaptchaView: UIViewRepresentable {
         var components = URLComponents(string: "https://cstaticdun.126.net/api/v2/mobile.v2.10.1.html")
         components?.queryItems = [
             URLQueryItem(name: "captchaId", value: SMSVerification.widgetID),
-            URLQueryItem(name: "os", value: "ios"),
+            URLQueryItem(name: "os", value: "android"),
             URLQueryItem(name: "mode", value: "popup"),
             URLQueryItem(name: "width", value: "330"),
             URLQueryItem(name: "enableClose", value: "true")

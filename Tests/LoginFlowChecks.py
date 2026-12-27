@@ -112,7 +112,7 @@ class LoginFlowChecks(unittest.TestCase):
         self.assertNotRegex(diagnostic, r"PresenceModel|sendCode|sendVCode|RisingKeyAPI|URLSession")
         self.assertNotRegex(view, r'parent\.(?:progress|onError)\(result')
         self.assertIn("mobile.v2.10.1.html", view)
-        self.assertIn('URLQueryItem(name: "os", value: "ios")', view)
+        self.assertIn('URLQueryItem(name: "os", value: "android")', view)
         self.assertIn('URLQueryItem(name: "mode", value: "popup")', view)
         self.assertIn("window.popupCaptcha", view)
         self.assertIn('case "onValidate":', view)
