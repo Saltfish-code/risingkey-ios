@@ -127,6 +127,11 @@ class LoginFlowChecks(unittest.TestCase):
         self.assertIn("ShareLink(item: model.smsSummary)", SOURCE)
         self.assertNotIn("isSend=\\\\(sent)", SOURCE)
 
+    def test_widget_and_request_share_id(self):
+        view = (Path(__file__).resolve().parents[1] / "ios-spike/CaptchaView.swift").read_text()
+        self.assertIn(r'captchaId: "\(SMSVerification.widgetID)"', view)
+        self.assertIn("SMSVerification.payload(encryptedMobile: encrypted, validation: validate)", API)
+
     def test_cleanup(self):
         self.ordered("clearLogin", "countdown?.cancel()", "countdown = nil", "secondsLeft = 0",
                      "clearKey()", "stage = .idle", 'vcode = ""', "api = RisingKeyAPI(")

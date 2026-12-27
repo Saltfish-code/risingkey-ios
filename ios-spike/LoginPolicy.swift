@@ -1,6 +1,15 @@
 import Foundation
 import CoreFoundation
 
+// Public widget identifier. Both halves of a single user-initiated attempt use the same value.
+enum SMSVerification {
+    static let widgetID = "bac27f5655674a3ebf31d61ad02a2a3a"
+
+    static func payload(encryptedMobile: String, validation: String) -> [String: String] {
+        ["captchaId": widgetID, "mobilePhone": encryptedMobile, "NECaptchaValidate": validation]
+    }
+}
+
 enum LoginStage {
     case idle, codeSent, awaitingExchange, ready
 
@@ -74,11 +83,29 @@ struct LoginReply {
         string("userId") ?? string("userId", in: loginData)
     }
 
+    private static let smsMessageKeys = ["msg","message","desc","err_msg","err_message","errMsg","errMessage","errorMsg","respMsg","errorMessage","err_desc","error_description","errorDesc","errDesc","description","sub_msg","subMsg","detail","reason","tips","hint","returnMsg","resultMsg","rspMsg","resp_msg","error_msg"]
+
+    // Local display only. Reject identifiers, links, numbers and mixed payloads.
+    static func localSMSExplanation(_ body: String) -> String? {
+        guard let root = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any] else { return nil }
+        for source in [root["err_resp"] as? [String: Any] ?? [:], root, root["data"] as? [String: Any] ?? [:]] {
+            for key in smsMessageKeys {
+                guard let raw = source[key] as? String else { continue }
+                let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                if (2...64).contains(text.count), text.range(of: #"^[\u4E00-\u9FFF，。！？、；： （）]+$"#, options: .regularExpression) != nil {
+                    return text
+                }
+            }
+        }
+        return nil
+    }
+
     // Allow only short machine codes from named error fields, never raw server prose.
     private static func smsError(_ root: [String: Any]) -> String? {
         let nested = root["err_resp"] as? [String: Any]
         guard nested != nil || root["err_code"] != nil || root["errCode"] != nil else { return nil }
-        let fields = [nested ?? [:], root]
+        var fields = [nested ?? [:], root]
+        if let data = root["data"] as? [String: Any] { fields.append(data) }
         var safeCode: String?
         var messages: [String] = []
         for item in fields {
@@ -92,7 +119,7 @@ struct LoginReply {
                     safeCode = code
                 }
             }
-            for key in ["msg","message","desc","err_msg","err_message","errMsg","errMessage","errorMsg","respMsg"] {
+            for key in smsMessageKeys {
                 if let message = item[key] as? String { messages.append(message.lowercased()) }
             }
         }
@@ -105,12 +132,21 @@ struct LoginReply {
             ("请求时间", ["时间戳","timestamp"]),
             ("请求参数", ["参数","parameter"]),
             ("身份或权限", ["权限","授权","认证","unauthorized"]),
+            ("验证码（类型未说明）", ["验证码","校验码","verification code"]),
+            ("短信服务", ["短信","sms"]),
+            ("客户端版本", ["版本","升级","version"]),
+            ("账号状态", ["账号","帐号","账户","注册","冻结"]),
+            ("设备状态", ["设备","device"]),
+            ("安全校验", ["安全","风险","风控","risk","校验失败"]),
+            ("服务暂不可用", ["不可用","维护","停止服务","unavailable"]),
             ("系统繁忙", ["繁忙","稍后再试","系统异常"])
         ]
         let combined = messages.joined(separator: " ")
         let hint = groups.first { group in group.1.contains { combined.contains($0) } }?.0
         let codeText = safeCode.map { "错误码 " + $0 } ?? "无可显示错误码"
-        return "业务错误 · \(codeText) · " + (hint.map { "提示涉及" + $0 } ?? "原因未识别")
+        let hasMessage = messages.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let reason = hint.map { "提示涉及" + $0 } ?? (hasMessage ? "原因未识别（有文字提示）" : "原因未识别（未找到文字提示）")
+        return "业务错误 · \(codeText) · " + reason
     }
     static func smsOutcome(status: Int, body: String) -> String {
         let prefix = "HTTP \(status) · "

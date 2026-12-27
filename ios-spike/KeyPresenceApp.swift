@@ -168,6 +168,10 @@ struct AdvancedView: View {
                 if !model.codeStatus.isEmpty {
                     Text(model.codeStatus).font(.callout).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
                 }
+                if let explanation = model.localSMSMessage {
+                    Text("服务端提示（仅本机显示）").font(.caption)
+                    Text(verbatim: explanation).privacySensitive()
+                }
                 if !model.smsSummary.isEmpty {
                     ShareLink(item: model.smsSummary) {
                         Label("分享脱敏诊断", systemImage: "square.and.arrow.up")
@@ -234,6 +238,7 @@ struct AdvancedView: View {
 @MainActor
 final class PresenceModel: ObservableObject {
     let hasOwnerService = OwnerAccess().stage != .unavailable
+    @Published private(set) var localSMSMessage: String?
     @Published private(set) var loginEvents: [String] = []
     var smsSummary: String {
         guard !loginEvents.isEmpty else { return "" }
@@ -596,6 +601,7 @@ final class PresenceModel: ObservableObject {
     private var countdown: Task<Void, Never>?
 
     private func clearLogin() {
+        localSMSMessage = nil
         showCaptcha = false
         countdown?.cancel()
         countdown = nil
@@ -640,6 +646,7 @@ final class PresenceModel: ObservableObject {
             return codeError("请输入正确的 11 位手机号")
         }
         codeStatus = ""
+        localSMSMessage = nil
         loginEvents = []
         recordLogin("开始易盾验证")
         showCaptcha = true
@@ -670,6 +677,7 @@ final class PresenceModel: ObservableObject {
                 guard self.api === session else { return }
                 let sent = response.reply?.sent == true
                 if sent { self.recordLogin("短信申请 HTTP \(response.status) · 服务端确认发送") }
+                if !sent { self.localSMSMessage = LoginReply.localSMSExplanation(response.body) }
                 guard sent else { return self.unconfirmedSend(LoginReply.smsOutcome(status: response.status, body: response.body)) }
                 self.clearLogin()
                 self.stage = .codeSent

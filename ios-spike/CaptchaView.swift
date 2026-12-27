@@ -327,7 +327,7 @@ struct CaptchaView: UIViewRepresentable {
         setInterval(checkChallengeVisible, 180);
         try {
         initNECaptcha({
-          captchaId: "bac27f5655674a3ebf31d61ad02a2a3a",
+          captchaId: "\(SMSVerification.widgetID)",
           element: "#captcha",
           mode: "bind",
           width: "300px",

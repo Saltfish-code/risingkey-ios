@@ -265,3 +265,26 @@ do {
     }
     print("SMS redaction checks passed")
 }
+
+do {
+    let payload = SMSVerification.payload(encryptedMobile: "test+/=", validation: "fixture")
+    let encoded = try JSONSerialization.data(withJSONObject: payload)
+    let parsed = try JSONSerialization.jsonObject(with: encoded) as? [String: String]
+    precondition(parsed == ["captchaId": SMSVerification.widgetID, "mobilePhone":"test+/=", "NECaptchaValidate":"fixture"])
+    precondition(SMSVerification.widgetID.count == 32)
+    // Fictional responses with the same code: never infer its meaning from the number alone.
+    for (body, expected) in [
+        (#"{"err_resp":{"code":22002}}"#, "未找到文字提示"),
+        (#"{"err_resp":{"code":"22002","errorMessage":"private"}}"#, "有文字提示"),
+        (#"{"err_resp":{"code":22002,"err_desc":"验证码失效 private"}}"#, "类型未说明"),
+        (#"{"err_resp":{"code":22002},"data":{"subMsg":"图形验证异常 private"}}"#, "图形验证")
+    ] {
+        let summary = LoginReply.smsOutcome(status: 200, body: body)
+        precondition(summary.contains("22002") && summary.contains(expected) && !summary.contains("private"))
+    }
+    print("SMS widget and response checks passed")
+}
+
+precondition(LoginReply.localSMSExplanation(#"{"err_resp":{"msg":"服务暂不可用"}}"#) == "服务暂不可用")
+precondition(LoginReply.localSMSExplanation(#"{"err_resp":{"msg":"号码12345678901"}}"#) == nil)
+precondition(LoginReply.localSMSExplanation(#"{"msg":"token=abc"}"#) == nil)

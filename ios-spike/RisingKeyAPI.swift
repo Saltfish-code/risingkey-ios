@@ -128,7 +128,7 @@ final class RisingKeyAPI {
             throw APIError.sms("手机号加密失败")
         }
         return try await loginForm(path: "app-mp/uais/1.1/graphicVerificationV2", phone: mobile,
-                                   payload: ["mobilePhone": encrypted, "NECaptchaValidate": validate],
+                                   payload: SMSVerification.payload(encryptedMobile: encrypted, validation: validate),
                                    requestCode: true)
     }
 
