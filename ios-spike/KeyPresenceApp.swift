@@ -778,8 +778,10 @@ final class PresenceModel: ObservableObject {
         let swapShape = LoginReply.shape(swap.body)
         recordLogin("交换响应键 " + swapShape)
         guard acceptsSession(swap) else { return }
-        if let swapToken = swap.reply?.string("swapToken") ?? LoginReply.findString("swapToken", in: swap.body) {
-            api.session.tspToken = swapToken
+        // reverse/o0/llI0.java stores data.zoneToken as tsp_token; swapToken is only logged.
+        if let token = swap.reply?.string("zoneToken") ?? LoginReply.findString("zoneToken", in: swap.body)
+            ?? swap.reply?.string("swapToken") ?? LoginReply.findString("swapToken", in: swap.body) {
+            api.session.tspToken = token
             stage = .ready
             codeStatus = "短信登录成功"
             recordLogin("凭证交换成功")

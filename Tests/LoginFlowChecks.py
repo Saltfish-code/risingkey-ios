@@ -69,8 +69,8 @@ class LoginFlowChecks(unittest.TestCase):
     def test_exchange(self):
         self.ordered("exchange", "guard stage == .awaitingExchange, !api.session.tspToken.isEmpty",
                      "try await api.swapToken()", "guard acceptsSession(swap) else { return }",
-                     'if let swapToken = swap.reply?.string("swapToken") ?? LoginReply.findString("swapToken", in: swap.body) {',
-                     "api.session.tspToken = swapToken", "stage = .ready")
+                     'if let token = swap.reply?.string("zoneToken") ?? LoginReply.findString("zoneToken", in: swap.body)',
+                     'api.session.tspToken = token', "stage = .ready")
         self.assertEqual(method("exchange").count("stage = "), 1)
         self.assertEqual(method("exchange").count("api.session.tspToken = "), 1)
 
