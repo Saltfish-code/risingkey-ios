@@ -1207,11 +1207,14 @@ struct UnlockGuideView: View {
                 } else {
                     Button("开始扫描（留空浏览）") { model.suffix = ""; model.toggle() }
                 }
-                if !model.candidates.isEmpty && !model.running {
-                    Text("点选已确认是本车的广播：").font(.caption).foregroundStyle(.secondary)
+                if !model.candidates.isEmpty {
+                    Text("点选已确认是本车的广播（将自动锁定重扫）：").font(.caption).foregroundStyle(.secondary)
                     ForEach(model.candidates.keys.sorted(), id: \.self) { name in
                         Button("\(name) · \(ScanPolicy.signal(model.candidates[name] ?? 127))") {
-                            model.suffix = String(name.suffix(12))
+                            let picked = String(name.suffix(12))
+                            guard ScanPolicy.suffix(picked) != nil else { return }
+                            if model.running { model.toggle() }
+                            model.suffix = picked
                             model.toggle()
                         }
                     }
