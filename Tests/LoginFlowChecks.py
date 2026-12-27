@@ -90,7 +90,7 @@ class LoginFlowChecks(unittest.TestCase):
         self.assertIn("CaptchaSheet(model: model, requestID: requestID)", SOURCE)
         view = (Path(__file__).resolve().parents[1] / "ios-spike/CaptchaView.swift").read_text()
         callback = view.split("func userContentController", 1)[1].split("func webViewWebContent", 1)[0]
-        self.assertLess(callback.index('case "cancel"'), callback.index("finished = true"))
+        self.assertLess(callback.index('case "onValidate":'), callback.index("finished = true"))
         self.assertLess(callback.index("!value.isEmpty"), callback.index("finished = true"))
         self.assertEqual(callback.count("parent.onValidate(value)"), 1)
         self.assertIn("guard id == attempt, !expired, model.showCaptcha", view)
@@ -111,11 +111,13 @@ class LoginFlowChecks(unittest.TestCase):
         self.assertIn("guard id == attempt, !stopped", diagnostic)
         self.assertNotRegex(diagnostic, r"PresenceModel|sendCode|sendVCode|RisingKeyAPI|URLSession")
         self.assertNotRegex(view, r'parent\.(?:progress|onError)\(result')
-        self.assertIn('mode: "bind"', view)
-        self.assertIn('width: "300px"', view)
-        self.assertIn('protocol: "https"', view)
-        self.assertIn("btn.onclick = requestChallenge", view)
-        self.assertIn("captchaIns.verify()", view)
+        self.assertIn("mobile.v2.10.1.html", view)
+        self.assertIn('URLQueryItem(name: "os", value: "ios")', view)
+        self.assertIn('URLQueryItem(name: "mode", value: "popup")', view)
+        self.assertIn("window.popupCaptcha", view)
+        self.assertIn('case "onValidate":', view)
+        self.assertIn('case "onError":', view)
+        self.assertIn("parent.onError(", view)
         self.assertNotIn("JSON.stringify(err)", view)
         self.assertNotIn("raw.prefix(", view)
 
@@ -129,7 +131,7 @@ class LoginFlowChecks(unittest.TestCase):
 
     def test_widget_and_request_share_id(self):
         view = (Path(__file__).resolve().parents[1] / "ios-spike/CaptchaView.swift").read_text()
-        self.assertIn(r'captchaId: "\(SMSVerification.widgetID)"', view)
+        self.assertIn('URLQueryItem(name: "captchaId", value: SMSVerification.widgetID)', view)
         self.assertIn("SMSVerification.payload(encryptedMobile: encrypted, validation: validate)", API)
 
     def test_form_and_attempt_scope(self):
