@@ -1,17 +1,17 @@
 import SwiftUI
 
 enum Design {
-    static let background = Color(red: 0.035, green: 0.055, blue: 0.085)
-    static let panel = Color(red: 0.09, green: 0.13, blue: 0.18)
-    static let accent = Color(red: 0.40, green: 0.90, blue: 0.86)
-    static let primaryText = Color.white
-    static let success = Color(red: 0.40, green: 0.92, blue: 0.72)
+    static let background = R7Theme.bgCanvas
+    static let panel = R7Theme.bgSurface1
+    static let accent = R7Theme.accentPrimary
+    static let primaryText = R7Theme.textPrimary
+    static let success = R7Theme.stateLocked
     static let vehicleFinish = LinearGradient(colors: [primaryText, accent], startPoint: .top, endPoint: .bottom)
     static let vehicleGlow = EllipticalGradient(colors: [accent.opacity(0.25), background])
-    static let warning = Color(red: 1, green: 0.65, blue: 0.18)
-    static let danger = Color(red: 1, green: 0.58, blue: 0.56)
-    static let unknown = Color(white: 0.75)
-    static let secondaryText = Color(white: 0.82)
+    static let warning = R7Theme.warning
+    static let danger = R7Theme.danger
+    static let unknown = R7Theme.secondary
+    static let secondaryText = R7Theme.secondary
 
     static let target: CGFloat = 44
     static let metric = Font.largeTitle.bold()
@@ -53,6 +53,7 @@ extension View {
     func panel() -> some View {
         padding(Design.gap).frame(maxWidth: .infinity, alignment: .leading)
             .background(Design.panel, in: RoundedRectangle(cornerRadius: Design.radius))
+            .overlay(RoundedRectangle(cornerRadius: Design.radius).strokeBorder(R7Theme.rim, lineWidth: 0.5))
     }
 
     func secondaryAction() -> some View {
@@ -100,41 +101,54 @@ struct EmptyStateView: View {
     }
 }
 
+struct EnergySummary: View {
+    let status: HomeStatus
+    let sourceTitle: String
+    let loaded: Date
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    var body: some View {
+        VStack(spacing: Design.small) {
+            LazyVGrid(columns: Design.columns(for: size), spacing: Design.small) {
+                reading("电量", "bolt.circle", status.energy.first { $0.hasSuffix("%") })
+                reading("续航", "road.lanes", status.energy.first { $0.hasSuffix("km") })
+            }
+            Text("快照更新 · " + status.updated(asOf: loaded))
+                .font(Design.caption).foregroundStyle(Design.secondaryText)
+        }
+        .accessibilityHint(Text(sourceTitle))
+        .animation(reduced ? nil : .easeInOut(duration: Design.refreshDuration), value: status.energy)
+    }
+
+    @Environment(\.dynamicTypeSize) private var size
+
+    private func reading(_ title: String, _ icon: String, _ value: String?) -> some View {
+        VStack(spacing: Design.compact) {
+            Label(title, systemImage: icon).font(Design.caption).foregroundStyle(Design.secondaryText)
+            Text(value ?? "—").font(Design.metric).monospacedDigit().foregroundStyle(Design.accent)
+                .contentTransition(.numericText())
+        }.accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(title + "，" + (value ?? "暂无数据") + "，" + sourceTitle))
+    }
+}
+
 struct VehicleHero: View {
     let status: HomeStatus
     let sourceTitle: String
     let loaded: Date
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(spacing: Design.small) {
-            VStack(spacing: Design.compact) {
-                Text(sourceTitle).font(Design.headline)
-                if status.energy.isEmpty {
-                    Text("电量 / 续航 · 暂无数据").font(Design.headline)
-                } else {
-                    let metrics = typeSize >= .xxLarge ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout(spacing: Design.gap))
-                    metrics {
-                        ForEach(status.energy, id: \.self) { value in
-                            Text(value).accessibilityLabel(Text((value.hasSuffix("%") ? "电量 " : "续航 ") + value)).font(Design.metric).monospacedDigit()
-                                .foregroundStyle(Design.accent)
-                        }
-                    }
-                }
-                Text("快照更新 · " + status.updated(asOf: loaded))
-                    .font(Design.caption).foregroundStyle(Design.secondaryText)
-            }
-            .accessibilityElement(children: .combine)
-            .animation(reduceMotion ? nil : .easeInOut(duration: Design.refreshDuration), value: status.energy)
-            StatusBadge(text: "无感解锁 · 未接通", color: Design.warning)
+            EnergySummary(status: status, sourceTitle: sourceTitle, loaded: loaded)
             Image(systemName: "car.side.fill")
                 .resizable().scaledToFit().foregroundStyle(Design.vehicleFinish)
                 .padding(.horizontal, Design.small)
-                .frame(maxWidth: Design.vehicleWidth)
+                .frame(maxWidth: Design.vehicleWidth, maxHeight: 148)
                 .background(Design.vehicleGlow)
                 .accessibilityHidden(true)
-            Text("当前门锁未知").font(Design.title)
+            Label("当前门锁未知", systemImage: "questionmark.circle").font(Design.headline)
             if let historicalLock = status.historicalLock {
                 Text(historicalLock).font(Design.body).foregroundStyle(Design.secondaryText)
             }
@@ -142,11 +156,11 @@ struct VehicleHero: View {
                 ? AnyLayout(VStackLayout(spacing: Design.gap))
                 : AnyLayout(HStackLayout(spacing: Design.large * 2))
             layout {
-                control("上锁", "lock.fill")
-                control("解锁", "lock.open.fill")
+                control("上锁", "lock")
+                control("解锁", "lock.open")
             }.padding(.vertical, Design.small)
-            Text("车控未接通 · 尚未验证数字钥匙开通状态。请使用官方钥匙并现场确认门锁。")
-                .font(Design.body).foregroundStyle(Design.secondaryText)
+            Text("车控与无感解锁未接通，请使用官方钥匙并现场确认。")
+                .font(Design.caption).foregroundStyle(Design.secondaryText)
         }.multilineTextAlignment(.center)
     }
 
@@ -155,8 +169,8 @@ struct VehicleHero: View {
             VStack(spacing: Design.small) {
                 Image(systemName: icon).font(Design.title)
                     .frame(minWidth: Design.target * 2, minHeight: Design.target * 2)
-                    .background(Design.panel, in: Circle())
-                    .overlay(Circle().stroke(Design.unknown.opacity(0.5)))
+                    .background(R7Theme.bgSurface2, in: Circle())
+                    .overlay(Circle().strokeBorder(R7Theme.rim, lineWidth: 1))
                 Text(title).font(Design.headline)
             }
         }.buttonStyle(TouchActionStyle()).disabled(true)
@@ -172,20 +186,10 @@ struct HomeOverview: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        VehicleHero(status: status, sourceTitle: sourceTitle, loaded: loaded)
-        VStack(spacing: Design.small) {
-            Text("快捷操作预览 · 未接通").font(Design.caption).foregroundStyle(Design.secondaryText)
-            LazyVGrid(columns: actionColumns) {
-                preview("寻车", "speaker.wave.2")
-                preview("车窗", "arrow.up.arrow.down")
-                preview("后备箱", "car.rear")
-                preview("空调", "fanblades")
-            }
-        }.panel()
         let cards = status.cards(hasParkingPoint: parking.hasPoint)
         VStack(alignment: .leading, spacing: Design.small) {
-            Text("车辆状态").font(Design.headline).accessibilityAddTraits(.isHeader)
-            LazyVGrid(columns: actionColumns, spacing: Design.small) {
+            Text(sourceTitle).font(Design.headline).accessibilityAddTraits(.isHeader)
+            LazyVGrid(columns: columns(4), spacing: Design.small) {
                 ForEach(cards.prefix(4), id: \.title) { card in
                     VStack(spacing: Design.compact) {
                         Image(systemName: card.attention ? "exclamationmark.triangle.fill" : card.icon)
@@ -199,10 +203,48 @@ struct HomeOverview: View {
                 }
             }
         }.panel()
+        VehicleHero(status: status, sourceTitle: sourceTitle, loaded: loaded)
+        VStack(spacing: Design.small) {
+            Text("快捷操作预览 · 未接通").font(Design.caption).foregroundStyle(Design.secondaryText)
+            LazyVGrid(columns: columns(5)) {
+                preview("寻车", "speaker.wave.2")
+                preview("车窗", "arrow.up.arrow.down")
+                preview("后备箱", "car.rear")
+                preview("空调", "fanblades")
+                preview("充电", "bolt")
+            }
+        }.panel()
+    }
+
+    private func columns(_ normal: Int) -> [GridItem] {
+        let count = typeSize.isAccessibilitySize ? 1 : (typeSize >= .xLarge ? 2 : normal)
+        return Array(repeating: GridItem(.flexible(minimum: Design.target), spacing: Design.small), count: count)
+    }
+
+    private func preview(_ title: String, _ icon: String) -> some View {
+        Button(action: {}) {
+            VStack(spacing: Design.small) {
+                Image(systemName: icon).font(Design.headline)
+                    .frame(width: Design.target, height: Design.target)
+                    .background(R7Theme.bgSurface2, in: Circle())
+                Text(title).font(Design.caption)
+            }
+        }.buttonStyle(TouchActionStyle()).disabled(true)
+            .accessibilityLabel(Text(title + "，预览，未接通"))
+    }
+}
+
+struct InfoCards: View {
+    @ObservedObject var parking: ParkingLocation
+    let status: HomeStatus
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let cards = status.cards(hasParkingPoint: parking.hasPoint)
         LazyVGrid(columns: Design.columns(for: typeSize), spacing: Design.small) {
             ForEach(cards, id: \.title) { card in
                 VStack(alignment: .leading, spacing: Design.small) {
-                    Text(card.title)
+                    Label(card.title, systemImage: card.icon)
                         .font(Design.headline)
                         .foregroundStyle(card.attention ? Design.warning : Design.primaryText)
                     if let source = card.source {
@@ -218,18 +260,4 @@ struct HomeOverview: View {
         }
     }
 
-    private var actionColumns: [GridItem] {
-        let count = typeSize.isAccessibilitySize ? 1 : (typeSize >= .xLarge ? 2 : 4)
-        return Array(repeating: GridItem(.flexible(minimum: Design.target), spacing: Design.small), count: count)
-    }
-
-    private func preview(_ title: String, _ icon: String) -> some View {
-        Button(action: {}) {
-            VStack(spacing: Design.small) {
-                Image(systemName: icon).font(Design.headline)
-                Text(title).font(Design.body)
-            }
-        }.buttonStyle(TouchActionStyle()).disabled(true)
-            .accessibilityLabel(Text(title + "，预览，未接通"))
-    }
 }

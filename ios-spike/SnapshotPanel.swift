@@ -6,16 +6,17 @@ struct GarageRoot: View {
     @StateObject private var session = R7Session()
     @StateObject private var model = PresenceModel()
     @Environment(\.scenePhase) private var phase
-    fileprivate enum Tab: Hashable { case home, controls, field, account }
-    @AppStorage("garage.guideSeen") private var guideSeen = false
+    fileprivate enum Tab: Hashable { case controls, info, account }
+    @State private var field = false
     @State private var showingGuide = false
     @ObservedObject private var shortcuts = GarageShortcuts.shared
     @State private var preview: GarageRoute?
     @State private var previewID = UUID()
-    @State private var homeID = UUID()
+    @State private var infoID = UUID()
     @State private var showStatus = false
-    @State private var tab: Tab = .home
+    @State private var tab: Tab = .controls
     @State private var advanced = false
+    @State private var catalog = false
     @State private var login = false
     @State private var snapshot: VehicleSnapshot?
     @State private var details: GarageData?
@@ -26,28 +27,72 @@ struct GarageRoot: View {
     @State private var section = 0
     @Environment(\.dynamicTypeSize) private var typeSize
 
+    private var status: HomeStatus {
+        HomeStatus(snapshot: snapshot, details: details, example: example)
+    }
+
+    private var controls: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: Design.gap) {
+                    if let route = preview {
+                        Label(route.title + " · 未接通，未发送指令", systemImage: route.symbol)
+                            .font(Design.caption).foregroundStyle(Design.warning)
+                    }
+                    HomeOverview(parking: session.parking, status: status,
+                                 sourceTitle: sourceTitle, loaded: loaded)
+                }.padding(Design.gap)
+            }.background(Design.background)
+                .navigationTitle("飞凡 R7").navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Label("未接通", systemImage: "wifi.slash")
+                            .labelStyle(.titleAndIcon).font(Design.caption).foregroundStyle(Design.warning)
+                    }
+                }
+        }.id(previewID)
+    }
+
+    private var information: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: Design.gap) {
+                    banner
+                    EnergySummary(status: status, sourceTitle: sourceTitle, loaded: loaded)
+                    if let lock = status.historicalLock { Text(lock + " · 当前未知") }
+                    InfoCards(parking: session.parking, status: status)
+                    NavigationLink {
+                        List { ParkingPanel(session: session, parking: session.parking) }
+                            .navigationTitle("停车位置")
+                    } label: { entry("停车位置", "mappin.and.ellipse") }
+                    if snapshot == nil {
+                        EmptyStateView(icon: "doc", title: "尚未载入记录", detail: "导入单车脱敏 JSON，或在车况文件中查看虚构示例。")
+                        importButton.primaryAction()
+                    }
+                    NavigationLink { statusPage } label: { entry("车况文件", "doc") }
+                    NavigationLink { journeys } label: { entry("行程与充电", "chart.bar") }
+                }.foregroundStyle(Design.primaryText).padding(Design.gap)
+            }.background(Design.background).navigationTitle("信息")
+            .navigationDestination(isPresented: $showStatus) { statusPage }
+        }.id(infoID)
+    }
+
+    private func item(_ target: Tab, _ title: String, _ icon: String) -> some View {
+        Button { tab = target } label: {
+            VStack(spacing: Design.compact) {
+                Image(systemName: icon).font(.headline)
+                Text(title).font(.caption.bold())
+            }.frame(maxWidth: .infinity, minHeight: Design.target).padding(.vertical, 4)
+                .contentShape(Capsule())
+        }.buttonStyle(CapsuleItemStyle(selected: tab == target))
+            .accessibilityLabel(Text(title))
+            .accessibilityAddTraits(tab == target ? .isSelected : [])
+    }
+
     var body: some View {
         TabView(selection: $tab) {
-            NavigationStack {
-                ScrollView {
-                    VStack(spacing: Design.gap) {
-                        HomeOverview(parking: session.parking,
-                                     status: HomeStatus(snapshot: snapshot, details: details, example: example),
-                                     sourceTitle: sourceTitle, loaded: loaded)
-                        nextCard
-                        observationCard
-                        if snapshot == nil {
-                            EmptyStateView(icon: "doc", title: "尚未载入记录", detail: "导入单车脱敏 JSON，或在车况文件中查看虚构示例。")
-                            importButton.primaryAction()
-                        }
-                        NavigationLink { statusPage } label: { entry("车况文件", "doc") }
-                        NavigationLink { journeys } label: { entry("行程与充电", "chart.bar") }
-                    }.foregroundStyle(Design.primaryText).padding(Design.gap)
-                }.background(Design.background).navigationTitle("飞凡 R7")
-                .navigationDestination(isPresented: $showStatus) { statusPage }
-            }.id(homeID).tabItem { Label("首页", systemImage: "house.fill") }.tag(Tab.home)
-            LocalControls(preview: preview).id(previewID).tabItem { Label("车控", systemImage: "slider.horizontal.3") }.tag(Tab.controls)
-            FieldHub(session: session).tabItem { Label("实测", systemImage: "figure.walk") }.tag(Tab.field)
+            controls.toolbar(.hidden, for: .tabBar).tag(Tab.controls)
+            information.toolbar(.hidden, for: .tabBar).tag(Tab.info)
             NavigationStack {
                 List {
                     Section("账号") {
@@ -59,17 +104,36 @@ struct GarageRoot: View {
                     AccountPanel(access: session.ownerAccess)
                     keySection
                     settingsSection
-                    HomeCheck(owner: session.ownerAvailable, provider: session.providerInstalled)
-                    Section("高级") {
+                    Section("高级与调试") {
+                        Button { field = true } label: {
+                            Label("蓝牙实测与标定 · " + observation, systemImage: "antenna.radiowaves.left.and.right")
+                        }
+                        Button { showingGuide = true } label: {
+                            Label("首次使用引导", systemImage: "map")
+                        }
+                        Button { catalog = true } label: {
+                            Label("车控预览说明", systemImage: "slider.horizontal.3")
+                        }
                         Button("接口与蓝牙诊断 · 手动报文") { advanced = true }
                             .disabled(session.running || session.preparing)
                         if session.preparing {
                             Text("请先在实测的蓝牙工具中取消准备并停止观察。")
                         } else if session.running { Text("请先在实测中停止观察。") }
                     }
+                    HomeCheck(owner: session.ownerAvailable, provider: session.providerInstalled)
                 }.scrollContentBackground(.hidden).background(Design.background)
                 .navigationTitle("我的")
-            }.tabItem { Label("我的", systemImage: "person.fill") }.tag(Tab.account)
+                .navigationDestination(isPresented: $field) { FieldHub(session: session) }
+            }.toolbar(.hidden, for: .tabBar).tag(Tab.account)
+        }
+        .safeAreaInset(edge: .bottom) {
+            HStack(spacing: 0) {
+                item(.controls, "车控", "car.side")
+                item(.info, "信息", "chart.bar")
+                item(.account, "我的", "person")
+            }.padding(5).background(Design.panel, in: Capsule())
+                .overlay(Capsule().strokeBorder(R7Theme.rim, lineWidth: 0.5))
+                .padding(.horizontal, Design.large).padding(.vertical, Design.small)
         }
         .safeAreaInset(edge: .top) {
             if phase == .active, let id = session.watch?.reminder {
@@ -93,10 +157,10 @@ struct GarageRoot: View {
         }
         .onChange(of: shortcuts.pending, initial: true) { _, _ in followShortcut() }
         .onChange(of: showingGuide) { _, _ in followShortcut() }
-        .onAppear { if !guideSeen { showingGuide = true } }
+        .sensoryFeedback(.selection, trigger: tab)
+        .sheet(isPresented: $catalog) { LocalControls(preview: nil) }
         .fullScreenCover(isPresented: $showingGuide) {
             FirstUseGuide(session: session, model: model, access: session.ownerAccess) { destination in
-                guideSeen = true
                 showingGuide = false
                 if let destination { tab = destination }
             }
@@ -131,34 +195,6 @@ struct GarageRoot: View {
         return session.watch == nil ? "蓝牙观察中" : "近车趋势观察中"
     }
 
-    private var observationCard: some View {
-        VStack(alignment: .leading, spacing: Design.small) {
-            Label("蓝牙实测 · " + observation, systemImage: "antenna.radiowaves.left.and.right").font(Design.headline)
-            Text(session.hasProfile ? "本机已保存标定配置" : "本机未保存标定配置")
-                .font(Design.caption).foregroundStyle(Design.secondaryText)
-        }.panel().accessibilityElement(children: .combine)
-    }
-
-    private var nextTitle: String {
-        if session.running || session.preparing { return "查看实测进度" }
-        if model.stage != .ready { return "去我的登录" }
-        return session.hasProfile ? "开始实测" : "去实测引导"
-    }
-
-    private var nextCard: some View {
-        VStack(alignment: .leading, spacing: Design.small) {
-            Text("下一步").font(Design.headline)
-            Text("蓝牙实测无需登录。标定请进入「实测」中的「蓝牙工具与诊断」。")
-                .font(Design.caption).foregroundStyle(Design.secondaryText)
-            Button {
-                tab = session.running || session.preparing || model.stage == .ready ? .field : .account
-            } label: {
-                Text(nextTitle).fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, minHeight: Design.target)
-            }.primaryAction().accessibilityLabel(Text(nextTitle))
-        }.panel()
-    }
-
     private var keySection: some View {
         Section("钥匙管理") {
             NavigationLink {
@@ -170,9 +206,6 @@ struct GarageRoot: View {
             } label: {
                 Label("钥匙详情 · 未接通", systemImage: "key").frame(minHeight: Design.target)
             }
-            Button { tab = .field } label: {
-                Text("标定配置 · 前往实测").frame(minHeight: Design.target)
-            }.secondaryAction()
         }
     }
 
@@ -185,9 +218,6 @@ struct GarageRoot: View {
 
     private var settingsSection: some View {
         Section("设置") {
-            Button { showingGuide = true } label: {
-                Label("首次使用引导", systemImage: "map").frame(minHeight: Design.target)
-            }
             Text("无感解锁未接通，无法开启。实时活动仅用于展示实测进度，通知不能确认门锁状态。")
                 .font(Design.body)
             NotificationSettingsRow()
@@ -283,12 +313,12 @@ struct GarageRoot: View {
     }
 
     private func followShortcut() {
-        guard guideSeen, !showingGuide, let route = shortcuts.pending else { return }
+        guard !showingGuide, let route = shortcuts.pending else { return }
         shortcuts.pending = nil
         if route == .status {
-            homeID = UUID()
+            infoID = UUID()
             showStatus = true
-            tab = .home
+            tab = .info
         } else {
             openPreview(route)
         }
@@ -460,7 +490,7 @@ private struct FirstUseGuide: View {
         default:
             let complete = scanning && !session.motionBlocked && signedIn && bound && session.hasProfile
             return ("引导完成", complete ? "观察中 · 已登录并保存配置" : "仍有项目待确认",
-                    "无感解锁未接通。请用官方钥匙并现场确认门锁。可从「我的」→「设置」重新查看引导。")
+                    "无感解锁未接通。请用官方钥匙并现场确认门锁。可从「我的」→「高级与调试」重新查看引导。")
         }
     }
 
@@ -482,13 +512,13 @@ private struct FirstUseGuide: View {
                     Text(page.detail).font(Design.body).fixedSize(horizontal: false, vertical: true)
                 }.panel().id(step).transition(.opacity)
                 Button {
-                    if step == 3 { finish(.home) } else { step += 1 }
+                    if step == 3 { finish(.controls) } else { step += 1 }
                 } label: {
-                    Text(step == 3 ? "回到首页" : "下一步").frame(maxWidth: .infinity, minHeight: Design.target)
+                    Text(step == 3 ? "回到车控" : "下一步").frame(maxWidth: .infinity, minHeight: Design.target)
                 }.primaryAction()
                 if step < 3 {
-                    Button { finish(step == 1 ? .account : .field) } label: {
-                        Text(step == 1 ? "退出引导，前往我的" : "退出引导，前往实测")
+                    Button { finish(.account) } label: {
+                        Text("退出引导，前往我的")
                             .frame(maxWidth: .infinity, minHeight: Design.target)
                     }.secondaryAction()
                 }

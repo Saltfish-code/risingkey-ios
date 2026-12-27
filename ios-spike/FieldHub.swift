@@ -9,32 +9,30 @@ struct FieldHub: View {
     @AppStorage("guided.last") private var last = ""
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Design.gap) {
                 VStack(alignment: .leading, spacing: Design.gap) {
-                    VStack(alignment: .leading, spacing: Design.gap) {
-                        Label("车旁引导", systemImage: "figure.walk").font(Design.title).accessibilityAddTraits(.isHeader)
-                        Text("从驾驶门旁开始。手持和口袋各一轮，可分步分享。只观察蓝牙，无需登录，不执行车控。")
-                        Button("开始引导") { guiding = true }.primaryAction()
-                            .disabled(session.running || session.preparing)
-                        if session.running || session.preparing { Text("请先在蓝牙工具中结束测试并停止观察。") }
-                    }.panel()
-                    NavigationLink { SecondaryKeyScreen(guide: $secondary) } label: {
-                        Label("副卡隔离调试 · 仅记录", systemImage: "checklist").panel()
-                    }
-                    if !last.isEmpty {
-                        Text("含精确到秒的 UTC 时间和信号。").font(Design.caption).foregroundStyle(Design.secondaryText)
-                        ShareLink(item: last) { Label("分享最近的引导记录", systemImage: "square.and.arrow.up").panel() }
-                    }
-                    ClearRow(name: "本机引导副本", detail: "仅清除最近的引导记录，保留工具报告。",
-                             busy: false, available: !last.isEmpty) {
-                        last = ""
-                        return last.isEmpty
-                    }
-                    Button { tools = true } label: { Label("蓝牙工具与诊断", systemImage: "wrench.and.screwdriver").panel() }
-                }.padding(Design.gap)
-            }.navigationTitle("实测").background(Design.background)
-        }
+                    Label("车旁引导", systemImage: "figure.walk").font(Design.title).accessibilityAddTraits(.isHeader)
+                    Text("从驾驶门旁开始。手持和口袋各一轮，可分步分享。只观察蓝牙，无需登录，不执行车控。")
+                    Button("开始引导") { guiding = true }.primaryAction()
+                        .disabled(session.running || session.preparing)
+                    if session.running || session.preparing { Text("请先在蓝牙工具中结束测试并停止观察。") }
+                }.panel()
+                NavigationLink { SecondaryKeyScreen(guide: $secondary) } label: {
+                    Label("副卡隔离调试 · 仅记录", systemImage: "checklist").panel()
+                }
+                if !last.isEmpty {
+                    Text("含精确到秒的 UTC 时间和信号。").font(Design.caption).foregroundStyle(Design.secondaryText)
+                    ShareLink(item: last) { Label("分享最近的引导记录", systemImage: "square.and.arrow.up").panel() }
+                }
+                ClearRow(name: "本机引导副本", detail: "仅清除最近的引导记录，保留工具报告。",
+                         busy: false, available: !last.isEmpty) {
+                    last = ""
+                    return last.isEmpty
+                }
+                Button { tools = true } label: { Label("蓝牙工具与诊断", systemImage: "wrench.and.screwdriver").panel() }
+            }.padding(Design.gap)
+        }.navigationTitle("实测").background(Design.background)
         .fullScreenCover(isPresented: $guiding) { GuidedRound(last: $last) }
         .sheet(isPresented: $tools) {
             R7View(session: session).safeAreaInset(edge: .bottom) {

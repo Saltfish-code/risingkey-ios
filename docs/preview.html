@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>飞凡 R7 · 离线界面预览</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#040508;color:#e8edf5;font:16px/1.45 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{height:min(100dvh,852px);max-width:393px;margin:auto;background:#080a0e;display:flex;flex-direction:column}
+section{overflow:auto;padding:16px;flex:1}
+h1{font-size:18px;text-align:center;margin:4px 0 18px}
+h1 small{float:right;color:#f5b73b}
+article,nav,details{background:#12161d;border:1px solid #ffffff0d;border-top-color:#ffffff30;border-radius:22px;padding:14px;margin-bottom:16px}
+nav,.row,.locks{display:flex;text-align:center;align-items:center;justify-content:space-evenly}
+nav{padding:5px;border-radius:50px;margin:8px 24px 18px}
+button{font:inherit;color:#9aa4b2;background:none;border:0;border-radius:40px;padding:5px;min-width:44px;min-height:44px;font-size:13px}
+nav button{flex:1;cursor:pointer;transition:background .14s}
+nav [aria-pressed=true]{background:#162a49;color:#64b5ff}
+nav button:active{background:#242c38}
+svg{width:22px;height:22px;display:block;margin:0 auto 4px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round}
+button:disabled svg{background:#1a2029;border-radius:50%;padding:11px;width:44px;height:44px}
+.locks svg{width:88px;height:88px;padding:25px;border:1px solid #ffffff2e}
+.locks{max-width:280px;margin:12px auto}
+p,.row,small{font-size:13px;color:#9aa4b2;text-align:center}
+strong{display:block;color:#64b5ff;font-size:34px}
+.hero{width:100%;height:145px;background:radial-gradient(ellipse,#64b5ff40,transparent 70%);stroke:none}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:16px 0}
+.grid article{margin:0}
+summary{cursor:pointer;min-height:44px;line-height:44px}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+<main>
+<section>
+<h1><small>未接通</small>飞凡 R7</h1>
+<article><p style="text-align:left;margin:0 0 10px">未读取实时车况</p>
+<div class="row" id="strip"></div></article>
+<div class="energy"></div>
+<svg class="hero" viewBox="0 0 340 132" aria-hidden="true">
+<defs><linearGradient id="paint" x2="0" y2="1"><stop stop-color="#e8edf5"/><stop offset="1" stop-color="#64b5ff"/></linearGradient></defs>
+<path fill="url(#paint)" fill-rule="evenodd" d="M12 85Q14 63 30 60L84 49Q118 19 151 18H192Q220 18 270 49L317 57Q329 59 330 73V93L305 99A30 30 0 0 0 245 99H98A30 30 0 0 0 38 99L12 92ZM97 50L162 48V25Q127 23 97 50M172 25V48H252Q213 21 172 25"/>
+<g stroke="#91caff" stroke-width="9"><circle cx="68" cy="98" r="18"/><circle cx="275" cy="98" r="18"/></g></svg>
+<center>当前门锁未知</center>
+<div class="locks" id="locks"></div>
+<p>车控与无感解锁未接通，请使用官方钥匙并现场确认。</p>
+<article><p style="margin:0 0 6px">快捷操作预览 · 未接通</p><div class="row" id="quick"></div></article>
+</section>
+<section hidden>
+<h1>信息</h1><p>未读取实时车况</p><div class="energy"></div>
+<div class="grid"></div>
+<article>停车位置</article><article>车况文件<p>尚未载入记录 · 导入单车脱敏 JSON</p></article><article>行程与充电<p>暂无数据</p></article>
+</section>
+<section hidden>
+<h1>我的</h1>
+<article>账号<p>短信登录 · 车主授权待确认</p></article>
+<article>钥匙管理<p>钥匙详情 · 未接通</p></article>
+<article>设置<p>通知 · 隐私与数据清除</p></article>
+<details><summary>高级与调试</summary>蓝牙实测与标定<hr>首次使用引导<hr>车控预览说明<hr>接口与蓝牙诊断</details>
+</section>
+<nav aria-label="主导航"></nav>
+</main>
+<script>
+const paths={
+  车门:'M4 20V10L10 4H20V20ZM5 11H20M14 14H17',
+  车窗:'M6 20V4L2 8M6 4L10 8M18 4V20L14 16M18 20L22 16',
+  胎压:'M3 19A10 10 0 1 1 21 19ZM12 15L17 9',
+  充电:'M14 2L4 14H11L10 22L20 9H13Z',
+  上锁:'M5 10H19V21H5ZM8 10V7A4 4 0 0 1 16 7V10',
+  解锁:'M5 10H19V21H5ZM8 10V7A4 4 0 0 1 16 7',
+  寻车:'M2 9H6L12 4V20L6 15H2ZM16 8Q20 12 16 16M19 5Q25 12 19 19',
+  后备箱:'M3 17V10L6 4H18L21 10V17ZM3 10H21M4 17V20M20 17V20M6 13H8M16 13H18',
+  空调:'M12 12Q4 1 12 2Q19 2 12 12Q23 4 22 12Q22 19 12 12Q20 23 12 22Q5 22 12 12Q1 20 2 12Q2 5 12 12',
+  车控:'M3 16H2V11L6 10L10 6H16L20 10L22 11V16H21M9 16H15M3 16A3 3 0 1 0 9 16A3 3 0 1 0 3 16M15 16A3 3 0 1 0 21 16A3 3 0 1 0 15 16',
+  信息:'M5 20V12H8V20ZM11 20V4H14V20ZM17 20V8H20V20Z',
+  我的:'M8 7A4 4 0 1 0 16 7A4 4 0 1 0 8 7M4 21Q4 14 12 14Q20 14 20 21Z'
+}
+const icon=k=>'<svg aria-hidden="true" viewBox="0 0 24 24"><path d="'+paths[k]+'"/></svg>'
+const fill=(selector,keys,render)=>document.querySelector(selector).innerHTML=keys.split(' ').map(render).join('')
+const disabled=k=>'<button disabled>'+icon(k)+k+'</button>'
+fill('#locks','上锁 解锁',disabled)
+fill('#quick','寻车 车窗 后备箱 空调 充电',disabled)
+fill('#strip','车门 车窗 胎压 充电',k=>'<div>'+icon(k)+k+'<br>暂无数据</div>')
+fill('.grid','车门 车窗 胎压 充电 停车位置 总里程',k=>'<article>'+k+'<p>暂无数据</p></article>')
+for(const el of document.querySelectorAll('.energy'))
+  el.innerHTML='<div class="row"><div>电量<strong>—</strong></div><div>续航<strong>—</strong></div></div><p>快照更新 · 暂无数据</p>'
+fill('nav','车控 信息 我的',k=>'<button>'+icon(k)+k+'</button>')
+const tabs=document.querySelectorAll('nav button')
+function select(i){
+  tabs.forEach((button,j)=>button.setAttribute('aria-pressed',i===j))
+  document.querySelectorAll('section').forEach((page,j)=>page.hidden=i!==j)
+}
+tabs.forEach((button,i)=>button.onclick=()=>select(i))
+select(0)
+</script>
+</html>
