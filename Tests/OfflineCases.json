@@ -1,0 +1,1127 @@
+{
+  "version": 1,
+  "scope": "纯离线 UI、生命周期与脱敏报告模拟，无 BLE、无网络、无实车动作。非正式接口或协议数据。",
+  "rules": [
+    "每个用例从全新模拟状态开始。event 为测试语义，由开发者映射到实际状态接口。",
+    "A/7、B/7 是人为构造的不同错误域和相同代码。所有用例均无外部动作、无真实认证成功。",
+    "tMs 为相对单调时间，seq 为输入顺序。noise1500 表示连续 1500 条无关 UI 事件。kill 表示不触发正常退出回调。",
+    "startNext 开新轮。old 开头的事件来自上一轮或已失效计时器。lateSuccess 指已经失效的界面请求返回。"
+  ],
+  "cases": [
+    {
+      "id": "T01",
+      "name": "断开后立即被系统回收",
+      "events": [
+        {
+          "seq": 1,
+          "tMs": 0,
+          "event": "start"
+        },
+        {
+          "seq": 2,
+          "tMs": 10,
+          "event": "seen"
+        },
+        {
+          "seq": 3,
+          "tMs": 20,
+          "event": "connecting"
+        },
+        {
+          "seq": 4,
+          "tMs": 30,
+          "event": "connected"
+        },
+        {
+          "seq": 5,
+          "tMs": 3230,
+          "event": "disconnectA7"
+        },
+        {
+          "seq": 6,
+          "tMs": 3240,
+          "event": "kill"
+        },
+        {
+          "seq": 7,
+          "tMs": 3250,
+          "event": "relaunch"
+        }
+      ],
+      "expected": "断开",
+      "check": "从磁盘恢复首因 A/7，不能恢复为已连接",
+      "vehicleConfirmed": false,
+      "vehicleActionCount": 0
+    },
+    {
+      "id": "T02",
+      "name": "同一秒内连续断开",
+      "events": [
+        {
+          "seq": 1,
+          "tMs": 0,
+          "event": "start"
+        },
+        {
+          "seq": 2,
+          "tMs": 10,
+          "event": "seen"
+        },
+        {
+          "seq": 3,
+          "tMs": 20,
+          "event": "connecting"
+        },
+        {
+          "seq": 4,
+          "tMs": 30,
+          "event": "connected"
+        },
+        {
+          "seq": 5,
+          "tMs": 40,
+          "event": "disconnectA7"
+        },
+        {
+          "seq": 6,
+          "tMs": 50,
+          "event": "disconnectB7"
+        },
+        {
+          "seq": 7,
+          "tMs": 60,
+          "event": "cleanup"
+        }
+      ],
+      "expected": "断开",
+      "check": "保留 A/7 为首因，B/7 为后续事件；不得混成一条",
+      "vehicleConfirmed": false,
+      "vehicleActionCount": 0
+    },
+    {
+      "id": "T03",
+      "name": "用户点停止后才断开",
+      "events": [
+        {
+          "seq": 1,
+          "tMs": 0,
+          "event": "start"
+        },
+        {
+          "seq": 2,
+          "tMs": 10,
+          "event": "seen"
+        },
+        {
+          "seq": 3,
+          "tMs": 20,
+          "event": "connecting"
+        },
+        {
+          "seq": 4,
+          "tMs": 30,
+          "event": "stop"
+        },
+        {
+          "seq": 5,
+          "tMs": 40,
+          "event": "disconnectNoError"
+        }
+      ],
+      "expected": "用户已停止",
+      "check": "显示先停止后断开，系统错误为空，不能伪造为 0",
+      "vehicleConfirmed": false,
+      "vehicleActionCount": 0
+    },
+    {
+      "id": "T04",
+      "name": "没有本地取消意图的断开",
+      "events": [
+        {
+          "seq": 1,
+          "tMs": 0,
+          "event": "start"
+        },
+        {
+          "seq": 2,
+          "tMs": 10,
+          "event": "seen"
+        },
+        {
+          "seq": 3,
+          "tMs": 20,
+          "event": "connecting"
+        },
+        {
+          "seq": 4,
+          "tMs": 30,
+          "event": "connected"
+        },
+        {
+          "seq": 5,
+          "tMs": 40,
+          "event": "disconnectNoError"
+        }
+      ],
+      "expected": "断开",
+      "check": "来源未知，不能推断车端拒绝",
+      "vehicleConfirmed": false,
+      "vehicleActionCount": 0
+    },
+    {
+      "id": "T05",
+      "name": "断开后大量噪声",
+      "events": [
+        {
+          "seq": 1,
+          "tMs": 0,
+          "event": "start"
+        },
+        {
+          "seq": 2,
+          "tMs": 10,
+          "event": "seen"
+        },
+        {
+          "seq": 3,
+          "tMs": 20,
+          "event": "connecting"
+        },
+        {
+          "seq": 4,
+          "tMs": 30,
+          "event": "connected"
+        },
+        {
+          "seq": 5,
+          "tMs": 40,
+          "event": "disconnectA7"
+        },
+        {
+          "seq": 6,
+          "tMs": 50,
+          "event": "noise1500"
+        },
+        {
+          "seq": 7,
+          "tMs": 60,
+          "event": "export"
+        }
+      ],
+      "expected": "断开",
+      "check": "首因、末状态与截断计数仍在，导出不含设备资料",
+      "vehicleConfirmed": false,
+      "vehicleActionCount": 0
+    },
+    {
+      "id": "T06",
+      "name": "从未收到目标",
+      "events": [
+        {
+          "seq": 1,
+          "tMs": 0,
+          "event": "start"
+        },
+        {
+          "seq": 2,
+          "tMs": 30000,
+          "event": "deadline"
+        },
+        {
+          "seq": 3,
+          "tMs": 30010,
+          "event": "stop"
+        },
+        {
+          "seq": 4,
+          "tMs": 30020,
+          "event": "relaunch"
+        }
+      ],
+      "expected": "未看到目标",
+      "check": "空目标也有持久化报告；用户停止不能覆盖首个超时",
+      "vehicleConfirmed": false,
+      "vehicleActionCount": 0
+    },
+    {
+      "id": "T07",
+      "name": "本地调用成功后异步失败",
+      "events": [
+        {
+          "seq": 1,
+          "tMs": 0,
+          "event": "start"
+        },
+        {
+          "seq": 2,
+          "tMs": 10,
+          "event": "seen"
+        },
+        {
+          "seq": 3,
+          "tMs": 20,
+          "event": "connecting"
+        },
+        {
+          "seq": 4,
+          "tMs": 30,
+          "event": "connected"
+        },
+        {
+          "seq": 5,
+          "tMs": 40,
+          "event": "localReturn"
+        },
+        {
+          "seq": 6,
+          "tMs": 50,
+          "event": "asyncError"
+        },
+        {
+          "seq": 7,
+          "tMs": 60,
+          "event": "lateSuccess"
+        }
+      ],
+      "expected": "失败",
+      "check": "不显示认证通过，失败不能被同一请求的迟到成功覆盖",
+      "vehicleConfirmed": false,
+      "vehicleActionCount": 0
+    },
+    {
+      "id": "T08",
+      "name": "本地已完成但没有外部确认",
+      "events": [
+        {
+          "seq": 1,
+          "tMs": 0,
+          "event": "start"
+        },
+        {
+          "seq": 2,
+          "tMs": 10,
+          "event": "seen"
+        },
+        {
+          "seq": 3,
+          "tMs": 20,
+          "event": "connecting"
+        },
+        {
+          "seq": 4,
+          "tMs": 30,
+          "event": "connected"
+        },
+        {
+          "seq": 5,
+          "tMs": 40,
+          "event": "localReturn"
+        },
+        {
+          "seq": 6,
+          "tMs": 30040,
+          "event": "deadline"
+        }
+      ],
+      "expected": "未确认",
+      "check": "不能打成功勾，超时不自动重发",
+      "vehicleConfirmed": false,
+      "vehicleActionCount": 0
+    },
+    {
+      "id": "T09",
+      "name": "重复点按",
+      "events": [
+        {
+          "seq": 1,
+          "tMs": 0,
+          "event": "start"
+        },
+        {
+          "seq": 2,
+          "tMs": 10,
+          "event": "seen"
+        },
+        {
+          "seq": 3,
+          "tMs": 20,
+          "event": "connectTap"
+        },
+        {
+          "seq": 4,
+          "tMs": 30,
+          "event": "connectTap"
+        },
+        {
+          "seq": 5,
+          "tMs": 40,
+          "event": "connectTap"
+        },
+        {
+          "seq": 6,
+          "tMs": 50,
+          "event": "stop"
+        }
+      ],
+      "expected": "用户已停止",
+      "check": "仅一个逻辑尝试，无重复副作用",
+      "vehicleConfirmed": false,
+      "vehicleActionCount": 0
+    },
+    {
+      "id": "T10",
+      "name": "取消后旧轮回调",
+      "events": [
+        {
+          "seq": 1,
+          "tMs": 0,
+          "event": "start"
+        },
+        {
+          "seq": 2,
+          "tMs": 10,
+          "event": "seen"
+        },
+        {
+          "seq": 3,
+          "tMs": 20,
+          "event": "connecting"
+        },
+        {
+          "seq": 4,
+          "tMs": 30,
+          "event": "cancel"
+        },
+        {
+          "seq": 5,
+          "tMs": 40,
+          "event": "startNext"
+        },
+        {
+          "seq": 6,
+          "tMs": 50,
+          "event": "oldConnected"
+        },
+        {
+          "seq": 7,
+          "tMs": 60,
+          "event": "oldError"
+        }
+      ],
+      "expected": "新轮搜索中",
+      "check": "旧轮事件不改新轮 UI 或计数，首轮单独归档",
+      "vehicleConfirmed": false,
+      "vehicleActionCount": 0
+    },
+    {
+      "id": "T11",
+      "name": "同一目标的过期计时器",
+      "events": [
+        {
+          "seq": 1,
+          "tMs": 0,
+          "event": "start"
+        },
+        {
+          "seq": 2,
+          "tMs": 10,
+          "event": "seen"
+        },
+        {
+          "seq": 3,
+          "tMs": 20,
+          "event": "refresh"
+        },
+        {
+          "seq": 4,
+          "tMs": 30,
+          "event": "oldTimer"
+        }
+      ],
+      "expected": "本轮已看到",
+      "check": "过期计时器不能撤销较新的观察",
+      "vehicleConfirmed": false,
+      "vehicleActionCount": 0
+    },
+    {
+      "id": "T12",
+      "name": "连续广播消失",
+      "events": [
+        {
+          "seq": 1,
+          "tMs": 0,
+          "event": "start"
+        },
+        {
+          "seq": 2,
+          "tMs": 10,
+          "event": "seen"
+        },
+        {
+          "seq": 3,
+          "tMs": 16010,
+          "event": "stale"
+        },
+        {
+          "seq": 4,
+          "tMs": 16020,
+          "event": "refresh"
+        }
+      ],
+      "expected": "本轮已看到",
+      "check": "中间显示已过期，恢复只表示看到广播，不能推断门锁状态",
+      "vehicleConfirmed": false,
+      "vehicleActionCount": 0
+    },
+    {
+      "id": "T13",
+      "name": "系统蓝牙不可用",
+      "events": [
+        {
+          "seq": 1,
+          "tMs": 0,
+          "event": "start"
+        },
+        {
+          "seq": 2,
+          "tMs": 10,
+          "event": "seen"
+        },
+        {
+          "seq": 3,
+          "tMs": 20,
+          "event": "bluetoothOff"
+        },
+        {
+          "seq": 4,
+          "tMs": 30,
+          "event": "bluetoothOn"
+        }
+      ],
+      "expected": "等待新事件",
+      "check": "不得沿用旧目标新鲜度；记录两个系统状态",
+      "vehicleConfirmed": false,
+      "vehicleActionCount": 0
+    },
+    {
+      "id": "T14",
+      "name": "权限中途撤销",
+      "events": [
+        {
+          "seq": 1,
+          "tMs": 0,
+          "event": "start"
+        },
+        {
+          "seq": 2,
+          "tMs": 10,
+          "event": "seen"
+        },
+        {
+          "seq": 3,
+          "tMs": 20,
+          "event": "connecting"
+        },
+        {
+          "seq": 4,
+          "tMs": 30,
+          "event": "permissionLost"
+        },
+        {
+          "seq": 5,
+          "tMs": 40,
+          "event": "lateSuccess"
+        }
+      ],
+      "expected": "权限不足",
+      "check": "给出明确原因并停止，不自动请求权限",
+      "vehicleConfirmed": false,
+      "vehicleActionCount": 0
+    },
+    {
+      "id": "T15",
+      "name": "切后台后计时器延迟",
+      "events": [
+        {
+          "seq": 1,
+          "tMs": 0,
+          "event": "start"
+        },
+        {
+          "seq": 2,
+          "tMs": 10,
+          "event": "seen"
+        },
+        {
+          "seq": 3,
+          "tMs": 20,
+          "event": "background"
+        },
+        {
+          "seq": 4,
+          "tMs": 90020,
+          "event": "suspend90s"
+        },
+        {
+          "seq": 5,
+          "tMs": 90030,
+          "event": "foreground"
+        }
+      ],
+      "expected": "状态待复核",
+      "check": "用经过时间计算空窗，不补造事件，不误报断开或动作",
+      "vehicleConfirmed": false,
+      "vehicleActionCount": 0
+    },
+    {
+      "id": "T16",
+      "name": "系统时间倒退",
+      "events": [
+        {
+          "seq": 1,
+          "tMs": 0,
+          "event": "start"
+        },
+        {
+          "seq": 2,
+          "tMs": 10,
+          "event": "seen"
+        },
+        {
+          "seq": 3,
+          "tMs": 20,
+          "event": "wallClockMinus1h"
+        },
+        {
+          "seq": 4,
+          "tMs": 30,
+          "event": "connected"
+        },
+        {
+          "seq": 5,
+          "tMs": 40,
+          "event": "disconnectA7"
+        }
+      ],
+      "expected": "断开",
+      "check": "单调毫秒仍递增，墙上时间变化不导致负耗时",
+      "vehicleConfirmed": false,
+      "vehicleActionCount": 0
+    },
+    {
+      "id": "T17",
+      "name": "一分钟内多轮",
+      "events": [
+        {
+          "seq": 1,
+          "tMs": 0,
+          "event": "start"
+        },
+        {
+          "seq": 2,
+          "tMs": 10,
+          "event": "seen"
+        },
+        {
+          "seq": 3,
+          "tMs": 20,
+          "event": "connecting"
+        },
+        {
+          "seq": 4,
+          "tMs": 30,
+          "event": "disconnectA7"
+        },
+        {
+          "seq": 5,
+          "tMs": 40,
+          "event": "startNext"
+        },
+        {
+          "seq": 6,
+          "tMs": 50,
+          "event": "seen"
+        },
+        {
+          "seq": 7,
+          "tMs": 60,
+          "event": "connecting"
+        },
+        {
+          "seq": 8,
+          "tMs": 70,
+          "event": "disconnectB7"
+        }
+      ],
+      "expected": "断开",
+      "check": "轮次分别保存，第二轮 B/7 不覆盖首轮 A/7",
+      "vehicleConfirmed": false,
+      "vehicleActionCount": 0
+    },
+    {
+      "id": "T18",
+      "name": "保存时磁盘满",
+      "events": [
+        {
+          "seq": 1,
+          "tMs": 0,
+          "event": "start"
+        },
+        {
+          "seq": 2,
+          "tMs": 10,
+          "event": "seen"
+        },
+        {
+          "seq": 3,
+          "tMs": 20,
+          "event": "connecting"
+        },
+        {
+          "seq": 4,
+          "tMs": 30,
+          "event": "diskFull"
+        },
+        {
+          "seq": 5,
+          "tMs": 40,
+          "event": "disconnectA7"
+        },
+        {
+          "seq": 6,
+          "tMs": 50,
+          "event": "export"
+        }
+      ],
+      "expected": "保存失败",
+      "check": "明显提示未写盘；可本机复制安全摘要，保留上一次有效报告",
+      "vehicleConfirmed": false,
+      "vehicleActionCount": 0
+    },
+    {
+      "id": "T19",
+      "name": "旧文件损坏",
+      "events": [
+        {
+          "seq": 1,
+          "tMs": 0,
+          "event": "corruptLast"
+        },
+        {
+          "seq": 2,
+          "tMs": 10,
+          "event": "relaunch"
+        }
+      ],
+      "expected": "恢复受限",
+      "check": "提示最近记录不可读，可读上一份，不崩溃、不静默丢全部",
+      "vehicleConfirmed": false,
+      "vehicleActionCount": 0
+    },
+    {
+      "id": "T20",
+      "name": "弱网到断网后分享取消",
+      "events": [
+        {
+          "seq": 1,
+          "tMs": 0,
+          "event": "start"
+        },
+        {
+          "seq": 2,
+          "tMs": 10,
+          "event": "offline"
+        },
+        {
+          "seq": 3,
+          "tMs": 20,
+          "event": "seen"
+        },
+        {
+          "seq": 4,
+          "tMs": 30,
+          "event": "connecting"
+        },
+        {
+          "seq": 5,
+          "tMs": 40,
+          "event": "disconnectA7"
+        },
+        {
+          "seq": 6,
+          "tMs": 50,
+          "event": "shareCancel"
+        },
+        {
+          "seq": 7,
+          "tMs": 60,
+          "event": "relaunch"
+        }
+      ],
+      "expected": "断开",
+      "check": "无需网络即可查看上次结果，取消分享不删除原件",
+      "vehicleConfirmed": false,
+      "vehicleActionCount": 0
+    },
+    {
+      "id": "T21",
+      "name": "进程被回收后离线",
+      "events": [
+        {
+          "seq": 1,
+          "tMs": 0,
+          "event": "start"
+        },
+        {
+          "seq": 2,
+          "tMs": 10,
+          "event": "kill"
+        },
+        {
+          "seq": 3,
+          "tMs": 20,
+          "event": "offline"
+        },
+        {
+          "seq": 4,
+          "tMs": 30,
+          "event": "relaunch"
+        }
+      ],
+      "expected": "本轮中断",
+      "check": "可恢复报告，内存资源状态重新检查，不自动继续旧任务",
+      "vehicleConfirmed": false,
+      "vehicleActionCount": 0
+    },
+    {
+      "id": "T22",
+      "name": "目标歧义",
+      "events": [
+        {
+          "seq": 1,
+          "tMs": 0,
+          "event": "start"
+        },
+        {
+          "seq": 2,
+          "tMs": 10,
+          "event": "seen"
+        },
+        {
+          "seq": 3,
+          "tMs": 20,
+          "event": "ambiguous"
+        },
+        {
+          "seq": 4,
+          "tMs": 30,
+          "event": "lateSuccess"
+        }
+      ],
+      "expected": "目标不明确",
+      "check": "显示冲突、禁用动作，不保存附近设备名单",
+      "vehicleConfirmed": false,
+      "vehicleActionCount": 0
+    },
+    {
+      "id": "T23",
+      "name": "退出登录后迟到回调",
+      "events": [
+        {
+          "seq": 1,
+          "tMs": 0,
+          "event": "start"
+        },
+        {
+          "seq": 2,
+          "tMs": 10,
+          "event": "seen"
+        },
+        {
+          "seq": 3,
+          "tMs": 20,
+          "event": "connecting"
+        },
+        {
+          "seq": 4,
+          "tMs": 30,
+          "event": "logout"
+        },
+        {
+          "seq": 5,
+          "tMs": 40,
+          "event": "oldConnected"
+        }
+      ],
+      "expected": "已退出",
+      "check": "不恢复旧账号状态，不在新会话显示旧个人信息",
+      "vehicleConfirmed": false,
+      "vehicleActionCount": 0
+    },
+    {
+      "id": "T24",
+      "name": "关闭弹窗和重进",
+      "events": [
+        {
+          "seq": 1,
+          "tMs": 0,
+          "event": "start"
+        },
+        {
+          "seq": 2,
+          "tMs": 10,
+          "event": "seen"
+        },
+        {
+          "seq": 3,
+          "tMs": 20,
+          "event": "connecting"
+        },
+        {
+          "seq": 4,
+          "tMs": 30,
+          "event": "dismiss"
+        },
+        {
+          "seq": 5,
+          "tMs": 40,
+          "event": "reopen"
+        }
+      ],
+      "expected": "状态一致",
+      "check": "停止或明确显示仍在运行，不重复订阅或重复启动",
+      "vehicleConfirmed": false,
+      "vehicleActionCount": 0
+    },
+    {
+      "id": "T25",
+      "name": "后台写入顺序颠倒",
+      "events": [
+        {
+          "seq": 1,
+          "tMs": 0,
+          "event": "start"
+        },
+        {
+          "seq": 2,
+          "tMs": 10,
+          "event": "seen"
+        },
+        {
+          "seq": 3,
+          "tMs": 20,
+          "event": "connecting"
+        },
+        {
+          "seq": 4,
+          "tMs": 30,
+          "event": "connected"
+        },
+        {
+          "seq": 5,
+          "tMs": 40,
+          "event": "disconnectA7"
+        },
+        {
+          "seq": 6,
+          "tMs": 50,
+          "event": "writeNew"
+        },
+        {
+          "seq": 7,
+          "tMs": 60,
+          "event": "writeOld"
+        },
+        {
+          "seq": 8,
+          "tMs": 70,
+          "event": "relaunch"
+        }
+      ],
+      "expected": "断开",
+      "check": "旧快照不能覆盖新终态，保留最新序号",
+      "vehicleConfirmed": false,
+      "vehicleActionCount": 0
+    },
+    {
+      "id": "T26",
+      "name": "隐私哨兵",
+      "events": [
+        {
+          "seq": 1,
+          "tMs": 0,
+          "event": "start"
+        },
+        {
+          "seq": 2,
+          "tMs": 10,
+          "event": "syntheticPrivateFields"
+        },
+        {
+          "seq": 3,
+          "tMs": 20,
+          "event": "stop"
+        },
+        {
+          "seq": 4,
+          "tMs": 30,
+          "event": "export"
+        },
+        {
+          "seq": 5,
+          "tMs": 40,
+          "event": "relaunch"
+        }
+      ],
+      "expected": "用户已停止",
+      "check": "模拟敏感值在 UI、历史、分享、错误提示均不可见",
+      "vehicleConfirmed": false,
+      "vehicleActionCount": 0
+    },
+    {
+      "id": "T27",
+      "name": "回调缺失直到超时",
+      "events": [
+        {
+          "seq": 1,
+          "tMs": 0,
+          "event": "start"
+        },
+        {
+          "seq": 2,
+          "tMs": 10,
+          "event": "seen"
+        },
+        {
+          "seq": 3,
+          "tMs": 20,
+          "event": "connecting"
+        },
+        {
+          "seq": 4,
+          "tMs": 30020,
+          "event": "deadline"
+        },
+        {
+          "seq": 5,
+          "tMs": 30030,
+          "event": "lateSuccess"
+        }
+      ],
+      "expected": "超时",
+      "check": "最后可靠阶段明确，迟到回调不自动恢复就绪",
+      "vehicleConfirmed": false,
+      "vehicleActionCount": 0
+    },
+    {
+      "id": "T28",
+      "name": "另一个应用状态未知",
+      "events": [
+        {
+          "seq": 1,
+          "tMs": 0,
+          "event": "start"
+        },
+        {
+          "seq": 2,
+          "tMs": 10,
+          "event": "officialUnknown"
+        },
+        {
+          "seq": 3,
+          "tMs": 20,
+          "event": "seen"
+        },
+        {
+          "seq": 4,
+          "tMs": 30,
+          "event": "connecting"
+        },
+        {
+          "seq": 5,
+          "tMs": 40,
+          "event": "disconnectA7"
+        }
+      ],
+      "expected": "断开",
+      "check": "仅记录用户标记未知，不得猜测蓝牙占用原因",
+      "vehicleConfirmed": false,
+      "vehicleActionCount": 0
+    },
+    {
+      "id": "T29",
+      "name": "首次失败后弹出配对提示",
+      "events": [
+        {
+          "seq": 1,
+          "tMs": 0,
+          "event": "start"
+        },
+        {
+          "seq": 2,
+          "tMs": 10,
+          "event": "seen"
+        },
+        {
+          "seq": 3,
+          "tMs": 20,
+          "event": "connecting"
+        },
+        {
+          "seq": 4,
+          "tMs": 30,
+          "event": "disconnectA7"
+        },
+        {
+          "seq": 5,
+          "tMs": 40,
+          "event": "systemPrompt"
+        },
+        {
+          "seq": 6,
+          "tMs": 50,
+          "event": "dismiss"
+        }
+      ],
+      "expected": "断开",
+      "check": "未知弹窗不能覆盖首因，不代替用户接受",
+      "vehicleConfirmed": false,
+      "vehicleActionCount": 0
+    },
+    {
+      "id": "T30",
+      "name": "本地语言和大字体",
+      "events": [
+        {
+          "seq": 1,
+          "tMs": 0,
+          "event": "largeText"
+        },
+        {
+          "seq": 2,
+          "tMs": 10,
+          "event": "start"
+        },
+        {
+          "seq": 3,
+          "tMs": 20,
+          "event": "offline"
+        },
+        {
+          "seq": 4,
+          "tMs": 30,
+          "event": "permissionLost"
+        },
+        {
+          "seq": 5,
+          "tMs": 40,
+          "event": "export"
+        }
+      ],
+      "expected": "权限不足",
+      "check": "最小屏幕和大字体下停止、保存、复制均可达",
+      "vehicleConfirmed": false,
+      "vehicleActionCount": 0
+    }
+  ]
+}
