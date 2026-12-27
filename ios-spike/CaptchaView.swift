@@ -74,6 +74,7 @@ struct CaptchaSheet: View {
                 .font(.callout).multilineTextAlignment(.center)
                 .padding(.horizontal).accessibilityIdentifier("captchaStatus")
             Button("重新加载验证") {
+                model.recordLogin("重新加载易盾")
                 ready = false
                 attempt = UUID()
                 notice = ""
@@ -84,6 +85,7 @@ struct CaptchaSheet: View {
             } else {
                 CaptchaView(store: store, onReady: {
                     guard id == attempt, !expired, model.showCaptcha else { return }
+                    model.recordLogin("易盾组件已初始化")
                     ready = true
                     notice = ""
                 }, onValidate: { value in
@@ -91,7 +93,11 @@ struct CaptchaSheet: View {
                     model.sendCode(value)
                 }, onError: { message in
                     guard id == attempt, !expired, model.showCaptcha else { return }
+                    model.recordLogin(message)
                     notice = message
+                }, progress: { step in
+                    guard id == attempt, !expired, model.showCaptcha else { return }
+                    model.recordLogin(step)
                 })
                 .id(id)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -106,6 +112,7 @@ struct CaptchaSheet: View {
                 try await Task.sleep(for: .seconds(78))
             } catch { return }
             guard !Task.isCancelled, id == attempt, model.showCaptcha else { return }
+            model.recordLogin("易盾验证超时")
             expired = true
             notice = "验证已超时，未申请短信。请重新加载验证。"
         }

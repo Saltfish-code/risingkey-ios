@@ -113,6 +113,14 @@ class LoginFlowChecks(unittest.TestCase):
         self.assertNotRegex(view, r'parent\.(?:progress|onError)\(result')
         self.assertIn("requestAnimationFrame(waitForWidth)", view)
 
+    def test_diagnostic_history(self):
+        self.assertIn("loginEvents.suffix(23)", method("recordLogin"))
+        for line in SOURCE.splitlines():
+            if "recordLogin(" in line:
+                self.assertNotRegex(line, r"\.body|vcode|phone|validate|token|\.vin|localizedDescription")
+        self.assertIn("ShareLink(item: model.smsSummary)", SOURCE)
+        self.assertNotIn("isSend=\\\\(sent)", SOURCE)
+
     def test_cleanup(self):
         self.ordered("clearLogin", "countdown?.cancel()", "countdown = nil", "secondsLeft = 0",
                      "clearKey()", "stage = .idle", 'vcode = ""', "api = RisingKeyAPI(")

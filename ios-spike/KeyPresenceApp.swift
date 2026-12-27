@@ -172,7 +172,9 @@ struct AdvancedView: View {
                     ShareLink(item: model.smsSummary) {
                         Label("分享脱敏诊断", systemImage: "square.and.arrow.up")
                     }
-                    Text("仅分享请求状态、可显示的错误码和提示类别。").font(.footnote)
+                    DisclosureGroup("查看本次登录记录") {
+                        Text(model.smsSummary).font(.footnote).textSelection(.enabled)
+                    }
                 }
                 Text("短信验证码").font(Design.headline).accessibilityHidden(true)
                 SecureField("短信验证码", text: $model.vcode)
@@ -232,7 +234,19 @@ struct AdvancedView: View {
 @MainActor
 final class PresenceModel: ObservableObject {
     let hasOwnerService = OwnerAccess().stage != .unavailable
-    @Published var smsSummary = ""
+    @Published private(set) var loginEvents: [String] = []
+    var smsSummary: String {
+        guard !loginEvents.isEmpty else { return "" }
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
+        return (["登录诊断 \(version) (\(build))"] + loginEvents).joined(separator: "\n")
+    }
+
+    func recordLogin(_ summary: String) {
+        let time = Date().formatted(date: .omitted, time: .standard)
+        loginEvents = Array(loginEvents.suffix(23)) + ["\(time) \(summary)"]
+        append(summary)
+    }
     @Published var showCaptcha = false
     @Published var secondsLeft = 0
     @Published var codeStatus = ""
@@ -557,6 +571,7 @@ final class PresenceModel: ObservableObject {
                 guard session === api else { return }
                 if let activeStep {
                     let reason = (error as? URLError)?.code == .timedOut ? "请求超时。" : (error is URLError ? "请检查网络。" : "")
+                    if activeStep == .login || activeStep == .swap { recordLogin(activeStep.rawValue + "失败 " + reason) }
                     codeStatus = reason + activeStep.guidance
                     return
                 }
@@ -581,7 +596,6 @@ final class PresenceModel: ObservableObject {
     private var countdown: Task<Void, Never>?
 
     private func clearLogin() {
-        smsSummary = ""
         showCaptcha = false
         countdown?.cancel()
         countdown = nil
@@ -621,17 +635,19 @@ final class PresenceModel: ObservableObject {
     // MARK: - 接口步骤
 
     func requestCaptcha() {
-        smsSummary = ""
         phone = phone.trimmingCharacters(in: .whitespacesAndNewlines)
         guard LoginStage.validPhone(phone) else {
             return codeError("请输入正确的 11 位手机号")
         }
         codeStatus = ""
+        loginEvents = []
+        recordLogin("开始易盾验证")
         showCaptcha = true
     }
 
     func cancelCaptcha() {
         guard showCaptcha else { return }
+        recordLogin("已取消验证")
         codeError("已取消验证，未申请短信。")
     }
 
@@ -645,6 +661,7 @@ final class PresenceModel: ObservableObject {
         showCaptcha = false
         let session = api
         let mobile = phone
+        recordLogin("收到易盾回调，准备申请短信")
         codeStatus = "已收到易盾验证结果，正在申请短信…"
         run {
             do {
@@ -652,7 +669,7 @@ final class PresenceModel: ObservableObject {
                 let response = try await sender.sendVCode(phone: mobile, neCaptchaValidate: validate)
                 guard self.api === session else { return }
                 let sent = response.reply?.sent == true
-                self.append("获取验证码 HTTP \(response.status)，isSend=\(sent)")
+                if sent { self.recordLogin("短信申请 HTTP \(response.status) · 服务端确认发送") }
                 guard sent else { return self.unconfirmedSend(LoginReply.smsOutcome(status: response.status, body: response.body)) }
                 self.clearLogin()
                 self.stage = .codeSent
@@ -660,18 +677,20 @@ final class PresenceModel: ObservableObject {
                 self.startCountdown()
             } catch RisingKeyAPI.APIError.sms(let reason) {
                 guard self.api === session else { return }
+                self.recordLogin("短信请求本地准备失败")
                 self.codeError("短信请求未发出 · \(reason)。")
             } catch {
                 guard self.api === session else { return }
                 self.startCountdown()
                 let detail = (error as? URLError)?.code == .timedOut ? "请求超时" : "未取得短信接口响应"
+                self.recordLogin("短信申请 · " + detail)
                 self.codeError("已收到易盾验证结果。\n\(detail)\n" + LoginStep.send.guidance)
             }
         }
     }
 
     private func unconfirmedSend(_ detail: String) {
-        smsSummary = "短信申请 · 已收到易盾回调 · " + detail
+        recordLogin("短信申请 · " + detail)
         startCountdown()
         codeError("已收到易盾验证结果。\n\(detail)\n" + LoginStep.send.guidance)
     }
@@ -698,8 +717,9 @@ final class PresenceModel: ObservableObject {
         let session = api
         let r = try await api.quickLogin(phone: phone, vcode: vcode)
         guard session === api else { return }
-        append("短信登录 HTTP \(r.status)")
+        recordLogin("短信登录 HTTP \(r.status)")
         guard let reply = r.reply, let token = reply.credential else {
+            recordLogin("未取得登录凭证")
             codeStatus = LoginStep.login.guidance
             return append("登录失败，未取得登录凭证")
         }
@@ -723,14 +743,15 @@ final class PresenceModel: ObservableObject {
         let session = api
         let swap = try await api.swapToken()
         guard session === api else { return }
+        recordLogin("凭证交换 HTTP \(swap.status)")
         guard acceptsSession(swap) else { return }
-        append("凭证交换 HTTP \(swap.status)")
         if let swapToken = swap.reply?.string("swapToken") {
             api.session.tspToken = swapToken
             stage = .ready
             codeStatus = "短信登录成功"
-            append("凭证交换成功")
+            recordLogin("凭证交换成功")
         } else {
+            recordLogin("未取得交换凭证")
             codeStatus = LoginStep.swap.guidance
             append(codeStatus)
         }
