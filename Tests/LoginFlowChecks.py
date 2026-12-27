@@ -57,7 +57,7 @@ class LoginFlowChecks(unittest.TestCase):
     def test_code_consumed_on_error(self):
         self.ordered("login", "guard stage.canLogin(code: vcode)", 'defer { vcode = "" }',
                      "try await api.quickLogin", "let token = reply.credential else",
-                     "return append", "api.session.tspToken = token",
+                     "return append", "api.session.capiToken = token",
                      "stage = .awaitingExchange", "try await exchange()")
 
     def test_timeout_retry(self):
@@ -67,7 +67,7 @@ class LoginFlowChecks(unittest.TestCase):
             self.assertFalse("clearLogin()" in method(name))
 
     def test_exchange(self):
-        self.ordered("exchange", "guard stage == .awaitingExchange, !api.session.tspToken.isEmpty",
+        self.ordered("exchange", "guard stage == .awaitingExchange, !api.session.capiToken.isEmpty",
                      "try await api.swapToken()", "guard acceptsSession(swap) else { return }",
                      'if let token = swap.reply?.string("zoneToken") ?? LoginReply.findString("zoneToken", in: swap.body)',
                      'api.session.tspToken = token', "stage = .ready")
@@ -131,8 +131,8 @@ class LoginFlowChecks(unittest.TestCase):
 
     def test_widget_and_request_share_id(self):
         view = (Path(__file__).resolve().parents[1] / "ios-spike/CaptchaView.swift").read_text()
-        self.assertIn('URLQueryItem(name: "captchaId", value: SMSVerification.widgetID)', view)
-        self.assertIn("SMSVerification.payload(encryptedMobile: encrypted, validation: validate)", API)
+        self.assertIn('URLQueryItem(name: "captchaId", value: captchaId)', view)
+        self.assertIn("SMSVerification.payload(encryptedMobile: encrypted, validation: validate, captchaId: captchaId)", API)
 
     def test_form_and_attempt_scope(self):
         self.assertIn("req.httpBody = try LoginForm.body(payload: payload, timestamp: ts)", API)

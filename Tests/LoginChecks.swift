@@ -101,8 +101,8 @@ do {
                        "stage.requestFailure(timedOut: (error as? URLError)?.code == .timedOut)"])
     checkOrder("login", ["guard stage.canLogin(code: vcode)", "defer { vcode = \"\" }",
                          "try await api.quickLogin", "let token = reply.credential else",
-                         "api.session.tspToken = token", "stage = .awaitingExchange", "try await exchange()"])
-    checkOrder("exchange", ["guard stage == .awaitingExchange, !api.session.tspToken.isEmpty",
+                         "api.session.capiToken = token", "stage = .awaitingExchange", "try await exchange()"])
+    checkOrder("exchange", ["guard stage == .awaitingExchange, !api.session.capiToken.isEmpty",
                             "try await api.swapToken()", "guard acceptsSession(swap) else { return }",
                             "if let token = swap.reply?.string(\"zoneToken\")",
                             "api.session.tspToken = token", "stage = .ready"])

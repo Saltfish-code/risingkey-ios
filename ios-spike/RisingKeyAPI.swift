@@ -7,6 +7,7 @@ final class RisingKeyAPI {
         var deviceId: String
         var udid: String
         var tspToken: String = ""
+        var capiToken: String = ""
         var vin: String = ""
         var keyId: String = ""
         var userId: String?
@@ -121,11 +122,33 @@ final class RisingKeyAPI {
         req.setValue("2.5.0", forHTTPHeaderField: "sdk-version-name")
         req.setValue("793", forHTTPHeaderField: "sdk-version-code")
         req.setValue(session.tenantCode, forHTTPHeaderField: "t-tenantcode")
+        // reverse/o0/C0402b.java case 0 (CapiApiService interceptor): roewe headers + md5 sign + token.
+        let roewePath = path.hasPrefix("/") ? path : "/" + path
+        req.setValue(ts, forHTTPHeaderField: "timestamp")
+        req.setValue("4", forHTTPHeaderField: "brandCode")
+        req.setValue("roewe", forHTTPHeaderField: "app-type")
+        req.setValue("rw-app", forHTTPHeaderField: "appKey")
+        req.setValue("4.3.0", forHTTPHeaderField: "versionCode")
+        req.setValue("20260915", forHTTPHeaderField: "bbsVersion")
+        req.setValue("android", forHTTPHeaderField: "os")
+        req.setValue("14", forHTTPHeaderField: "osVersion")
+        req.setValue("ehs", forHTTPHeaderField: "Model")
+        req.setValue("R", forHTTPHeaderField: "channelID")
+        req.setValue("APP", forHTTPHeaderField: "x-client-id")
+        req.setValue(session.deviceId, forHTTPHeaderField: "DeviceID")
+        req.setValue(session.deviceId, forHTTPHeaderField: "Uuid")
+        req.setValue("1119", forHTTPHeaderField: "risk-version")
+        req.setValue(CryptoUtils.md5Hex(roewePath + "#rw-app#" + ts + "#" + Self.roeweSignSalt), forHTTPHeaderField: "sign")
+        if !session.capiToken.isEmpty {
+            req.setValue(session.capiToken, forHTTPHeaderField: "token")
+        }
     }
 
     // MARK: - 登录（app-mp/uais/1.0/quickLoginByVcodeV3）
 
-    func sendVCode(phone: String, neCaptchaValidate: String) async throws -> Response {
+    private static let roeweSignSalt = "KsVvA65NXW" // NativeVault.I00(6) in libnkcore.so
+
+    func sendVCode(phone: String, neCaptchaValidate: String, captchaId: String = SMSVerification.widgetID) async throws -> Response {
         let mobile = phone.trimmingCharacters(in: .whitespacesAndNewlines)
         let validate = neCaptchaValidate.trimmingCharacters(in: .whitespacesAndNewlines)
         guard LoginStage.validPhone(mobile) else { throw APIError.sms("请输入正确的 11 位手机号") }
@@ -134,7 +157,7 @@ final class RisingKeyAPI {
             throw APIError.sms("手机号加密失败")
         }
         return try await loginForm(path: "app-mp/uais/1.1/graphicVerificationV2", phone: mobile,
-                                   payload: SMSVerification.payload(encryptedMobile: encrypted, validation: validate),
+                                   payload: SMSVerification.payload(encryptedMobile: encrypted, validation: validate, captchaId: captchaId),
                                    requestCode: true)
     }
 

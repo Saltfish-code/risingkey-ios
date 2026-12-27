@@ -262,6 +262,10 @@ final class PresenceModel: ObservableObject {
         append(summary)
     }
     @Published private(set) var verification = VerificationAttempt()
+    @Published private(set) var captchaIndex = 0
+    var captchaID: String {
+        SMSVerification.candidates[min(captchaIndex, SMSVerification.candidates.count - 1)]
+    }
     var showCaptcha: Bool { verification.id != nil }
     @Published var secondsLeft = 0
     @Published var codeStatus = ""
@@ -660,6 +664,7 @@ final class PresenceModel: ObservableObject {
         localSMSMessage = nil
         loginEvents = []
         recordLogin("开始易盾验证")
+        captchaIndex = 0
         verification.begin()
     }
 
@@ -690,17 +695,24 @@ final class PresenceModel: ObservableObject {
         guard !busy, showCaptcha, secondsLeft == 0, verification.consume(requestID) else { return }
         let session = api
         let mobile = phone
+        let captchaId = captchaID
         recordLogin("收到易盾回调，准备申请短信")
         codeStatus = "已收到易盾验证结果，正在申请短信…"
         run {
             do {
                 let sender = RisingKeyAPI(deviceId: Self.deviceID())
-                let response = try await sender.sendVCode(phone: mobile, neCaptchaValidate: validate)
+                let response = try await sender.sendVCode(phone: mobile, neCaptchaValidate: validate, captchaId: captchaId)
                 guard self.api === session else { return }
                 let sent = response.reply?.sent == true
                 if sent { self.recordLogin("短信申请 HTTP \(response.status) · 服务端确认发送") }
                 if !sent { self.localSMSMessage = LoginReply.localSMSExplanation(response.body) }
-                guard sent else { return self.unconfirmedSend(LoginReply.smsOutcome(status: response.status, body: response.body)) }
+                let outcome = LoginReply.smsOutcome(status: response.status, body: response.body)
+                if !sent && outcome.contains("22002") && self.advanceCaptcha() {
+                    self.verification.begin()
+                    self.codeStatus = "当前验证组件被拒，已切换下一个，请重新完成验证。"
+                    return
+                }
+                guard sent else { return self.unconfirmedSend(outcome) }
                 self.clearLogin()
                 self.api = sender
                 self.stage = .codeSent
@@ -718,6 +730,14 @@ final class PresenceModel: ObservableObject {
                 self.codeError("已收到易盾验证结果。\n\(detail)\n" + LoginStep.send.guidance)
             }
         }
+    }
+
+    private func advanceCaptcha() -> Bool {
+        let next = captchaIndex + 1
+        guard next < SMSVerification.candidates.count else { return false }
+        captchaIndex = next
+        recordLogin("易盾组件编号 #\(next + 1) 被拒，切换重试")
+        return true
     }
 
     private func unconfirmedSend(_ detail: String) {
@@ -754,7 +774,7 @@ final class PresenceModel: ObservableObject {
             codeStatus = LoginStep.login.guidance
             return append("登录失败，未取得登录凭证")
         }
-        api.session.tspToken = token
+        api.session.capiToken = token
         api.session.userId = reply.userId
         if let tenant = reply.tenantCode { api.session.tenantCode = tenant }
         stage = .awaitingExchange
@@ -769,7 +789,7 @@ final class PresenceModel: ObservableObject {
     }
 
     func exchange() async throws {
-        guard stage == .awaitingExchange, !api.session.tspToken.isEmpty else { return append("尚未取得登录凭证，已跳过交换") }
+        guard stage == .awaitingExchange, !api.session.capiToken.isEmpty else { return append("尚未取得登录凭证，已跳过交换") }
         activeStep = .swap
         let session = api
         let swap = try await api.swapToken()

@@ -1,14 +1,16 @@
 import Foundation
 import CoreFoundation
 
-// The public widget ID configures the page. Keep validation values transient.
+// Public widget IDs configure the page. Keep validation values transient.
 enum SMSVerification {
     static let widgetID = "bac27f5655674a3ebf31d61ad02a2a3a"
+    // All three answer Yidun getconf; the other two also appear in the official 4.3.2 APK.
+    static let candidates = [widgetID, "9bf804b38df4489bb1cf95901e6f7679", "b4800c43901c4113856a95938560ae0a"]
 
-    // The Kotlin constructor uses a default argument mask. Omit the optional
-    // field here; the reference call alone does not prove its wire representation.
-    static func payload(encryptedMobile: String, validation: String) -> [String: String] {
-        ["mobilePhone": encryptedMobile, "NECaptchaValidate": validation]
+    static func payload(encryptedMobile: String, validation: String, captchaId: String = widgetID) -> [String: String] {
+        var out = ["mobilePhone": encryptedMobile, "NECaptchaValidate": validation]
+        if captchaId != widgetID { out["captchaId"] = captchaId }
+        return out
     }
 }
 

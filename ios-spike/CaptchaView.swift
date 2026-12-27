@@ -30,7 +30,7 @@ struct CaptchaDiagnostic: View {
             if stopped {
                 Spacer()
             } else {
-                CaptchaView(store: store, onReady: {
+                CaptchaView(store: store, captchaId: SMSVerification.widgetID, onReady: {
                     record("组件初始化完成", id)
                 }, onValidate: { _ in
                     record("已收到验证结果，未申请短信。自检无法确认服务端是否接受。", id, stop: true)
@@ -84,7 +84,7 @@ struct CaptchaSheet: View {
             if expired {
                 Spacer()
             } else {
-                CaptchaView(store: store, onReady: {
+                CaptchaView(store: store, captchaId: model.captchaID, onReady: {
                     guard id == attempt, !expired, model.showCaptcha, model.verification.id == requestID else { return }
                     model.recordLogin("易盾组件已初始化")
                     ready = true
@@ -122,6 +122,7 @@ struct CaptchaSheet: View {
 
 struct CaptchaView: UIViewRepresentable {
     let store: WKWebsiteDataStore
+    let captchaId: String
     let onReady: () -> Void
     let onValidate: (String) -> Void
     let onError: (String) -> Void
@@ -132,10 +133,10 @@ struct CaptchaView: UIViewRepresentable {
     // Official 4.3.2 loads Yidun's mobile H5 bridge with os=ios (runEnv=30).
     // The inline load.min.js page defaults to WEB (10) and its validate is
     // rejected by graphicVerificationV2 with 22002.
-    private static let widgetURL: URL? = {
+    private var widgetURL: URL? {
         var components = URLComponents(string: "https://cstaticdun.126.net/api/v2/mobile.v2.10.1.html")
         components?.queryItems = [
-            URLQueryItem(name: "captchaId", value: SMSVerification.widgetID),
+            URLQueryItem(name: "captchaId", value: captchaId),
             URLQueryItem(name: "os", value: "android"),
             URLQueryItem(name: "mode", value: "popup"),
             URLQueryItem(name: "width", value: "330"),
@@ -163,7 +164,7 @@ struct CaptchaView: UIViewRepresentable {
         view.scrollView.contentInsetAdjustmentBehavior = .never
         view.isOpaque = false
         view.backgroundColor = UIColor(red: 0.08, green: 0.11, blue: 0.16, alpha: 1)
-        if let url = Self.widgetURL {
+        if let url = widgetURL {
             view.load(URLRequest(url: url))
         } else {
             coordinator.loadFailed()
