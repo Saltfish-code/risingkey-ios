@@ -91,6 +91,7 @@ final class RKEFlow {
             return true
         }
         let rnd = fields[1].value
+        log("RKE 随机数 " + rnd.hexString)
         guard seen.insert(rnd).inserted else {
             finish("RKE 拒绝认证或重复随机数")
             return true
@@ -104,6 +105,7 @@ final class RKEFlow {
         finish("RKE 挑战通过")
         do {
             try request.send(IccdCommands.rke(action: action, rnd: rnd))
+            log("RKE 动作已发送")
         } catch { log("RKE 动作发送失败，随机数已作废") }
         return true
     }

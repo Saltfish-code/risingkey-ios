@@ -948,6 +948,8 @@ final class PresenceModel: ObservableObject {
         handshake = IccdHandshake(ksHex: key.ks, keyId: id, krHex: key.krHex)
         handshakeLoaded = true
         authDone = false
+        // 只记长度与尾号，不把密钥材料写进日志。
+        append("钥匙已载入 keyId尾4=\(id.suffix(4)) ksLen=\(key.ks.count) krHexLen=\(key.krHex.count)")
         codeStatus = "已载入钥匙数据，尚未验证车辆连接或蓝牙认证。"
     }
 
@@ -1074,6 +1076,8 @@ final class PresenceModel: ObservableObject {
                             self.keySession.k2 = k2
                             self.keySession.iv = iv
                         }
+                        self.append("认证变量 done=\(result.done) vrnd=\(handshake.vrnd?.hexString ?? "-") prnd=\(handshake.prnd?.hexString ?? "-") k2=\(handshake.k2?.hexString ?? "-") cardiv=\(handshake.cardiv?.hexString ?? "-")")
+                        self.append("回发 APDU " + result.payload.hexString)
                         try self.iccd?.send(msgId: 0x01, cmdId: 0x01, tlv: result.payload,
                                             encrypted: false, isRequest: false)
                         self.append(result.done ? "本地流程返回，尚未核实车辆授权与车门状态" : "已回发 GetProcessDataResponse（认证 step2）")
