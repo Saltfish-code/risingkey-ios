@@ -146,7 +146,7 @@ class LoginFlowChecks(unittest.TestCase):
         send = SOURCE.find("try iccd.send(msgId: 0x01, cmdId: 0x01, tlv: result.payload")
         done = SOURCE.find("if result.done { self.authDone = true }")
         self.assertTrue(0 < send < done)
-        self.assertIn("self.authDone = false", SOURCE.split("} catch {\n                        self.authDone = false", 1)[1][:200])
+        self.assertIn('} catch {\n                        self.authDone = false\n                        self.append("ICCE 认证失败', SOURCE)
         self.ordered("disconnect", "authDone = false", "iccd?.disconnect()")
         self.ordered("sendRKE", "guard linkUp, authDone", "iccd.startRKE")
         # R01: scanner becoming inactive revokes freshness and local auth.
