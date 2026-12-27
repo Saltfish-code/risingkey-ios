@@ -23,7 +23,7 @@ final class HomeKeyLink: ObservableObject {
             return
         }
         guard let id = UUID(uuidString: target) else {
-            detail = "请在「我的 → 蓝牙实测与标定 → 蓝牙工具与诊断」核对车辆并记住当前目标"
+            detail = "请在「我的 → 高级与调试 → 蓝牙实测与标定 → 蓝牙工具与诊断」核对车辆并记住当前目标"
             return
         }
         state = .starting

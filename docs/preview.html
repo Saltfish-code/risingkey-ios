@@ -570,6 +570,7 @@
     gap: 10px;
   }
   .summary-card {
+    color: var(--text-primary); cursor: pointer; align-items: center;
     padding: 13px 14px;
     min-height: 92px;
     display: flex;
@@ -612,8 +613,8 @@
     gap: 4px;
   }
   .stepper {
-    width: 22px;
-    height: 22px;
+    width: 44px;
+    height: 44px;
     border-radius: 50%;
     border: 1px solid rgba(255,255,255,0.10);
     background: rgba(255,255,255,0.05);
@@ -1150,7 +1151,7 @@ const PRESETS = {
     security: { locked: true, trunkOpen: false, windowVent: false, lightsOn: false, sentry: true },
     climate: { active: false, targetTempC: 22.0, cabinTempC: 24, outsideTempC: 18, fanLevel: 2, recirc: true, frontDefrost: false, rearDefrost: false, wheelHeat: false, driverSeatHeat: false, driverSeatVent: false, passengerSeatHeat: false },
     telemetry: { odometerKm: 18420, consumptionKwh: 15.8, voltage12v: 13.2, tiresBar: { fl: 2.4, fr: 2.4, rl: 2.5, rr: 2.5 } },
-    prefs: { notifications: true, longPressLock: true }
+    prefs: { notifications: true }
   },
   active: {
     vehicle: { model: "飞凡 R7", vinTail: "084726", online: true, bleKeyConnected: true, updatedSecAgo: 1, parkedLabel: "超充站 · 3 号桩" },
@@ -1158,7 +1159,7 @@ const PRESETS = {
     security: { locked: false, trunkOpen: false, windowVent: false, lightsOn: true, sentry: true },
     climate: { active: true, targetTempC: 21.0, cabinTempC: 21, outsideTempC: 31, fanLevel: 3, recirc: true, frontDefrost: false, rearDefrost: false, wheelHeat: false, driverSeatHeat: false, driverSeatVent: true, passengerSeatHeat: false },
     telemetry: { odometerKm: 18420, consumptionKwh: 16.4, voltage12v: 13.8, tiresBar: { fl: 2.4, fr: 2.4, rl: 2.5, rr: 2.5 } },
-    prefs: { notifications: true, longPressLock: true }
+    prefs: { notifications: true }
   },
   winter: {
     vehicle: { model: "飞凡 R7", vinTail: "084726", online: true, bleKeyConnected: false, updatedSecAgo: 4, parkedLabel: "地面车位 · A12" },
@@ -1166,7 +1167,7 @@ const PRESETS = {
     security: { locked: true, trunkOpen: false, windowVent: false, lightsOn: false, sentry: true },
     climate: { active: true, targetTempC: 25.0, cabinTempC: 19, outsideTempC: 2, fanLevel: 3, recirc: true, frontDefrost: true, rearDefrost: true, wheelHeat: true, driverSeatHeat: true, driverSeatVent: false, passengerSeatHeat: true },
     telemetry: { odometerKm: 18420, consumptionKwh: 19.6, voltage12v: 13.1, tiresBar: { fl: 2.3, fr: 2.3, rl: 2.4, rr: 2.4 } },
-    prefs: { notifications: true, longPressLock: true }
+    prefs: { notifications: true }
   },
   warn: {
     vehicle: { model: "飞凡 R7", vinTail: "084726", online: false, bleKeyConnected: false, updatedSecAgo: 420, parkedLabel: "B1 · 西侧电梯口" },
@@ -1174,7 +1175,7 @@ const PRESETS = {
     security: { locked: true, trunkOpen: false, windowVent: true, lightsOn: false, sentry: false },
     climate: { active: false, targetTempC: 22.0, cabinTempC: 26, outsideTempC: 23, fanLevel: 2, recirc: false, frontDefrost: false, rearDefrost: false, wheelHeat: false, driverSeatHeat: false, driverSeatVent: false, passengerSeatHeat: false },
     telemetry: { odometerKm: 18420, consumptionKwh: 17.1, voltage12v: 12.1, tiresBar: { fl: 2.4, fr: 1.9, rl: 2.5, rr: 2.5 } },
-    prefs: { notifications: true, longPressLock: true }
+    prefs: { notifications: true }
   }
 };
 
@@ -1324,44 +1325,16 @@ function renderControlScreen() {
 
     <!-- Bottom Dual Summary Cards -->
     <div class="dual-cards">
-      <div class="card summary-card ${cMode === 'cool' ? 'active-cool' : cMode === 'heat' ? 'active-heat' : ''}">
-        <div class="sc-top">
-          <span style="color:${cMode === 'cool' ? 'var(--cool)' : cMode === 'heat' ? 'var(--heat)' : 'var(--text-secondary)'};display:flex">
-            ${cMode === 'heat' ? ICONS.flame(17) : ICONS.snowflake(17)}
-          </span>
-        </div>
-        <div>
-          <div class="sc-val-row">
-            <div class="sc-val tabular">${s.climate.targetTempC.toFixed(1)}<span class="unit">°C</span></div>
-            <div class="temp-steppers">
-              <button class="stepper" data-act="tempDown">−</button>
-              <button class="stepper" data-act="tempUp">+</button>
-            </div>
-          </div>
-          <div class="sc-sub tabular">
-            <span>${!s.climate.active ? "已关闭" : cMode === "cool" ? `制冷 · ${s.climate.fanLevel}档` : `制热 · ${s.climate.fanLevel}档`}</span>
-          </div>
-        </div>
-      </div>
-
-      <div class="card summary-card ${s.battery.charging ? 'active-charge' : ''}" data-act="toggleCharge" style="cursor:pointer">
-        <div class="sc-top">
-          <span style="color:${s.battery.charging ? 'var(--charging)' : 'var(--text-secondary)'};display:flex">
-            ${s.battery.charging ? ICONS.boltFill(17) : ICONS.bolt(17)}
-          </span>
-        </div>
-        <div>
-          <div class="sc-val tabular">
-            ${s.battery.charging ? `${s.battery.powerKw.toFixed(1)}<span class="unit">kW</span>` : `${s.battery.limitPct}<span class="unit">%</span>`}
-          </div>
-          <div class="sc-sub tabular">
-            <span>${s.battery.charging ? `${s.battery.soc}% → ${s.battery.limitPct}%` : "未充电 · 限值"}</span>
-          </div>
-          <div class="progress-line">
-            <div class="progress-fill ${s.battery.charging ? 'charging' : ''}" style="width:${s.battery.soc}%"></div>
-          </div>
-        </div>
-      </div>
+      <button class="card summary-card" data-act="sheet" data-key="空调组">
+        ${ICONS.fan(17)}
+        <span class="sc-val tabular">${s.climate.cabinTempC}°C</span>
+        <span class="sc-sub">车内温度</span>
+      </button>
+      <button class="card summary-card" data-act="sheet" data-key="充电组">
+        ${ICONS.bolt(17)}
+        <span class="sc-val tabular">${s.battery.soc}%</span>
+        <span class="sc-sub">电池电量</span>
+      </button>
     </div>
     <button class="trip-row" data-act="sheet" data-key="行程记录">行程记录 ${ICONS.chevron}</button>
   </section>`;
@@ -1436,7 +1409,14 @@ function sheetContent(s) {
       ${flag("预约充电","scheduled")}
       ${flag("放电","discharge")}`
   };
-  return `<div class="icon-matrix">${groups[sheet]}</div>`;
+  const temperature = sheet === "空调组" ? `
+    <div class="trip-row">模拟目标温度 ${s.climate.targetTempC}°C
+      <div class="temp-steppers">
+        <button class="stepper" data-act="tempDown" aria-label="降低温度">−</button>
+        <button class="stepper" data-act="tempUp" aria-label="提高温度">+</button>
+      </div>
+    </div>` : "";
+  return temperature + `<div class="icon-matrix">${groups[sheet]}</div>`;
 }
 
 function renderSheet() {
@@ -1569,46 +1549,23 @@ function renderProfileScreen() {
     <div class="card list-group">
       <div class="list-row">
         <span class="l-icon">${ICONS.ble}</span>
-        <span class="l-title">数字钥匙与蓝牙</span>
-        <span class="l-val">${s.vehicle.bleKeyConnected ? '已配对' : '未连接'}${ICONS.chevron}</span>
+        <span class="l-title">车主授权与钥匙</span>
+        <span class="l-val">${s.vehicle.bleKeyConnected ? '模拟连接' : '未连接'}${ICONS.chevron}</span>
       </div>
       <div class="list-row">
         <span class="l-icon">${ICONS.bell}</span>
-        <span class="l-title">状态通知</span>
+        <span class="l-title">通知与隐私 · 模拟</span>
         <div class="ios-switch ${s.prefs.notifications ? '' : 'off'}" data-act="togglePref" data-key="notifications"></div>
       </div>
       <div class="list-row">
-        <span class="l-icon">${ICONS.sliders}</span>
-        <span class="l-title">快捷按钮自定义</span>
-        <span class="l-val">5 + 8${ICONS.chevron}</span>
-      </div>
-      <div class="list-row" style="cursor:pointer" data-act="togglePref" data-key="longPressLock">
-        <span class="l-icon">${ICONS.shield}</span>
-        <span class="l-title">主按钮防误触</span>
-        <span class="l-val">${s.prefs.longPressLock ? '长按 0.4s' : '单击直发'}${ICONS.chevron}</span>
-      </div>
-    </div>
-
-    <div class="card list-group">
-      <div class="list-row">
-        <span class="l-icon">${ICONS.ruler}</span>
-        <span class="l-title">单位</span>
-        <span class="l-val">km · °C · bar${ICONS.chevron}</span>
-      </div>
-      <div class="list-row">
-        <span class="l-icon">${ICONS.moon}</span>
-        <span class="l-title">外观</span>
-        <span class="l-val">深色${ICONS.chevron}</span>
-      </div>
-      <div class="list-row">
         <span class="l-icon">${ICONS.server}</span>
-        <span class="l-title">接口与诊断</span>
-        <span class="l-val tabular"><span class="online-dot" style="width:6px;height:6px;box-shadow:none"></span>24ms${ICONS.chevron}</span>
+        <span class="l-title">高级与调试</span>
+        <span class="l-val">蓝牙实测与标定 · 仅应用</span>
       </div>
       <div class="list-row">
-        <span class="l-icon">${ICONS.info}</span>
-        <span class="l-title">关于</span>
-        <span class="l-val tabular">v1.0.0${ICONS.chevron}</span>
+        <span class="l-icon">${ICONS.sliders}</span>
+        <span class="l-title">快捷操作</span>
+        <span class="l-val">车控页编辑 · ${pinned.length}/4</span>
       </div>
     </div>
 
@@ -1664,7 +1621,7 @@ function buildPhone(tabKey, caption) {
 
 function showToast(msg) {
   document.querySelectorAll(".toast").forEach(el => {
-    el.innerHTML = msg;
+    el.textContent = "模拟 · " + msg;
     el.classList.add("show");
   });
   clearTimeout(toastTimer);
@@ -1724,6 +1681,7 @@ function bindPhoneEvents() {
     }
     el.addEventListener("click", e => {
       if (suppressed) return;
+      const preset = state;
       const act = el.dataset.act;
       const key = el.dataset.key;
       e.stopPropagation();
@@ -1760,7 +1718,7 @@ function bindPhoneEvents() {
           scanning = false;
           vehicle.bleKeyConnected = vehicle.online;
           render();
-          showToast(vehicle.online ? "模拟 · 已连接" : "模拟 · 未找到钥匙，请重试");
+          showToast(vehicle.online ? "已连接" : "未找到钥匙，请重试");
         }, 1200);
       } else if (act === "toggleLock") {
         if (lockPending) return;
@@ -1769,6 +1727,7 @@ function bindPhoneEvents() {
         logCommand(target ? "lock" : "unlock", { requested: target });
         render();
         setTimeout(() => {
+          if (state !== preset) return;
           state.security.locked = target;
           lockPending = false;
           render();
@@ -1780,13 +1739,11 @@ function bindPhoneEvents() {
         render();
         showToast(state.climate.active ? `空调已开启 · ${state.climate.targetTempC.toFixed(1)}°C` : "空调已关闭");
       } else if (act === "tempUp") {
-        state.climate.targetTempC = Math.min(30, +(state.climate.targetTempC + 0.5).toFixed(1));
-        state.climate.active = true;
+        state.climate.targetTempC = Math.min(30, state.climate.targetTempC + 1);
         logCommand("climate.setTemp", { targetTempC: state.climate.targetTempC });
         render();
       } else if (act === "tempDown") {
-        state.climate.targetTempC = Math.max(16, +(state.climate.targetTempC - 0.5).toFixed(1));
-        state.climate.active = true;
+        state.climate.targetTempC = Math.max(16, state.climate.targetTempC - 1);
         logCommand("climate.setTemp", { targetTempC: state.climate.targetTempC });
         render();
       } else if (act === "toggleWindow") {
@@ -1804,7 +1761,7 @@ function bindPhoneEvents() {
         logCommand(act === "find" ? "findMyCar" : "findMyCar.horn", {});
         render();
         showToast(act === "find" ? "已闪灯寻车" : "已鸣笛");
-        setTimeout(() => { flashing = false; render(); }, 980);
+        setTimeout(() => { if (state !== preset) return; flashing = false; render(); }, 980);
       } else if (act === "toggleCharge") {
         state.battery.charging = !state.battery.charging;
         if (state.battery.charging) state.security.discharge = false;
@@ -1834,6 +1791,7 @@ function bindPhoneEvents() {
         logCommand("sync", {});
         render();
         setTimeout(() => {
+          if (state !== preset) return;
           syncing = false;
           state.vehicle.updatedSecAgo = 1;
           render();
@@ -1858,7 +1816,7 @@ document.querySelectorAll("#presetSeg button").forEach(btn => {
   btn.addEventListener("click", () => {
     document.querySelectorAll("#presetSeg button").forEach(b => b.classList.remove("active"));
     btn.classList.add("active");
-    scanning = false;
+    scanning = lockPending = flashing = syncing = false;
     sheet = "";
     state = structuredClone(PRESETS[btn.dataset.preset]);
     lastCommandLog = `GET /vehicle/state?preset=${btn.dataset.preset}`;

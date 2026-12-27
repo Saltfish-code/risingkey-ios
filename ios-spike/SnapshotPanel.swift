@@ -558,7 +558,7 @@ private struct FirstUseGuide: View {
             if session.motionBlocked {
                 return ("检查权限", state + " · 运动访问受限", "如需计步，请在系统设置中允许运动与健身访问。蓝牙实测可免登录进入。")
             }
-            return ("检查权限", state, "在「实测」打开蓝牙工具并开始观察，按系统提示允许蓝牙。若曾拒绝，请到系统设置检查权限。")
+            return ("检查权限", state, "在「我的 → 高级与调试 → 蓝牙实测与标定」打开蓝牙工具并开始观察，按系统提示允许蓝牙。若曾拒绝，请到系统设置检查权限。")
         case 1:
             return ("短信登录", signedIn ? "已登录" : "尚未确认登录",
                     signedIn ? "短信登录与车主授权相互独立。继续查看车辆配置。" : "在「我的」点「短信登录」，按提示输入验证码。只做蓝牙实测可直接点下一步。")
@@ -576,7 +576,7 @@ private struct FirstUseGuide: View {
             }
             let owner = bound ? "车主授权就绪" : (access.stage == .unavailable ? "绑车未接通" : "车主授权待确认")
             return ("绑车与标定", owner + (session.hasProfile ? " · 已存标定" : " · 未存标定"),
-                    session.hasProfile ? "本机配置仅用于观察。请在车旁实测核对目标，不能据此确认钥匙可用。" : "在「实测」打开「蓝牙工具与诊断」，核实目标后按提示采样并保存。标定不会绑定车辆。")
+                    session.hasProfile ? "本机配置仅用于观察。请在车旁实测核对目标，不能据此确认钥匙可用。" : "在「我的 → 高级与调试 → 蓝牙实测与标定」打开「蓝牙工具与诊断」，核实目标后按提示采样并保存。标定不会绑定车辆。")
         default:
             let complete = scanning && !session.motionBlocked && signedIn && bound && session.hasProfile
             return ("引导完成", complete ? "观察中 · 已登录并保存配置" : "仍有项目待确认",
