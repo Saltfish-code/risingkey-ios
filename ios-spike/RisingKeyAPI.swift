@@ -144,6 +144,57 @@ final class RisingKeyAPI {
         }
     }
 
+    // MARK: - TspApiService（app-es33.z-onesoft.com，C0402b case 1 头）
+
+    private func tsp(method: String, path: String, query: [String: String] = [:], json: String? = nil) async throws -> Response {
+        guard var url = URL(string: NativeConfig.acpBase + path) else { throw APIError.invalidURL }
+        if !query.isEmpty {
+            guard var comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else { throw APIError.invalidURL }
+            comps.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
+            guard let resolved = comps.url else { throw APIError.invalidURL }
+            url = resolved
+        }
+        let ts = String(Int(Date().timeIntervalSince1970 * 1000))
+        let nonce = ts + CryptoUtils.randomNonce(length: 20)
+        let signedPath = path.hasPrefix("/") ? path : "/" + path
+        let signText = [nonce, ts, method.uppercased(), signedPath, NativeConfig.capiAppKey].joined(separator: "\n")
+        let sign = CryptoUtils.hmacSHA256(key: NativeConfig.capiHmacKey, message: signText).base64EncodedString()
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(session.tspToken, forHTTPHeaderField: "x-token")
+        req.setValue(ts, forHTTPHeaderField: "x-timestamp")
+        req.setValue(nonce, forHTTPHeaderField: "x-nonce")
+        req.setValue(NativeConfig.capiAppKey, forHTTPHeaderField: "x-appkey")
+        req.setValue(sign, forHTTPHeaderField: "x-sign")
+        req.setValue(signedPath, forHTTPHeaderField: "path")
+        req.setValue(session.vin, forHTTPHeaderField: "vin")
+        req.setValue("2", forHTTPHeaderField: "t-devicetype")
+        req.setValue(session.deviceId, forHTTPHeaderField: "t-deviceid")
+        req.setValue("26", forHTTPHeaderField: "t-deviceversion")
+        req.setValue("iPhone17,1", forHTTPHeaderField: "t-devicename")
+        req.setValue("APP", forHTTPHeaderField: "t-channel")
+        req.setValue("2", forHTTPHeaderField: "t-usertype")
+        req.setValue("yzc", forHTTPHeaderField: "t-username")
+        req.setValue("R_Tag", forHTTPHeaderField: "t-name")
+        req.setValue("1", forHTTPHeaderField: "t-devicescreen")
+        req.setValue("1", forHTTPHeaderField: "t-osversion")
+        req.setValue("Android", forHTTPHeaderField: "t-platform")
+        req.setValue("1", forHTTPHeaderField: "t_vehicletype")
+        req.setValue("", forHTTPHeaderField: "t-bmdeviceid")
+        req.setValue("111", forHTTPHeaderField: "os-version")
+        req.setValue("app", forHTTPHeaderField: "x-source")
+        req.setValue("1.0", forHTTPHeaderField: "x-v")
+        req.setValue("2.5.0", forHTTPHeaderField: "sdk-version-name")
+        req.setValue("793", forHTTPHeaderField: "sdk-version-code")
+        req.setValue(session.tenantCode, forHTTPHeaderField: "t-tenantcode")
+        if let json { req.httpBody = Data(json.utf8) }
+        let (data, resp) = try await transport.data(for: req)
+        let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        let body = String(data: data, encoding: .utf8) ?? data.hex
+        return Response(status: status, body: body)
+    }
+
     // MARK: - 登录（app-mp/uais/1.0/quickLoginByVcodeV3）
 
     private static let roeweSignSalt = "KsVvA65NXW" // NativeVault.I00(6) in libnkcore.so
@@ -257,13 +308,14 @@ final class RisingKeyAPI {
     }
 
     func getEncryptKey() async throws -> Response {
-        try await capi(method: "GET", path: "car/api/encryptKey")
+        try await tsp(method: "GET", path: "car/api/encryptKey")
     }
 
     private func postJSON(_ path: String, _ obj: [String: Any]) async throws -> Response {
         let data = try JSONSerialization.data(withJSONObject: obj)
         let text = String(data: data, encoding: .utf8) ?? ""
-        return try await capi(method: "POST", path: path, json: text)
+        // car/btk/* belong to TspApiService (app-es33), not CapiApiService.
+        return try await tsp(method: "POST", path: path, json: text)
     }
 
     // MARK: - 作者后台（rk-enc-v1）
