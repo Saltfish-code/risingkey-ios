@@ -1,4 +1,10 @@
 import Foundation
+#if canImport(Glibc)
+import Glibc
+#endif
+#if canImport(Darwin)
+import Darwin
+#endif
 
 // 使用 OFFLINE-CASES.json 的合成事件驱动 FieldSession（App 实际状态逻辑）与 FieldReportStore（实际报告存储层）。
 // 不连接硬件、不请求网络、不读写真实账号；所有外部动作计数替身断言为 0。
@@ -584,7 +590,9 @@ print("------------------------------------------------------------")
 print("OFFLINE CASES: \(passCount)/\(vectors.cases.count) cases passed, \(eventTotal) events, \(failures.count) failures")
 if failures.isEmpty {
     print("ALL OFFLINE CASES PASSED")
+    fflush(stdout)
 } else {
     for line in failures { print("  ✗ \(line)") }
-    fatalError("offline cases failed: \(failures.count)")
+    fflush(stdout)
+    exit(1)
 }
