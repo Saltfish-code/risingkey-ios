@@ -1,0 +1,17 @@
+﻿name: Offline field cases
+
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+jobs:
+  offline-cases:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run offline cases with real Swift engine (Docker)
+        run: |
+          docker run --rm -v "$PWD":/src -w /src swift:6.0 \
+            sh -c 'cat ios-spike/FieldPrivacy.swift ios-spike/FieldReportStore.swift ios-spike/FieldSession.swift Tests/OfflineCases.swift > /tmp/offline-main.swift && swift /tmp/offline-main.swift'
