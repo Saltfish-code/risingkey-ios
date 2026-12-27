@@ -87,7 +87,14 @@ class LoginFlowChecks(unittest.TestCase):
         self.ordered("sendCode", "try await sender.sendVCode", "guard self.api === session", "self.stage = .codeSent")
 
     def test_step_failures(self):
-        self.assertIn("model.codeError(LoginStep.slider.guidance)", SOURCE)
+        self.assertIn("CaptchaSheet(model: model)", SOURCE)
+        view = (Path(__file__).resolve().parents[1] / "ios-spike/CaptchaView.swift").read_text()
+        callback = view.split("func userContentController", 1)[1].split("func webViewWebContent", 1)[0]
+        self.assertLess(callback.index('case "cancel"'), callback.index("finished = true"))
+        self.assertLess(callback.index("!value.isEmpty"), callback.index("finished = true"))
+        self.assertEqual(callback.count("parent.onValidate(value)"), 1)
+        self.assertIn("guard id == attempt, !expired, model.showCaptcha", view)
+        self.assertNotIn("model.codeError(", view)
         self.ordered("unconfirmedSend", "startCountdown()", "codeError(LoginStep.send.guidance)")
         self.ordered("run", "try await work()", "guard session === api", "activeStep.guidance")
         for name, step in [("login", "login"), ("exchange", "swap"),

@@ -141,15 +141,7 @@ struct AdvancedView: View {
                     set: { if !$0 { model.cancelCaptcha() } }
                 )) {
                     NavigationStack {
-                        CaptchaView(onValidate: model.sendCode, onError: { _ in
-                            if model.showCaptcha { model.codeError(LoginStep.slider.guidance) }
-                        })
-                            .task {
-                                do { try await Task.sleep(for: .seconds(90)) } catch { return }
-                                if !Task.isCancelled && model.showCaptcha {
-                                    model.codeError("滑块验证超时。" + LoginStep.slider.guidance)
-                                }
-                            }
+                        CaptchaSheet(model: model)
                             .navigationTitle("安全滑块验证")
                             .navigationBarTitleDisplayMode(.inline)
                             .toolbar { Button("取消") { model.cancelCaptcha() } }
@@ -161,7 +153,7 @@ struct AdvancedView: View {
                     }
                 }
                 if !model.codeStatus.isEmpty {
-                    Text(model.codeStatus).font(Design.caption).foregroundStyle(Design.secondaryText)
+                    Text(model.codeStatus).font(.callout).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
                 }
                 Text("短信验证码").font(Design.headline).accessibilityHidden(true)
                 SecureField("短信验证码", text: $model.vcode)
@@ -618,7 +610,7 @@ final class PresenceModel: ObservableObject {
 
     func cancelCaptcha() {
         guard showCaptcha else { return }
-        codeError(LoginStep.slider.guidance)
+        codeError("已取消验证，未申请短信。")
     }
 
     func codeError(_ message: String) {
