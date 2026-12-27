@@ -38,9 +38,14 @@ final class IccdHandshake {
     /// 收到车端 msgId=01 cmdId=01 的 APDU（含 80CA / 8080 前缀）时调用。
     /// 返回需要发回车的 APDU payload，以及认证是否已最后完成。
     func handleCarAPDU(_ apduHex: String) throws -> (payload: Data, done: Bool) {
-        // Incoming payload is [01 01] + APDU hex (lowercase); normalize.
+        // Incoming payload is [01 01] + 外层 [type][len][value]（官方 d.b.d 解包）+ APDU。
         var apdu = apduHex.uppercased()
         if apdu.hasPrefix("0101") { apdu = String(apdu.dropFirst(4)) }
+        if !apdu.hasPrefix("80CA") && !apdu.hasPrefix("8080"),
+           let wrapped = Data(hexStr: apdu),
+           let value = IccdFramer.unwrapOuterTLV(wrapped) {
+            apdu = value.hexString.uppercased()
+        }
         guard apdu.count >= 10 else { throw IccdError.noSessionKey }
         let tag = String(apdu.prefix(4))
         let bodyHex = String(apdu.dropFirst(10))

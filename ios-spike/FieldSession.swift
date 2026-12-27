@@ -627,6 +627,12 @@ final class FieldSession {
 
     // MARK: - 备注、噪声与隐私哨兵
 
+    /// 认证/协议里程碑（只接受固定名称与白名单细节，不含报文内容）。
+    func noteProtocol(_ name: String, detail: String = "") {
+        guard let r = report, r.roundIndex > 0, r.phase != "恢复受限" else { return }
+        recordEvent(name, detail: detail) { _, _, _ in }
+    }
+
     func noteOfficialUnknown() {
         guard let r = report, r.roundIndex > 0, r.phase != "恢复受限" else { return }
         recordEvent("officialStatusUnknown", detail: "userMarked=unknown") { rr, _, _ in

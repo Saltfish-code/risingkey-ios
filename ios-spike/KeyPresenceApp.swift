@@ -31,6 +31,7 @@ struct KeyPresenceApp: App {
 struct AdvancedView: View {
     @State private var testingCaptcha = false
     @State private var unlockGuide = false
+    @State private var confirmClose = false
     @ObservedObject var model: PresenceModel
     let accountOnly: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -40,8 +41,11 @@ struct AdvancedView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Design.gap) {
                 Button("完成") {
-                    if model.running { model.toggle() }
-                    dismiss()
+                    if model.running || model.connecting || model.linkUp {
+                        confirmClose = true
+                    } else {
+                        dismiss()
+                    }
                 }.disabled(model.busy)
                 if accountOnly {
                     Text("短信登录").font(Design.title).accessibilityAddTraits(.isHeader)
@@ -71,8 +75,9 @@ struct AdvancedView: View {
                                     NavigationStack { UnlockGuideView(model: model) }
                                 }
                             VStack(alignment: .leading, spacing: Design.small) {
-                                Button("连接 ICCE") { model.connectIccd() }.disabled(model.armed || model.probing)
-                                Button("断开") { model.disconnect() }
+                                Button("连接 ICCE") { model.connectIccd() }.disabled(!model.canConnectIccd)
+                                Button(model.connecting ? "取消连接" : "断开") { model.disconnect() }
+                                    .disabled(!model.linkUp && !model.connecting)
                             }
                             .secondaryAction()
                             DisclosureGroup("手动车控实验（未经实车验证）") {
@@ -82,7 +87,7 @@ struct AdvancedView: View {
                                 Button("上锁") { model.sendRKE(.lock) }
                             }
                             .secondaryAction()
-                            .disabled(model.armed || model.probing)
+                            .disabled(!model.canRKE || model.armed || model.probing)
                         }
                         .padding(.vertical, Design.compact)
                     }
@@ -103,6 +108,7 @@ struct AdvancedView: View {
                     FieldTestView(model: model)
                     ApproachView(model: model)
                     ReportView(model: model)
+                    FieldDiagnosticsView(model: model)
                     Text("日志").font(Design.headline)
                     VStack(alignment: .leading, spacing: Design.compact) {
                         ForEach(Array(model.logs.enumerated()), id: \.offset) { entry in
@@ -118,7 +124,17 @@ struct AdvancedView: View {
         .buttonStyle(TouchActionStyle())
         .scrollDismissesKeyboard(.immediately)
         .onAppear { if !accountOnly { model.restoreOnce() } }
-        .interactiveDismissDisabled(model.running || model.busy)
+        .interactiveDismissDisabled(model.running || model.busy || model.connecting || model.linkUp)
+        .confirmationDialog("扫描或连接可能仍在进行，关闭不会自动停止", isPresented: $confirmClose, titleVisibility: .visible) {
+            Button("停止并保存后关闭", role: .destructive) {
+                if model.running { model.toggle() } else if model.connecting || model.linkUp { model.disconnect() }
+                dismiss()
+            }
+            Button("继续运行并关闭") { dismiss() }
+            Button("返回", role: .cancel) {}
+        } message: {
+            Text("选「继续运行并关闭」后扫描/连接保持现状；可重新进入本页或引导页再停止。")
+        }
         .background(Design.background)
     }
 
@@ -357,6 +373,22 @@ final class PresenceModel: ObservableObject {
     @Published private(set) var targetFresh = false
     @Published private(set) var everSawTarget = false
     @Published private(set) var conflict = false
+    @Published private(set) var fieldSnap = FieldSnapshot.empty
+    @Published private(set) var connecting = false
+    @Published private(set) var authFailed = false
+    let field: FieldSession
+    private var attemptToken = 0
+    private var observationGeneration = 0
+    private var localDisconnect = false
+    private var bluetoothWasUnavailable = false
+
+    var canConnectIccd: Bool {
+        running && !linkUp && !connecting && !conflict && targetFresh && !armed && !probing
+            && targetPeripheral != nil && !fieldSnap.ended
+    }
+    var canRKE: Bool { linkUp && authDone && !authFailed && !connecting && !fieldSnap.ended }
+    var fieldSummaryText: String { field.exportSummary() }
+
     @Published var resumeScan = false {
         didSet { remember() }
     }
@@ -570,6 +602,7 @@ final class PresenceModel: ObservableObject {
             backgroundStart = ProcessInfo.processInfo.systemUptime
             inBackground = true
             backgroundHits = 0
+            field.appBackground()
             append("进入后台")
             archive()
         } else if phase == .active && inBackground {
@@ -578,6 +611,17 @@ final class PresenceModel: ObservableObject {
             let now = ProcessInfo.processInfo.systemUptime
             let seconds = Int(now - (backgroundStart ?? now))
             backgroundSeconds += seconds
+            let wasFresh = targetFresh
+            field.appForeground()
+            if wasFresh && !targetFresh {
+                expiry?.cancel()
+                expiry = nil
+                observationGeneration += 1
+                targetPeripheral = nil
+                authDone = false
+                clearRoute()
+                append("后台空窗超过 15 秒，旧目标新鲜度已失效，等待新广播")
+            }
             append("回到前台，后台 \(seconds) 秒，目标广播 \(backgroundHits) 次")
             archive()
         }
@@ -593,6 +637,16 @@ final class PresenceModel: ObservableObject {
     private var api: RisingKeyAPI
 
     init() {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        let fieldStore = FieldReportStore(directory: docs.appendingPathComponent("RisingKeyFieldReports", isDirectory: true).path)
+        let info = FieldRunInfo(
+            appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?",
+            build: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?",
+            shortCommit: Bundle.main.infoDictionary?["RKShortCommit"] as? String ?? "dev",
+            platform: "iOS " + UIDevice.current.systemVersion)
+        let session = FieldSession(info: info, store: fieldStore)
+        self.field = session
         var restored = RisingKeyAPI(deviceId: PresenceModel.deviceID())
         if let saved = SessionVault.load(), let tsp = saved["tspToken"], !tsp.isEmpty {
             if let device = saved["deviceId"], !device.isEmpty { restored.session.deviceId = device }
@@ -617,6 +671,32 @@ final class PresenceModel: ObservableObject {
                 UserDefaults.standard.set(cleaned, forKey: "fieldReports")
             }
         }
+        session.onChange = { [weak self] snap in self?.applyField(snap) }
+        _ = session.recoverOnLaunch()
+    }
+
+    private func applyField(_ snap: FieldSnapshot) {
+        fieldSnap = snap
+        if targetFresh != snap.targetFresh { targetFresh = snap.targetFresh }
+        if conflict != snap.conflict { conflict = snap.conflict }
+        if linkUp != snap.linkUp { linkUp = snap.linkUp }
+        if connecting != snap.connecting { connecting = snap.connecting }
+        if authFailed != snap.authFailed { authFailed = snap.authFailed }
+        let auth = snap.localResponseSent && !snap.authFailed
+        if authDone != auth { authDone = auth }
+    }
+
+    func noteGuideClosed() {
+        field.noteGuideDismissed()
+    }
+
+    func latestFieldSummary() -> String {
+        field.latestStoredSummary()
+    }
+
+    func clearFieldHistory() {
+        field.clearHistory()
+        fieldSnap = .empty
     }
     private let whitebox = PlaceholderWhitebox()
     private let keySession = KeySession()
@@ -665,6 +745,8 @@ final class PresenceModel: ObservableObject {
         handshake = nil
         handshakeLoaded = false
         authDone = false
+        authFailed = false
+        connecting = false
         keySession.k2 = nil
         keySession.iv = nil
     }
@@ -692,6 +774,13 @@ final class PresenceModel: ObservableObject {
         linkUp = false
         targetFresh = false
         everSawTarget = false
+        attemptToken += 1
+        localDisconnect = false
+        connecting = false
+        authFailed = false
+        observationGeneration += 1
+        field.logout()
+        if running { toggle() }
         api = RisingKeyAPI(deviceId: Self.deviceID())
         SessionVault.clear()
     }
@@ -1007,19 +1096,45 @@ final class PresenceModel: ObservableObject {
     func disconnect() {
         cancelProbe()
         manual = false
+        attemptToken += 1
+        localDisconnect = true
+        let wasActive = connecting || linkUp
+        connecting = false
         authDone = false
+        authFailed = false
+        linkUp = false
+        if wasActive && !conflict && !fieldSnap.ended {
+            field.userCancelledConnection()
+        }
         iccd?.disconnect()
-        append("已取消连接")
+        localDisconnect = false
+        append("已断开连接")
     }
 
     func connectIccd() {
-        guard !conflict, !armed, !probing, running, ScanPolicy.fresh(Date().timeIntervalSince(lastSeen)), let p = targetPeripheral else {
+        guard canConnectIccd, ScanPolicy.fresh(Date().timeIntervalSince(lastSeen)), let p = targetPeripheral else {
             append("先开始扫描并靠近车辆，等发现车广播后再连接")
             return
         }
+        guard let client = iccd, !connecting, !linkUp, !fieldSnap.ended else {
+            append("已有连接请求或本轮已结束")
+            return
+        }
+        guard field.requestConnect() else {
+            append("连接请求未受理")
+            return
+        }
         manual = true
+        attemptToken += 1
         authDone = false
-        iccd?.connect(to: p)
+        authFailed = false
+        connecting = true
+        if !client.connect(to: p) {
+            connecting = false
+            authDone = false
+            field.userCancelledConnection()
+            append("连接未能发起")
+        }
     }
 
     func sendAppStatus() {
@@ -1031,15 +1146,15 @@ final class PresenceModel: ObservableObject {
     }
 
     func sendRkeChallenge() {
-        guard linkUp, authDone, let iccd, let vrnd = handshake?.vrnd else {
-            return append("请先连接并完成蓝牙认证")
+        guard canRKE, let iccd, let vrnd = handshake?.vrnd else {
+            return append("请先连接并完成蓝牙认证（本地响应已发送且未失败）")
         }
         iccd.startRKE(nil, authenticationRandom: vrnd)
     }
 
     func sendRKE(_ action: IccdCommands.RKEAction) {
-        guard linkUp, authDone, let iccd, let vrnd = handshake?.vrnd else {
-            return append("请先连接并完成蓝牙认证")
+        guard canRKE, let iccd, let vrnd = handshake?.vrnd else {
+            return append("请先连接并完成蓝牙认证（本地响应已发送且未失败）")
         }
         iccd.startRKE(action, authenticationRandom: vrnd)
     }
@@ -1054,10 +1169,18 @@ final class PresenceModel: ObservableObject {
             append("本轮目标广播 \(hits) 次，附近名称 \(candidates.count) 个")
             cancelSample()
             expiry?.cancel()
+            expiry = nil
+            observationGeneration += 1
+            attemptToken += 1
+            localDisconnect = true
+            connecting = false
+            authFailed = false
             authDone = false
             linkUp = false
             targetFresh = false
+            field.userStop()
             iccd?.disconnect()
+            localDisconnect = false
             scanner?.stop()
             targetPeripheral = nil
             candidates.removeAll()
@@ -1074,11 +1197,17 @@ final class PresenceModel: ObservableObject {
                 results.removeAll()
             }
             authDone = false
+            authFailed = false
+            connecting = false
             linkUp = false
             targetFresh = false
             everSawTarget = false
             observed = nil
             conflict = false
+            attemptToken += 1
+            localDisconnect = false
+            observationGeneration += 1
+            bluetoothWasUnavailable = false
             band = nil
             link = "自动连接关闭"
             clearRoute()
@@ -1106,35 +1235,26 @@ final class PresenceModel: ObservableObject {
                 )
             }
             if iccd == nil {
-                iccd = IccdBleClient(onLog: { [weak self] line in self?.append(line) })
-                iccd?.keyProvider = keySession
-                iccd?.onLinkChange = { [weak self] up in
+                let client = IccdBleClient(onLog: { [weak self] line in self?.append(line) })
+                client.keyProvider = keySession
+                client.onLinkChange = { [weak self] up in
                     guard let self else { return }
                     self.linkUp = up
-                    if !up { self.authDone = false }
-                }
-                iccd?.onFrame = { [weak self] flags, seq, payload in
-                    guard let self = self else { return }
-                    self.append("收到 ICCE 帧 flags=0x\(String(flags, radix: 16)) seq=\(seq) 字节数=\(payload.count)")
-                    guard payload.count >= 2, payload[0] == 0x01, payload[1] == 0x01,
-                          let handshake = self.handshake else { return }
-                    do {
-                        let result = try handshake.handleCarAPDU(payload.hexString)
-                        if let k2 = handshake.k2, let iv = handshake.cardiv {
-                            self.keySession.k2 = k2
-                            self.keySession.iv = iv
-                        }
-                        guard let iccd = self.iccd else { throw IccdError.notConnected }
-                        try iccd.send(msgId: 0x01, cmdId: 0x01, tlv: result.payload,
-                                      encrypted: false, isRequest: false)
-                        // 仅在发送成功后标记本地流程完成；车辆确认仍未知。
-                        if result.done { self.authDone = true }
-                        self.append(result.done ? "本地流程返回，尚未核实车辆授权与车门状态" : "已回发 GetProcessDataResponse（认证 step2）")
-                    } catch {
+                    if up {
+                        self.connecting = false
+                        self.field.linkReady()
+                    } else {
+                        self.connecting = false
                         self.authDone = false
-                        self.append("ICCE 认证失败，错误码 \((error as NSError).code)")
                     }
                 }
+                client.onFailure = { [weak self] phase, domain, code in
+                    self?.handleIccdFailure(phase: phase, domain: domain, code: code)
+                }
+                client.onFrame = { [weak self] flags, seq, payload in
+                    self?.handleIccdFrame(flags: flags, seq: seq, payload: payload)
+                }
+                iccd = client
             }
             scanner?.onProbe = { [weak self] message in
                 self?.probing = false
@@ -1144,14 +1264,25 @@ final class PresenceModel: ObservableObject {
             scanner?.onStatus = { [weak self] status, active in
                 guard let self, self.running else { return }
                 if !active {
+                    self.bluetoothWasUnavailable = true
                     self.cancelSample()
                     self.cancelProbe()
                     self.clearRoute()
                     self.expiry?.cancel()
+                    self.expiry = nil
+                    self.observationGeneration += 1
                     self.targetPeripheral = nil
                     self.candidates.removeAll()
                     self.targetFresh = false
                     self.authDone = false
+                    if status.contains("授权") {
+                        self.field.permissionLost()
+                    } else {
+                        self.field.bluetooth(available: false)
+                    }
+                } else if self.bluetoothWasUnavailable {
+                    self.bluetoothWasUnavailable = false
+                    self.field.bluetooth(available: true)
                 }
                 self.updateLiveActivity(status, force: true)
             }
@@ -1165,33 +1296,115 @@ final class PresenceModel: ObservableObject {
                     }
                 }
             }
+            field.startRound(keyMaterialReady: handshakeLoaded)
             running = true
             startLiveActivity()
             scanner?.start(suffix: suffix)
         }
     }
 
+    private func handleIccdFailure(phase: String, domain: String?, code: Int?) {
+        guard running else { return }
+        connecting = false
+        authDone = false
+        authFailed = phase == "写入"
+        if fieldSnap.ended { return }
+        if phase == "写入" && fieldSnap.localResponseSent {
+            field.asyncFailure(domain: domain ?? "异步", code: code)
+            append("异步写入失败，已撤回本地完成标记")
+        } else {
+            field.disconnect(domain: domain, code: code)
+        }
+    }
+
+    private func handleIccdFrame(flags: UInt8, seq: UInt8, payload: Data) {
+        append("收到 ICCE 帧 flags=0x\(String(flags, radix: 16)) seq=\(seq) 字节数=\(payload.count)")
+        guard running, linkUp, !authFailed, !fieldSnap.ended,
+              payload.count >= 2, payload[0] == 0x01, payload[1] == 0x01,
+              let handshake else { return }
+        do {
+            let result = try handshake.handleCarAPDU(payload.hexString)
+            if let k2 = handshake.k2, let iv = handshake.cardiv {
+                keySession.k2 = k2
+                keySession.iv = iv
+            }
+            guard let iccd else { throw IccdError.notConnected }
+            try iccd.send(msgId: 0x01, cmdId: 0x01, tlv: result.payload,
+                          encrypted: false, isRequest: false)
+            // 仅在发送调用成功返回后记录本地完成；异步写入失败由 onFailure 撤回，车辆确认仍未知。
+            if result.done {
+                authFailed = false
+                authDone = true
+                field.localResponseReturned()
+                append("本地流程返回，尚未核实车辆授权与车门状态")
+            } else {
+                append("已回发 GetProcessDataResponse（认证 step2）")
+                field.noteProtocol("authStep1ResponseSent", detail: "msg=1/1")
+            }
+        } catch {
+            authDone = false
+            authFailed = true
+            field.asyncFailure(domain: "本地", code: (error as NSError).code)
+            append("ICCE 认证失败，错误域 本地 错误码 \((error as NSError).code)")
+        }
+    }
+
+    private func startExpiry(generation: Int) {
+        expiry?.cancel()
+        expiry = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: 15_000_000_000) } catch { return }
+            guard let self, !Task.isCancelled, self.running,
+                  self.observationGeneration == generation else { return }
+            guard !ScanPolicy.fresh(Date().timeIntervalSince(self.lastSeen)) else { return }
+            self.targetPeripheral = nil
+            self.clearRoute()
+            self.targetFresh = false
+            self.authDone = false
+            self.field.markTargetStale()
+            self.updateLiveActivity("15 秒未收到目标广播", force: true)
+        }
+    }
+
     private func receive(_ peripheral: CBPeripheral, rssi: Int) {
         guard running else { return }
         guard !conflict else { return }
-        targetFresh = true
-        everSawTarget = true
         if let observed, observed != peripheral.identifier {
             conflict = true
             targetFresh = false
             authDone = false
+            authFailed = false
+            connecting = false
+            attemptToken += 1
+            observationGeneration += 1
             cancelProbe()
             cancelSample()
             clearRoute()
             expiry?.cancel()
+            expiry = nil
             targetPeripheral = nil
             resumeScan = false
+            localDisconnect = true
+            iccd?.disconnect()
+            localDisconnect = false
+            field.markTargetAmbiguous()
             updateLiveActivity("标识冲突，暂停判断", force: true)
             event("同后缀设备标识变化，停止自动测试")
             return
         }
+        let now = Date()
+        let wasFresh = targetFresh
+        targetFresh = true
+        everSawTarget = true
+        if !wasFresh {
+            observationGeneration += 1
+            field.markTargetSeen()
+            startExpiry(generation: observationGeneration)
+        } else if now.timeIntervalSince(lastSeen) >= 1 {
+            observationGeneration += 1
+            startExpiry(generation: observationGeneration)
+        }
+        lastSeen = now
         if observed == nil { observed = peripheral.identifier; remember() }
-        lastSeen = Date()
         hits += 1
         processSignal(peripheral, rssi)
         if inBackground {
@@ -1203,21 +1416,6 @@ final class PresenceModel: ObservableObject {
         let first = targetPeripheral == nil
         targetPeripheral = peripheral
         updateLiveActivity((band == nil ? "命中车辆广播" : zoneText) + " · " + ScanPolicy.signal(rssi), force: first)
-        guard first else { return }
-        expiry = Task { [weak self] in
-            while !Task.isCancelled {
-                do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { return }
-                guard let self, self.running else { return }
-                if !ScanPolicy.fresh(Date().timeIntervalSince(self.lastSeen)) {
-                    self.targetPeripheral = nil
-                    self.clearRoute()
-                    self.targetFresh = false
-                    self.authDone = false
-                    self.updateLiveActivity("15 秒未收到目标广播", force: true)
-                    return
-                }
-            }
-        }
     }
 
     private func startLiveActivity() {
@@ -1252,6 +1450,28 @@ final class PresenceModel: ObservableObject {
     }
 }
 
+private enum GuideStepState {
+    case todo, pending, failed, done
+
+    var symbol: String {
+        switch self {
+        case .todo: return "circle"
+        case .pending: return "clock.fill"
+        case .failed: return "xmark.circle.fill"
+        case .done: return "checkmark.circle.fill"
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .todo: return .secondary
+        case .pending: return .orange
+        case .failed: return .red
+        case .done: return .green
+        }
+    }
+}
+
 struct UnlockGuideView: View {
     @ObservedObject var model: PresenceModel
     @Environment(\.dismiss) private var dismiss
@@ -1259,8 +1479,27 @@ struct UnlockGuideView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("现场状态：\(model.fieldSnap.status)").font(.headline)
+                    Text(model.running || model.connecting || model.linkUp
+                         ? "关闭本页不会停止扫描或断开连接；如需停止请点「停止扫描并保存」或「断开」。"
+                         : "当前未在扫描或连接。")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    if let notice = model.fieldSnap.recoveryNotice {
+                        Text(notice).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                    }
+                    if model.fieldSnap.saveFailed {
+                        Text("写盘失败：本机历史可能未更新，请用下方「复制安全摘要」保留。")
+                            .font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                    }
+                    if model.running {
+                        Button("停止扫描并保存") { model.toggle() }
+                            .buttonStyle(.borderedProminent)
+                    }
+                }
+                Divider()
                 step(1, "准备钥匙", ok: model.handshakeLoaded,
-                     text: model.handshakeLoaded ? "钥匙已载入本机内存，测试中勿杀 App。" : (model.hasKeyID ? "点下方按钮下载钥匙。" : "先完成登录并查询钥匙。"))
+                     text: model.handshakeLoaded ? "钥匙已载入本机内存；重启后不恢复钥匙，需联网重新下载。" : (model.hasKeyID ? "点下方按钮下载钥匙。" : "先完成登录并查询钥匙。"))
                 if !model.handshakeLoaded {
                     Button("下载钥匙") { model.run { try await model.downloadKey() } }
                         .disabled(!model.hasKeyID || model.busy)
@@ -1273,7 +1512,7 @@ struct UnlockGuideView: View {
                     Button("开始扫描（留空浏览）") { model.suffix = ""; model.toggle() }
                 }
                 if !model.candidates.isEmpty {
-                    Text("点选已确认是本车的广播（将自动锁定重扫）：").font(.caption).foregroundStyle(.secondary)
+                    Text("确认是本车才点选；不确定就停止，不要截图设备列表：").font(.caption).foregroundStyle(.secondary)
                     ForEach(model.candidates.keys.sorted(), id: \.self) { name in
                         Button("\(name) · \(ScanPolicy.signal(model.candidates[name] ?? 127))") {
                             let picked = String(name.suffix(12))
@@ -1285,37 +1524,80 @@ struct UnlockGuideView: View {
                     }
                 }
                 Divider()
-                step(3, "连接并完成蓝牙认证", ok: model.linkUp && model.authDone,
-                     text: model.linkUp ? (model.authDone ? "本地认证响应已发送（车辆未确认）；可尝试上锁/解锁。" : "已连接，等待车端认证帧…") : "未连接：锁定车辆后点「连接 ICCE」。")
+                authStep
                 HStack {
                     Button("连接 ICCE") { model.connectIccd() }
-                        .disabled(!model.running || model.linkUp || model.armed || model.probing)
-                    if model.linkUp {
-                        Button("断开连接") { model.disconnect() }
+                        .disabled(!model.canConnectIccd)
+                    if model.connecting || model.linkUp {
+                        Button(model.connecting ? "取消连接" : "断开连接") { model.disconnect() }
                     }
                 }
+                if model.linkUp && model.authDone && !model.authFailed {
+                    Text("注意：这里只表示本地认证响应已发送，不代表车辆认可；结果以现场与日志为准。")
+                        .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                }
                 Divider()
-                step(4, "RKE 挑战 → 解锁 / 上锁", ok: false, text: "本地认证响应发出后再点「上锁」或「解锁」，观察车门。若日志提示需重新连接：点上方「断开连接」再点「连接 ICCE」。实体钥匙请放远或用屏蔽袋。")
+                step(4, "RKE（可选，仅在本地响应已发送且未失败时）", ok: false,
+                     text: "默认不安排门锁动作。结果未知、断开、超时或出现系统弹窗时不要尝试上锁/解锁。若确需测试：保留可取得的备用钥匙和官方方式，观察车灯/门锁，间隔 2–3 秒。")
                 HStack {
                     Button("RKE 挑战") { model.sendRkeChallenge() }
                     Button("解锁") { model.sendRKE(.unlock) }
                     Button("上锁") { model.sendRKE(.lock) }
                 }
-                .disabled(!(model.linkUp && model.authDone) || model.armed || model.probing)
+                .disabled(!model.canRKE || model.armed || model.probing)
+                Divider()
+                FieldDiagnosticsView(model: model)
                 Divider()
                 Text("最近日志").font(.headline)
                 ForEach(Array(model.logs.prefix(8).enumerated()), id: \.offset) { _, line in
                     Text(line).font(.caption.monospaced()).frame(maxWidth: .infinity, alignment: .leading)
                 }
-                ShareLink(item: model.fullLog) {
-                    Label("分享完整日志", systemImage: "doc.text")
-                }
             }
             .padding()
         }
+        .buttonStyle(TouchActionStyle())
         .navigationTitle("车旁解锁引导")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { Button("完成") { dismiss() } }
+        .toolbar { Button("关闭") { dismiss() } }
+        .interactiveDismissDisabled(model.busy)
+        .onDisappear { model.noteGuideClosed() }
+    }
+
+    @ViewBuilder
+    private var authStep: some View {
+        let state = authState
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Image(systemName: state.symbol).foregroundStyle(state.tint)
+                Text("连接并完成蓝牙认证").font(.headline)
+            }
+            Text(authText).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var authState: GuideStepState {
+        if model.authFailed || model.fieldSnap.status == "失败" { return .failed }
+        if model.linkUp && model.authDone { return .pending }
+        if model.linkUp { return .pending }
+        if model.connecting { return .pending }
+        return .todo
+    }
+
+    private var authText: String {
+        if model.authFailed || model.fieldSnap.status == "失败" {
+            return "蓝牙认证异步失败：已撤回本地完成标记并禁用动作；请「断开连接」后重新开始本轮。"
+        }
+        if model.linkUp && model.authDone {
+            return "本地认证响应已发送（车辆未确认）——不是认证通过，不代表车辆认可。"
+        }
+        if model.linkUp {
+            return "蓝牙链路已就绪（未认证），等待车端认证帧…"
+        }
+        if model.connecting {
+            return "正在连接并等待服务与通知订阅；可点「取消连接」。"
+        }
+        return "未连接：先确认第 2 步目标新鲜，再点「连接 ICCE」。"
     }
 
     @ViewBuilder
