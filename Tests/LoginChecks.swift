@@ -104,8 +104,8 @@ do {
                          "api.session.tspToken = token", "stage = .awaitingExchange", "try await exchange()"])
     checkOrder("exchange", ["guard stage == .awaitingExchange, !api.session.tspToken.isEmpty",
                             "try await api.swapToken()", "guard acceptsSession(swap) else { return }",
-                            "if let swapToken = swap.reply?.string(\"swapToken\")",
-                            "api.session.tspToken = swapToken", "stage = .ready"])
+                            "if let token = swap.reply?.string(\"zoneToken\")",
+                            "api.session.tspToken = token", "stage = .ready"])
     checkOrder("acceptsSession", ["if stage.sessionExpired(status: response.status)", "clearLogin()",
                                   "return false", "if response.status == 403", "return false", "return true"])
     checkOrder("cancelLogin", ["guard !busy else { return }", "clearLogin()"])
