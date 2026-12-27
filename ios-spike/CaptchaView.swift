@@ -70,7 +70,7 @@ struct CaptchaSheet: View {
         let id = attempt
         VStack(spacing: 12) {
             if !ready && notice.isEmpty { ProgressView() }
-            Text(notice.isEmpty ? (ready ? "点击下方验证，按易盾提示操作。若直接返回结果，将自动申请短信。" : "正在加载安全验证…") : notice)
+            Text(notice.isEmpty ? (ready ? "请按易盾提示操作。未弹出时可点下方按钮，收到验证结果后自动申请短信。" : "正在加载安全验证…") : notice)
                 .font(.callout).multilineTextAlignment(.center)
                 .padding(.horizontal).accessibilityIdentifier("captchaStatus")
             Button("重新加载验证") {
@@ -180,8 +180,9 @@ struct CaptchaView: UIViewRepresentable {
                 case "page": parent.progress("网页已打开")
                 case "script": parent.progress("脚本已加载")
                 case "ready": parent.onReady()
-                case "layout": parent.progress("验证区已占位")
-                case "challenge": parent.progress("验证挑战已弹出")
+                case "layout": parent.progress("手动验证按钮已就绪")
+                case "requested": parent.progress("已请求易盾验证")
+                case "challenge": parent.progress("检测到验证面板")
                 default: break
                 }
                 return
@@ -211,11 +212,15 @@ struct CaptchaView: UIViewRepresentable {
         }
 
         private func detailSuffix(_ result: [String: String]) -> String {
-            guard let raw = result["detail"]?
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-                .replacingOccurrences(of: "\n", with: " "),
-                  !raw.isEmpty else { return "" }
-            return "（" + String(raw.prefix(160)) + "）"
+            var parts: [String] = []
+            if let code = result["detail"],
+               code.range(of: #"^-?[0-9]{1,8}$"#, options: .regularExpression) != nil {
+                parts.append("错误码 " + code)
+            }
+            if let kind = result["kind"], ["网络","超时","配置","加载"].contains(kind) {
+                parts.append(kind)
+            }
+            return parts.isEmpty ? "" : "（" + parts.joined(separator: " · ") + "）"
         }
 
         private func loadFailed() {
@@ -288,31 +293,51 @@ struct CaptchaView: UIViewRepresentable {
           }
         }
       }
-      function describeError(err) {
-        if (!err) return '未知错误';
-        if (typeof err === 'string') return err;
-        if (err.code) return 'code=' + err.code + ' ' + (err.message || '');
-        try { return JSON.stringify(err); } catch (_) { return '未知错误'; }
+      function reportFailure(stage, err) {
+        var code = String(err && err.code != null ? err.code : "");
+        var msg = typeof err === "string" ? err : String(err && err.message || "");
+        var kind = /timeout|超时/i.test(msg) ? "超时" :
+                   /network|网络/i.test(msg) ? "网络" :
+                   /config|配置/i.test(msg) ? "配置" :
+                   /load|加载/i.test(msg) ? "加载" : "";
+        report({error: stage, detail: /^-?[0-9]{1,8}$/.test(code) ? code : "", kind: kind});
+      }
+      var readyReported = false;
+      function markReady() {
+        if (readyReported) return;
+        readyReported = true;
+        report({state: "ready"});
+      }
+      function requestChallenge() {
+        try {
+          if (!captchaIns || typeof captchaIns.verify !== "function") {
+            reportFailure("init", null);
+            return;
+          }
+          report({state: "requested"});
+          captchaIns.verify();
+        } catch (err) { reportFailure("verify", err); }
       }
       function startCaptcha() {
         if (typeof initNECaptcha !== 'function') {
           report({error: "script"});
           return;
         }
+        report({state: "script"});
         setInterval(checkChallengeVisible, 180);
+        try {
         initNECaptcha({
           captchaId: "bac27f5655674a3ebf31d61ad02a2a3a",
           element: "#captcha",
           mode: "bind",
           width: "300px",
           protocol: "https",
-          onReady: function(instance) {
-            report({state: "ready"});
-          },
+          onReady: markReady,
+          onClose: function() { report({error: "cancel"}); },
           onVerify: function(err, data) {
             if (err) {
               challengeNotified = true;
-              report({error: "verify", detail: describeError(err)});
+              reportFailure("verify", err);
               return;
             }
             if (!data || typeof data.validate !== "string" || !data.validate.trim()) {
@@ -324,15 +349,17 @@ struct CaptchaView: UIViewRepresentable {
         }, function(instance) {
           captchaIns = instance;
           btn.style.display = "inline-block";
-          btn.onclick = function() { if (captchaIns) captchaIns.verify(); };
+          btn.onclick = requestChallenge;
+          markReady();
           report({state: "layout"});
           if (!triggered) {
             triggered = true;
-            instance.verify();
+            requestChallenge();
           }
         }, function(err) {
-          report({error: "init", detail: describeError(err)});
+          reportFailure("init", err);
         });
+        } catch (err) { reportFailure("init", err); }
       }
       if (document.readyState === "complete") {
         startCaptcha();

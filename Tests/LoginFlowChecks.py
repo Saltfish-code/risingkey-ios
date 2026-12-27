@@ -111,7 +111,13 @@ class LoginFlowChecks(unittest.TestCase):
         self.assertIn("guard id == attempt, !stopped", diagnostic)
         self.assertNotRegex(diagnostic, r"PresenceModel|sendCode|sendVCode|RisingKeyAPI|URLSession")
         self.assertNotRegex(view, r'parent\.(?:progress|onError)\(result')
-        self.assertIn("requestAnimationFrame(waitForWidth)", view)
+        self.assertIn('mode: "bind"', view)
+        self.assertIn('width: "300px"', view)
+        self.assertIn('protocol: "https"', view)
+        self.assertIn("btn.onclick = requestChallenge", view)
+        self.assertIn("captchaIns.verify()", view)
+        self.assertNotIn("JSON.stringify(err)", view)
+        self.assertNotIn("raw.prefix(", view)
 
     def test_diagnostic_history(self):
         self.assertIn("loginEvents.suffix(23)", method("recordLogin"))
