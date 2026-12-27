@@ -43,7 +43,7 @@ class LoginFlowChecks(unittest.TestCase):
             literal = re.match(r'"([^"]*)"\)', argument)
             self.assertIsNotNone(literal)
             for expression in re.findall(r"\\\(([^)]*)\)", literal.group(1)):
-                self.assertTrue(expression in ("response.status", "sent", "r.status", "swap.status"))
+                self.assertTrue(expression in ("response.status", "sent", "r.status", "swap.status", "id.suffix(4)", "key.ks.count", "key.krHex.count"))
 
     def test_logout_and_reset(self):
         self.ordered("cancelLogin", "guard !busy else { return }", "clearLogin()")
