@@ -260,7 +260,6 @@ struct HomeOverview: View {
     @State private var simulated: Set<Shortcut> = []
     @AppStorage("preview.target") private var target = 22
     @AppStorage("preview.recirc") private var recirc = false
-    @State private var feedback = "长按展开"
 
     private var shortcuts: [Shortcut] {
         let items = order.split(separator: ",").compactMap { Shortcut(rawValue: String($0)) }
@@ -268,6 +267,7 @@ struct HomeOverview: View {
     }
 
     private func simulate(_ item: Shortcut) {
+        var feedback: String
         if item == .locate {
             feedback = "模拟闪灯寻车"
         } else {
@@ -314,17 +314,24 @@ struct HomeOverview: View {
     var body: some View {
         VStack(spacing: Design.small) {
             VehicleHero(open: { activeGroup = $0 }, status: status, sourceTitle: sourceTitle, loaded: loaded)
-            LazyVGrid(columns: columns(shortcuts.count), spacing: Design.small) {
-                ForEach(shortcuts) { item in
-                    preview(item)
+            HStack(alignment: .top, spacing: Design.small) {
+                LazyVGrid(columns: columns(shortcuts.count), spacing: Design.small) {
+                    ForEach(shortcuts) { item in
+                        preview(item)
+                    }
                 }
+                Button { editing = true } label: {
+                    Image(systemName: "ellipsis")
+                        .foregroundStyle(Design.secondaryText)
+                        .frame(width: Design.target, height: Design.target)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("编辑快捷操作")
             }
-            Button(feedback + " · 编辑快捷操作") { editing = true }
-                .font(Design.caption).frame(minHeight: Design.target)
-                .sheet(isPresented: $editing, onDismiss: {
-                    activeGroup = pendingGroup
-                    pendingGroup = nil
-                }) { editor }
+            .sheet(isPresented: $editing, onDismiss: {
+                activeGroup = pendingGroup
+                pendingGroup = nil
+            }) { editor }
             LazyVGrid(columns: columns(2), spacing: Design.small) {
                 summary(.climate, "车内温度", status.temperature(status.snapshot?.period?.acInCarTemperature))
                 summary(.charging, "电池电量", status.energy.first { $0.hasSuffix("%") })

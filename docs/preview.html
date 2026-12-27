@@ -1028,7 +1028,14 @@
   }
   .trip-row span { color: var(--accent); }
 
-  .quick-row { justify-content: space-around; margin-bottom: 0; }
+  .shortcut-edit {
+    flex: 0 0 44px;
+    height: 54px;
+    background: transparent;
+    border: 0;
+    color: var(--text-secondary);
+    cursor: pointer;
+  }
   .q-btn { touch-action: manipulation; user-select: none; -webkit-touch-callout: none; }
   .customize, .choice button {
     min-height: 44px; background: transparent; color: var(--accent); cursor: pointer;
@@ -1311,8 +1318,9 @@ function renderControlScreen() {
             aria-label="${label}" title="长按打开${group}">${icon}</button>
           <span class="q-label">${label}</span></div>`;
       }).join("")}
+      <button class="shortcut-edit" data-act="sheet" data-key="快捷操作"
+        aria-label="编辑快捷操作" title="编辑快捷操作">•••</button>
     </div>
-    <button class="customize" data-act="sheet" data-key="快捷操作">长按展开 · 编辑快捷操作</button>
 
     <!-- Bottom Dual Summary Cards -->
     <div class="dual-cards">
