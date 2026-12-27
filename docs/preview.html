@@ -12,7 +12,7 @@ h1{font-size:18px;text-align:center;margin:4px 0 18px}
 h1 small{float:right;color:#f5b73b}
 article,nav,details{background:#12161d;border:1px solid #ffffff0d;border-top-color:#ffffff30;border-radius:22px;padding:14px;margin-bottom:16px}
 nav,.row,.locks{display:flex;text-align:center;align-items:center;justify-content:space-evenly}
-nav{padding:5px;border-radius:50px;margin:8px 24px 18px}
+nav{flex:none;border:0;padding:5px;border-radius:50px;margin:8px 24px 18px}
 button{font:inherit;color:#9aa4b2;background:none;border:0;border-radius:40px;padding:5px;min-width:44px;min-height:44px;font-size:13px}
 nav button{flex:1;cursor:pointer;transition:background .14s}
 nav [aria-pressed=true]{background:#162a49;color:#64b5ff}
@@ -21,7 +21,7 @@ svg{width:22px;height:22px;display:block;margin:0 auto;fill:none;stroke:currentC
 button:disabled{padding:0}
 .caption{display:block;margin-top:4px;font-size:10px;color:#5f6a7a}
 button:disabled svg{background:#1a2029;border-radius:50%;padding:11px;width:44px;height:44px}
-.locks button:disabled svg{width:88px;height:88px;padding:25px;border:1px solid #ffffff2e}
+.locks button:disabled svg{width:88px;height:88px;padding:25px}
 .locks{max-width:280px;margin:12px auto}
 p,.row,small{font-size:13px;color:#9aa4b2;text-align:center}
 strong{display:block;color:#64b5ff;font-size:34px}
@@ -30,6 +30,17 @@ strong{display:block;color:#64b5ff;font-size:34px}
 .grid article{margin:0}
 summary{cursor:pointer;min-height:44px;line-height:44px}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+#quick,#groups{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;text-align:center;margin-bottom:16px}
+#quick .caption,#groups .caption{font-size:12px;color:#9aa4b2}
+#groups svg{background:#64b5ff17;border-radius:50%;width:44px;height:44px;padding:11px}
+#groups button,dialog button{cursor:pointer;color:#64b5ff;padding:0}
+button:enabled:active{opacity:.7}
+dialog{background:#10151d;color:inherit;width:min(100%,393px);border:0;border-radius:24px 24px 0 0;margin:auto auto max(0px,calc(100dvh - 852px));max-height:min(80dvh,700px);max-width:100%;padding:16px}
+dialog::backdrop{background:#0009}
+dialog header{display:flex;align-items:center;justify-content:space-between}
+dialog h2{font-size:18px;margin:0}
+dialog output{display:block;color:#f5b73b;font-size:14px}
+dialog .grid{background:#171e28;border-radius:18px;padding:8px}
 </style>
 <main>
 <section>
@@ -44,7 +55,9 @@ summary{cursor:pointer;min-height:44px;line-height:44px}
 <center>当前门锁未知</center>
 <div class="locks" id="locks"></div>
 <p>车控与无感解锁未接通，请使用官方钥匙并现场确认。</p>
-<article><p style="margin:0 0 6px">快捷操作预览 · 未接通</p><div class="row" id="quick"></div></article>
+<p>快捷操作预览 · 未接通</p>
+<div id="quick"></div>
+<div id="groups"></div>
 </section>
 <section hidden>
 <h1>信息</h1><p>未读取实时车况</p><div class="energy"></div>
@@ -60,6 +73,12 @@ summary{cursor:pointer;min-height:44px;line-height:44px}
 </section>
 <nav aria-label="主导航"></nav>
 </main>
+<dialog aria-labelledby="title">
+<header><h2 id="title"></h2><form method="dialog"><button>完成</button></form></header>
+<p>本地预览 · 未接通。点按查看说明，不发送指令。</p>
+<output></output>
+<div class="grid"></div>
+</dialog>
 <script>
 const paths={
   车门:'M4 20V10L10 4H20V20ZM5 11H20M14 14H17',
@@ -68,8 +87,10 @@ const paths={
   充电:'M14 2L4 14H11L10 22L20 9H13Z',
   上锁:'M5 10H19V21H5ZM8 10V7A4 4 0 0 1 16 7V10',
   解锁:'M5 10H19V21H5ZM8 10V7A4 4 0 0 1 16 7',
-  寻车:'M2 9H6L12 4V20L6 15H2ZM16 8Q20 12 16 16M19 5Q25 12 19 19',
-  后备箱:'M3 17V10L6 4H18L21 10V17ZM3 10H21M4 17V20M20 17V20M6 13H8M16 13H18',
+  空调组:'M9 14V5A3 3 0 0 1 15 5V14A5 5 0 1 1 9 14ZM12 10V18',
+  灯光寻车:'M9 17Q9 15 7 13A7 7 0 1 1 17 13Q15 15 15 17ZM10 21H14',
+  寻车:'M3 11L21 3L13 21L11 13Z',
+  尾门:'M3 17V10L6 4H18L21 10V17ZM3 10H21M4 17V20M20 17V20M6 13H8M16 13H18',
   空调:'M12 12Q4 1 12 2Q19 2 12 12Q23 4 22 12Q22 19 12 12Q20 23 12 22Q5 22 12 12Q1 20 2 12Q2 5 12 12',
   车控:'M3 16H2V11L6 10L10 6H16L20 10L22 11V16H21M9 16H15M3 16A3 3 0 1 0 9 16A3 3 0 1 0 3 16M15 16A3 3 0 1 0 21 16A3 3 0 1 0 15 16',
   信息:'M5 20V12H8V20ZM11 20V4H14V20ZM17 20V8H20V20Z',
@@ -80,7 +101,32 @@ const fill=(selector,keys,render)=>document.querySelector(selector).innerHTML=ke
 const disabled=k=>'<button disabled aria-label="'+k+'，车控未接通">'+icon(k)+'</button>'
 const caption=k=>'<span class="caption">'+k+'</span>'
 fill('#locks','上锁 解锁',disabled)
-fill('#quick','寻车 车窗 后备箱 空调 充电',k=>'<div>'+disabled(k)+caption(k)+'</div>')
+fill('#quick','空调 尾门 寻车 车窗',k=>'<div>'+disabled(k)+caption(k)+'</div>')
+paths.车身组=paths.车控
+paths.充电组=paths.充电
+const groups={
+  空调组:'开启空调 关闭空调 目标温度 主驾通风 主驾加热 副驾通风 副驾加热 前窗除霜 后窗除霜 方向盘加热',
+  车身组:'全部关闭 全部通风 全部打开 左前窗 右前窗 左后窗 右后窗 尾门 天窗 后视镜',
+  灯光寻车:'闪灯 鸣笛 寻车',
+  充电组:'充电口 开始充电 目标电量 预约充电 放电'
+}
+const sheet=document.querySelector('dialog')
+const feedback=sheet.querySelector('output')
+fill('#groups',Object.keys(groups).join(' '),k=>'<button aria-haspopup="dialog">'+icon(k)+caption(k)+'</button>')
+for(const button of document.querySelectorAll('#groups button')) button.onclick=()=>{
+  const name=button.textContent
+  sheet.querySelector('h2').textContent=name
+  feedback.textContent=''
+  fill('dialog .grid',groups[name],action=>'<button>'+action+'</button>')
+  sheet.showModal()
+  sheet.scrollTop=0
+}
+sheet.querySelector('.grid').onclick=event=>{
+  if(event.target.matches('button')){
+    feedback.textContent='「'+event.target.textContent+'」未接通，未发送指令。请使用官方车控。'
+    sheet.scrollTop=0
+  }
+}
 fill('#strip','车门 车窗 胎压 充电',k=>'<div>'+icon(k)+caption(k)+'暂无数据</div>')
 fill('.grid','车门 车窗 胎压 充电 停车位置 总里程',k=>'<article>'+k+'<p>暂无数据</p></article>')
 for(const el of document.querySelectorAll('.energy'))

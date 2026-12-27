@@ -130,7 +130,6 @@ struct GarageRoot: View {
                 item(.info, "信息", "chart.bar")
                 item(.account, "我的", "person")
             }.padding(5).background(Design.panel, in: Capsule())
-                .overlay(Capsule().strokeBorder(R7Theme.rim, lineWidth: 0.5))
                 .padding(.horizontal, Design.large).padding(.vertical, Design.small)
         }
         .safeAreaInset(edge: .top) {
@@ -156,7 +155,7 @@ struct GarageRoot: View {
         .onChange(of: shortcuts.pending, initial: true) { _, _ in followShortcut() }
         .onChange(of: showingGuide) { _, _ in followShortcut() }
         .sensoryFeedback(.selection, trigger: tab)
-        .sheet(isPresented: $catalog) { LocalControls(preview: nil) }
+        .sheet(isPresented: $catalog) { LocalControls() }
         .fullScreenCover(isPresented: $showingGuide) {
             FirstUseGuide(session: session, model: model, access: session.ownerAccess) { destination in
                 showingGuide = false

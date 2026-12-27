@@ -169,13 +169,13 @@ struct VehicleHero: View {
             Image(systemName: icon).font(Design.title)
                 .frame(minWidth: Design.target * 2, minHeight: Design.target * 2)
                 .background(R7Theme.bgSurface2, in: Circle())
-                .overlay(Circle().strokeBorder(R7Theme.rim, lineWidth: 1))
         }.buttonStyle(TouchActionStyle()).disabled(true)
             .accessibilityLabel(Text(title + "，车控未接通"))
     }
 }
 
 struct HomeOverview: View {
+    @State private var activeGroup: ControlGroup?
     @ObservedObject var parking: ParkingLocation
     let status: HomeStatus
     let sourceTitle: String
@@ -203,14 +203,30 @@ struct HomeOverview: View {
         VehicleHero(status: status, sourceTitle: sourceTitle, loaded: loaded)
         VStack(spacing: Design.small) {
             Text("快捷操作预览 · 未接通").font(Design.caption).foregroundStyle(Design.secondaryText)
-            LazyVGrid(columns: columns(5)) {
-                preview("寻车", "speaker.wave.2")
-                preview("车窗", "arrow.up.arrow.down")
-                preview("后备箱", "car.rear")
+            LazyVGrid(columns: columns(4), spacing: Design.gap) {
                 preview("空调", "fanblades")
-                preview("充电", "bolt")
+                preview("尾门", "car.rear")
+                preview("寻车", "location")
+                preview("车窗", "arrow.up.arrow.down")
+                ForEach(ControlGroup.allCases) { group in
+                    Button { activeGroup = group } label: {
+                        VStack(spacing: Design.compact) {
+                            Image(systemName: group.icon).font(Design.headline)
+                                .frame(minWidth: Design.target, minHeight: Design.target)
+                                .background(Design.accent.opacity(0.09), in: Circle())
+                            Text(group.rawValue).font(Design.caption).foregroundStyle(Design.secondaryText)
+                        }
+                    }.buttonStyle(TouchActionStyle())
+                        .accessibilityLabel(Text(group.rawValue))
+                        .accessibilityHint("打开本地预览，不发送指令")
+                }
             }
-        }.panel()
+        }
+        .sheet(item: $activeGroup) { group in
+            LocalControls(group: group)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
     }
 
     private func columns(_ normal: Int) -> [GridItem] {
@@ -226,7 +242,7 @@ struct HomeOverview: View {
                     .background(R7Theme.bgSurface2, in: Circle())
             }.buttonStyle(TouchActionStyle()).disabled(true)
                 .accessibilityLabel(Text(title + "，预览，未接通"))
-            Text(title).font(.system(size: 10)).foregroundStyle(R7Theme.tertiary)
+            Text(title).font(Design.caption).foregroundStyle(Design.secondaryText)
                 .accessibilityHidden(true)
         }
     }
