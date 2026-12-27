@@ -3,6 +3,7 @@ import UIKit
 
 struct FieldHub: View {
     @ObservedObject var session: R7Session
+    @State private var secondary = SecondaryKeyGuide()
     @State private var guiding = false
     @State private var tools = false
     @AppStorage("guided.last") private var last = ""
@@ -18,6 +19,9 @@ struct FieldHub: View {
                             .disabled(session.running || session.preparing)
                         if session.running || session.preparing { Text("请先在蓝牙工具中结束测试并停止观察。") }
                     }.panel()
+                    NavigationLink { SecondaryKeyScreen(guide: $secondary) } label: {
+                        Label("副卡隔离调试 · 仅记录", systemImage: "checklist").panel()
+                    }
                     if !last.isEmpty {
                         Text("含精确到秒的 UTC 时间和信号。").font(Design.caption).foregroundStyle(Design.secondaryText)
                         ShareLink(item: last) { Label("分享最近的引导记录", systemImage: "square.and.arrow.up").panel() }

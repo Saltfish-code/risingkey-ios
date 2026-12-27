@@ -27,6 +27,8 @@ targets:
           bash Tests/NativeConfigChecks.sh
           xcrun --sdk macosx swiftc -parse-as-library ios-spike/IccdFramer.swift ios-spike/IccdCommands.swift ios-spike/RKEFlow.swift Tests/RKEChecks.swift -o "$TEMP_DIR/RKEChecks"
           "$TEMP_DIR/RKEChecks"
+          xcrun --sdk macosx swiftc -parse-as-library ios-spike/SecondaryKeyGuide.swift Tests/SecondaryKeyGuideChecks.swift -o "$TEMP_DIR/SecondaryKeyGuideChecks"
+          "$TEMP_DIR/SecondaryKeyGuideChecks"
           test -s Tests/LoginChecks.swift
           cat ios-spike/LoginPolicy.swift Tests/LoginChecks.swift | xcrun --sdk macosx swift -
           test -s ios-spike/ScanPolicy.swift
