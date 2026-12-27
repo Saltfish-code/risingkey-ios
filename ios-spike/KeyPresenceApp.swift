@@ -1120,15 +1120,18 @@ final class PresenceModel: ObservableObject {
                           let handshake = self.handshake else { return }
                     do {
                         let result = try handshake.handleCarAPDU(payload.hexString)
-                        if result.done { self.authDone = true }
                         if let k2 = handshake.k2, let iv = handshake.cardiv {
                             self.keySession.k2 = k2
                             self.keySession.iv = iv
                         }
-                        try self.iccd?.send(msgId: 0x01, cmdId: 0x01, tlv: result.payload,
-                                            encrypted: false, isRequest: false)
+                        guard let iccd = self.iccd else { throw IccdError.notConnected }
+                        try iccd.send(msgId: 0x01, cmdId: 0x01, tlv: result.payload,
+                                      encrypted: false, isRequest: false)
+                        // 仅在发送成功后标记本地流程完成；车辆确认仍未知。
+                        if result.done { self.authDone = true }
                         self.append(result.done ? "本地流程返回，尚未核实车辆授权与车门状态" : "已回发 GetProcessDataResponse（认证 step2）")
                     } catch {
+                        self.authDone = false
                         self.append("ICCE 认证失败，错误码 \((error as NSError).code)")
                     }
                 }
@@ -1147,6 +1150,8 @@ final class PresenceModel: ObservableObject {
                     self.expiry?.cancel()
                     self.targetPeripheral = nil
                     self.candidates.removeAll()
+                    self.targetFresh = false
+                    self.authDone = false
                 }
                 self.updateLiveActivity(status, force: true)
             }

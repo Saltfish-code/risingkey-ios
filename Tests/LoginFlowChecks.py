@@ -141,6 +141,18 @@ class LoginFlowChecks(unittest.TestCase):
         self.assertEqual(method("sendCode").count("try await sender.sendVCode"), 1)
         self.assertEqual(method("sendCode").count("self.api = sender"), 1)
 
+    def test_link_state_transitions(self):
+        # B03: local completion only after the response send succeeds; failure clears it.
+        send = SOURCE.find("try iccd.send(msgId: 0x01, cmdId: 0x01, tlv: result.payload")
+        done = SOURCE.find("if result.done { self.authDone = true }")
+        self.assertTrue(0 < send < done)
+        self.assertIn("self.authDone = false", SOURCE.split("} catch {\n                        self.authDone = false", 1)[1][:200])
+        self.ordered("disconnect", "authDone = false", "iccd?.disconnect()")
+        self.ordered("sendRKE", "guard linkUp, authDone", "iccd.startRKE")
+        # R01: scanner becoming inactive revokes freshness and local auth.
+        self.assertIn("self.targetFresh = false", SOURCE)
+        self.assertIn("self.targetFresh = false\n                    self.authDone = false", SOURCE)
+
     def test_cleanup(self):
         self.ordered("clearLogin", "countdown?.cancel()", "countdown = nil", "secondsLeft = 0",
                      "clearKey()", "stage = .idle", 'vcode = ""', "api = RisingKeyAPI(")
