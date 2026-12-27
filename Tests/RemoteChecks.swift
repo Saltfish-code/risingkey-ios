@@ -171,9 +171,50 @@ struct RemoteChecks {
         check(gate.begin(lock, trigger: .manual, occupied: false, now: 30) == .blocked)
         check(gate.begin(next, trigger: .manual, occupied: false, now: 30) == .awaitingFeedback)
         check(gate.feedback(lock, at: 31, now: 31) == .needsReview)
-        // Only a successful begin represents a send. Polls and feedback never
-        // create an intent, even well beyond the feedback and cooldown windows.
         let baseline = count
+        // A matching outer object must never rescue a different nested event or client.
+        for token in [#""e""#, #""c""#] {
+            let nested = valid.replacingOccurrences(of: token, with: #""other""#)
+            check(result(#"{"data":\#(nested),"# + String(valid.dropFirst())) == nil)
+        }
+
+        // Same route, vehicle and request ID, but a different observed action.
+        let mismatches: [(RemoteCommand, RemoteCommand)] = [
+            (.acTarget(22), .acTarget(23)),
+            (.seatHeating(.first, [.driver]), .seatHeating(.second, [.driver])),
+            (.seatVent(.off, [.driver]), .seatVent(.off, [.passenger])),
+            (.seek(start: true, seconds: 3), .seek(start: true, seconds: 4)),
+            (.window(.vent), .window(.open))
+        ]
+        for (requested, observed) in mismatches {
+            var subject = RemoteGate()
+            let request = RemoteGate.Request(id: next.id, target: target, action: requested)
+            let wrong = RemoteGate.Request(id: next.id, target: target, action: observed)
+            check(subject.begin(request, trigger: .manual, occupied: false, now: 5) == .awaitingFeedback)
+            subject.acknowledgeReview()
+            check(subject.begin(lock, trigger: .confirmedDeparture, occupied: false, now: 6) == .busy)
+            check(subject.feedback(wrong, at: 6, now: 7) == .needsReview)
+            check(subject.feedback(request, at: 7, now: 8) == .needsReview)
+            check(subject.begin(lock, trigger: .confirmedDeparture, occupied: false, now: 35) == .needsReview)
+            subject.acknowledgeReview()
+            check(subject.begin(request, trigger: .manual, occupied: false, now: 35) == .blocked)
+            check(subject.begin(lock, trigger: .confirmedDeparture, occupied: false, now: 35) == .awaitingFeedback)
+            check(subject.feedback(lock, at: 36, now: 37) == .matched)
+        }
+
+        for invalid in [Double.nan, .infinity, -.infinity, -1.0] {
+            var subject = RemoteGate()
+            check(subject.begin(lock, trigger: .manual, occupied: false, now: invalid) == .blocked)
+            check(subject.begin(lock, trigger: .manual, occupied: false, now: 5) == .awaitingFeedback)
+            var polling = subject
+            var concurrent = subject
+            check(polling.checkTimeout(now: invalid) == .needsReview)
+            check(concurrent.begin(next, trigger: .manual, occupied: false, now: invalid) == .needsReview)
+            check(subject.feedback(lock, at: 6, now: invalid) == .needsReview)
+            check(subject.feedback(lock, at: 6, now: 7) == .needsReview)
+        }
+
+        // Only a successful begin represents a simulated send.
         for scenario in ["mismatch", "timeout", "duplicate", "unknown", "cooldown", "stale"] {
             var subject = RemoteGate()
             var sends = 0
