@@ -3,6 +3,13 @@ import SwiftUI
 import WidgetKit
 
 @main
+struct PresenceWidgets: WidgetBundle {
+    var body: some Widget {
+        GarageWidget()
+        PresenceWidget()
+    }
+}
+
 struct PresenceWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: KeyPresenceAttributes.self) { context in

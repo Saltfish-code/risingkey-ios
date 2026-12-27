@@ -12,6 +12,8 @@ final class KeySession: IccdSessionKeyProvider {
 
 @main
 struct KeyPresenceApp: App {
+    @UIApplicationDelegateAdaptor(GarageAppDelegate.self) private var appDelegate
+
     init() {
         // Neither scanner restores a previous process's session.
         for old in Activity<KeyPresenceAttributes>.activities {

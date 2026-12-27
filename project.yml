@@ -55,6 +55,26 @@ targets:
         CFBundleVersion: "19"
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
+        CFBundleURLTypes:
+          - CFBundleURLName: com.risingkey.presence.garage
+            CFBundleURLSchemes: [risingkey]
+        UIApplicationShortcutItems:
+          - UIApplicationShortcutItemType: risingkey://garage/lock
+            UIApplicationShortcutItemTitle: 锁车
+            UIApplicationShortcutItemSubtitle: 车控预览 · 未接通
+            UIApplicationShortcutItemIconSymbolName: lock.fill
+          - UIApplicationShortcutItemType: risingkey://garage/unlock
+            UIApplicationShortcutItemTitle: 解锁
+            UIApplicationShortcutItemSubtitle: 车控预览 · 未接通
+            UIApplicationShortcutItemIconSymbolName: lock.open.fill
+          - UIApplicationShortcutItemType: risingkey://garage/climate
+            UIApplicationShortcutItemTitle: 空调
+            UIApplicationShortcutItemSubtitle: 车控预览 · 未接通
+            UIApplicationShortcutItemIconSymbolName: fan.fill
+          - UIApplicationShortcutItemType: risingkey://garage/locate
+            UIApplicationShortcutItemTitle: 寻车
+            UIApplicationShortcutItemSubtitle: 车控预览 · 未接通
+            UIApplicationShortcutItemIconSymbolName: location.fill
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationPortraitUpsideDown

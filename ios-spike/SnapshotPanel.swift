@@ -9,6 +9,11 @@ struct GarageRoot: View {
     fileprivate enum Tab: Hashable { case home, controls, field, account }
     @AppStorage("garage.guideSeen") private var guideSeen = false
     @State private var showingGuide = false
+    @ObservedObject private var shortcuts = GarageShortcuts.shared
+    @State private var preview: GarageRoute?
+    @State private var previewID = UUID()
+    @State private var homeID = UUID()
+    @State private var showStatus = false
     @State private var tab: Tab = .home
     @State private var advanced = false
     @State private var login = false
@@ -37,8 +42,9 @@ struct GarageRoot: View {
                         NavigationLink { journeys } label: { entry("行程与充电", "chart.bar") }
                     }.padding(Design.gap)
                 }.background(Design.background).navigationTitle("飞凡 R7")
-            }.tabItem { Label("首页", systemImage: "house.fill") }.tag(Tab.home)
-            LocalControls().tabItem { Label("车控", systemImage: "slider.horizontal.3") }.tag(Tab.controls)
+                .navigationDestination(isPresented: $showStatus) { statusPage }
+            }.id(homeID).tabItem { Label("首页", systemImage: "house.fill") }.tag(Tab.home)
+            LocalControls(preview: preview).id(previewID).tabItem { Label("车控", systemImage: "slider.horizontal.3") }.tag(Tab.controls)
             FieldHub(session: session).tabItem { Label("实测", systemImage: "figure.walk") }.tag(Tab.field)
             NavigationStack {
                 List {
@@ -64,6 +70,11 @@ struct GarageRoot: View {
             }.tabItem { Label("我的", systemImage: "person.fill") }.tag(Tab.account)
         }
         .environment(\.defaultMinListRowHeight, Design.target)
+        .onOpenURL { url in
+            shortcuts.open(url.absoluteString)
+        }
+        .onChange(of: shortcuts.pending, initial: true) { _, _ in followShortcut() }
+        .onChange(of: showingGuide) { _, _ in followShortcut() }
         .onAppear { if !guideSeen { showingGuide = true } }
         .fullScreenCover(isPresented: $showingGuide) {
             FirstUseGuide(session: session, model: model, access: session.ownerAccess) { destination in
@@ -253,6 +264,20 @@ struct GarageRoot: View {
             source
         }.navigationTitle("出行与充电")
         .safeAreaInset(edge: .top) { if !typeSize.isAccessibilitySize { banner } }
+    }
+
+    private func followShortcut() {
+        guard guideSeen, !showingGuide, let route = shortcuts.pending else { return }
+        shortcuts.pending = nil
+        if route == .status {
+            homeID = UUID()
+            showStatus = true
+            tab = .home
+        } else {
+            preview = route
+            previewID = UUID()
+            tab = .controls
+        }
     }
 
     private func load(_ data: Data, demo: Bool) throws {

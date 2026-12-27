@@ -2,6 +2,7 @@ import SwiftUI
 
 /// Isolated preview. It has no network, login, Bluetooth or vehicle-control dependencies.
 struct LocalControls: View {
+    let preview: GarageRoute?
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var selection: String?
 
@@ -10,6 +11,13 @@ struct LocalControls: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: Design.gap) {
                     StatusBadge(text: "本地预览·未接通", color: Design.warning)
+                    if let preview, selection == nil {
+                        VStack(alignment: .leading, spacing: Design.small) {
+                            Label(preview.title, systemImage: preview.symbol)
+                                .font(Design.title).accessibilityAddTraits(.isHeader)
+                            Text(explanation(preview.title)).foregroundStyle(Design.warning)
+                        }.panel().accessibilityElement(children: .combine)
+                    }
                     Text("点按查看说明。这里不显示实时车况，也不会发送指令。")
                         .font(Design.body).foregroundStyle(Design.secondaryText)
                     group("门锁与寻车", "lock", ["上锁", "解锁", "寻车", "后备箱"])
