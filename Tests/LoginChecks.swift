@@ -286,6 +286,13 @@ do {
     print("SMS widget and response checks passed")
 }
 
+do {
+    let body = #"{"data":[{"vin":"lsvab123456789012","saleModelName":"R7","licensePlate":"fixture"},{"vin":"bad"}]}"#
+    let list = LoginReply.vehicles(from: body)
+    precondition(list.count == 1 && list[0].vin == "LSVAB123456789012" && list[0].label.contains("尾号 9012"))
+    precondition(LoginReply.vehicles(from: #"{"data":"{\"vin\":\"LSVAB123456789012\"}"}"#).count == 1)
+    print("Vehicle list checks passed")
+}
 precondition(LoginReply.localSMSExplanation(#"{"err_resp":{"msg":"服务暂不可用"}}"#) == "服务暂不可用")
 precondition(LoginReply.localSMSExplanation(#"{"err_resp":{"msg":"号码12345678901"}}"#) == nil)
 precondition(LoginReply.localSMSExplanation(#"{"msg":"token=abc"}"#) == nil)

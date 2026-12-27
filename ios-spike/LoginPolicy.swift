@@ -143,6 +143,42 @@ struct LoginReply {
         return out
     }
 
+struct VehicleChoice: Identifiable, Equatable {
+    let vin: String
+    let label: String
+    var id: String { vin }
+}
+
+extension LoginReply {
+    // Collect vehicle entries (objects with a 17-character VIN) from getUserVehiclesV2.
+    static func vehicles(from body: String) -> [VehicleChoice] {
+        guard let root = try? JSONSerialization.jsonObject(with: Data(body.utf8)) else { return [] }
+        var seen = Set<String>()
+        var out: [VehicleChoice] = []
+        func walk(_ value: Any) {
+            if let dict = value as? [String: Any] {
+                if let vin = dict["vin"] as? String {
+                    let up = vin.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+                    if up.count == 17, !seen.contains(up) {
+                        seen.insert(up)
+                        let model = (dict["saleModelName"] as? String) ?? ""
+                        let plate = (dict["licensePlate"] as? String) ?? ""
+                        let name = [model, plate].filter { !$0.isEmpty }.joined(separator: " · ")
+                        let label = (name.isEmpty ? "车辆" : name) + "（VIN 尾号 " + String(up.suffix(4)) + "）"
+                        out.append(VehicleChoice(vin: up, label: label))
+                    }
+                }
+                for (_, v) in dict { walk(v) }
+            } else if let arr = value as? [Any] {
+                for v in arr { walk(v) }
+            } else if let s = value as? String, let obj = try? JSONSerialization.jsonObject(with: Data(s.utf8)) {
+                walk(obj)
+            }
+        }
+        walk(root)
+        return out
+    }
+
     // Find a token field at any depth, including a JSON string in data.
     static func findString(_ field: String, in body: String) -> String? {
         guard let root = try? JSONSerialization.jsonObject(with: Data(body.utf8)) else { return nil }

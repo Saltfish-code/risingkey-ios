@@ -216,6 +216,11 @@ struct AdvancedView: View {
                         .textFieldStyle(.roundedBorder)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.characters)
+                    if !model.vehicleChoices.isEmpty {
+                        ForEach(model.vehicleChoices) { choice in
+                            Button(choice.label) { model.vin = choice.vin }
+                        }
+                    }
                     LazyVGrid(columns: Design.columns(for: typeSize), spacing: Design.small) {
                         Button("获取车辆") { model.run { _ = try await model.fetchVehicles() } }
                             .disabled(model.stage != .ready)
@@ -261,6 +266,7 @@ final class PresenceModel: ObservableObject {
         loginEvents = Array(loginEvents.suffix(23)) + ["\(time) \(summary)"]
         append(summary)
     }
+    @Published private(set) var vehicleChoices: [VehicleChoice] = []
     @Published private(set) var verification = VerificationAttempt()
     @Published private(set) var captchaIndex = 0
     var captchaID: String {
@@ -787,6 +793,12 @@ final class PresenceModel: ObservableObject {
         let r = try await api.getUserVehicles()
         guard acceptsSession(r) else { return }
         append("获取车辆 HTTP \(r.status)，响应 \(r.body.utf8.count) 字节")
+        let found = LoginReply.vehicles(from: r.body)
+        vehicleChoices = found
+        if found.count == 1 { vin = found[0].vin }
+        if !found.isEmpty {
+            codeStatus = found.count == 1 ? "已读取车辆并填入 VIN，可点查询钥匙" : "已读取 \(found.count) 辆车，点选车辆填入 VIN"
+        }
     }
 
     func exchange() async throws {
