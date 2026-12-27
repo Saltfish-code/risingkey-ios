@@ -775,7 +775,8 @@ final class PresenceModel: ObservableObject {
         let swap = try await api.swapToken()
         guard session === api else { return }
         recordLogin("凭证交换 HTTP \(swap.status)")
-        recordLogin("交换响应键 " + LoginReply.shape(swap.body))
+        let swapShape = LoginReply.shape(swap.body)
+        recordLogin("交换响应键 " + swapShape)
         guard acceptsSession(swap) else { return }
         if let swapToken = swap.reply?.string("swapToken") ?? LoginReply.findString("swapToken", in: swap.body) {
             api.session.tspToken = swapToken
