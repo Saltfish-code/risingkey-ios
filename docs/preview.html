@@ -947,7 +947,6 @@
     transition: background 0.25s ease, color 0.25s ease;
   }
   .tab-btn.active {
-    position: relative;
     color: var(--accent);
   }
   .home-indicator {
@@ -1031,10 +1030,6 @@
     color: var(--charging);
   }
   .screen { bottom: 82px; padding-bottom: 16px; }
-  .tab-btn.active::after {
-    content: ""; position: absolute; bottom: 1px; width: 5px; height: 5px;
-    border-radius: 50%; background: currentColor;
-  }
   .phone button { border: 0; }
   .phone button:active { opacity: .72; }
   .mini-icon-btn[data-act="ble"] { width: auto; gap: 4px; font-size: 11px; }

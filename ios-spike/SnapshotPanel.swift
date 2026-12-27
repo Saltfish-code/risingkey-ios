@@ -104,9 +104,6 @@ struct GarageRoot: View {
                 .frame(maxWidth: .infinity, minHeight: Design.target).padding(.vertical, 4)
                 .contentShape(Rectangle())
                 .foregroundStyle(tab == target ? Design.accent : Design.secondaryText)
-                .overlay(alignment: .bottom) {
-                    if tab == target { Circle().fill(Design.accent).frame(width: 5, height: 5) }
-                }
         }.buttonStyle(.plain)
             .accessibilityLabel(Text(title))
             .accessibilityAddTraits(tab == target ? .isSelected : [])
