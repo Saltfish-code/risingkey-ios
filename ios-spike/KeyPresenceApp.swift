@@ -712,6 +712,8 @@ final class PresenceModel: ObservableObject {
                     self.codeStatus = "当前验证组件被拒，已切换下一个，请重新完成验证。"
                     return
                 }
+                let smsShape = LoginReply.shape(response.body)
+                recordLogin("短信响应键 " + smsShape)
                 guard sent else { return self.unconfirmedSend(outcome) }
                 self.clearLogin()
                 self.api = sender

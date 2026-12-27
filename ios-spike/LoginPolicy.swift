@@ -244,7 +244,7 @@ struct LoginReply {
             return prefix + (root["data"] == nil ? "缺少 data" : "无法解析 data")
         }
         if reply.sent { return prefix + "服务端已确认发送" }
-        guard let flag = reply.data["isSend"] else { return prefix + "缺少 isSend" }
+        guard let flag = reply.data["isSend"] ?? reply.data["send"] else { return prefix + "缺少 isSend" }
         if let number = flag as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() {
             return prefix + "服务端返回未发送"
         }
@@ -253,11 +253,14 @@ struct LoginReply {
     }
 
     var sent: Bool {
-        let flag = data["isSend"]
-        if let number = flag as? NSNumber {
-            return CFGetTypeID(number) == CFBooleanGetTypeID() && number.boolValue
+        // reverse/o0/llI0.java reads data.isSend, then falls back to data.send.
+        func flag(_ value: Any?) -> Bool {
+            if let number = value as? NSNumber {
+                return CFGetTypeID(number) == CFBooleanGetTypeID() && number.boolValue
+            }
+            return (value as? String)?.lowercased() == "true"
         }
-        return (flag as? String)?.lowercased() == "true"
+        return flag(data["isSend"]) || flag(data["send"])
     }
 
     func keyMaterial(id: String, vin: String) -> (ks: String, krHex: String)? {
