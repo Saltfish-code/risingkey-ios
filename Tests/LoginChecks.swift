@@ -270,7 +270,8 @@ do {
     let payload = SMSVerification.payload(encryptedMobile: "test+/=", validation: "fixture")
     let encoded = try JSONSerialization.data(withJSONObject: payload)
     let parsed = try JSONSerialization.jsonObject(with: encoded) as? [String: String]
-    precondition(parsed == ["captchaId": SMSVerification.widgetID, "mobilePhone":"test+/=", "NECaptchaValidate":"fixture"])
+    // reverse/o0/llI0.java passes captchaId = null to CapiGetVCodePayload; widgetID is for the WebView only.
+    precondition(parsed == ["mobilePhone":"test+/=", "NECaptchaValidate":"fixture"])
     precondition(SMSVerification.widgetID.count == 32)
     // Fictional responses with the same code: never infer its meaning from the number alone.
     for (body, expected) in [
