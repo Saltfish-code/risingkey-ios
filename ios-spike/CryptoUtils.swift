@@ -46,7 +46,7 @@ enum CryptoUtils {
         guard let keyData = key.data(using: .utf8), keyData.count == 16 else { return nil }
         var iv = [UInt8](repeating: 0, count: kCCBlockSizeAES128)
         guard SecRandomCopyBytes(kSecRandomDefault, iv.count, &iv) == errSecSuccess else { return nil }
-        guard let cipher = aesCBCEncrypt(Data(plain.utf8), key: keyData, iv: Data(iv)) else { return nil }
+        guard let cipher = try? aesCBCCrypt(Data(plain.utf8), key: keyData, iv: Data(iv), encrypt: true) else { return nil }
         var out = Data(iv)
         out.append(cipher)
         let b64 = out.base64EncodedString()
@@ -101,61 +101,24 @@ enum CryptoUtils {
     static func aesCBCCrypt(_ data: Data, key: Data, iv: Data, encrypt: Bool) throws -> Data {
         guard key.count == 16, iv.count == 16 else { throw CryptoError.invalidKeyOrIV }
         let op = encrypt ? CCOperation(kCCEncrypt) : CCOperation(kCCDecrypt)
-        var outLen = 0
-        let status = data.withUnsafeBytes { inBuf in
-            key.withUnsafeBytes { keyBuf in
-                iv.withUnsafeBytes { ivBuf in
-                    CCCrypt(op, CCAlgorithm(kCCAlgorithmAES), CCOptions(kCCOptionPKCS7Padding),
-                            keyBuf.baseAddress, key.count, ivBuf.baseAddress,
-                            inBuf.baseAddress, data.count, nil, 0, &outLen)
+        // PKCS#7 can add a full block even for block-aligned input.
+        let capacity = data.count + kCCBlockSizeAES128
+        var output = Data(count: capacity)
+        var written = 0
+        let status = output.withUnsafeMutableBytes { (out: UnsafeMutableRawBufferPointer) in
+            data.withUnsafeBytes { input in
+                key.withUnsafeBytes { k in
+                    iv.withUnsafeBytes { vector in
+                        CCCrypt(op, CCAlgorithm(kCCAlgorithmAES), CCOptions(kCCOptionPKCS7Padding),
+                                k.baseAddress, key.count, vector.baseAddress,
+                                input.baseAddress, data.count, out.baseAddress, capacity, &written)
+                    }
                 }
             }
         }
         guard status == kCCSuccess else { throw CryptoError.invalidKeyOrIV }
-        let out = NSMutableData(length: outLen)
-        guard let outData = out else { throw CryptoError.invalidKeyOrIV }
-        let status2 = data.withUnsafeBytes { inBuf in
-            key.withUnsafeBytes { keyBuf in
-                iv.withUnsafeBytes { ivBuf in
-                    CCCrypt(op, CCAlgorithm(kCCAlgorithmAES), CCOptions(kCCOptionPKCS7Padding),
-                            keyBuf.baseAddress, key.count, ivBuf.baseAddress,
-                            inBuf.baseAddress, data.count, outData.mutableBytes, outLen, &outLen)
-                }
-            }
-        }
-        guard status2 == kCCSuccess else { throw CryptoError.invalidKeyOrIV }
-        return Data(bytes: outData.bytes, count: outLen)
-    }
-
-    private static func aesCBCEncrypt(_ data: Data, key: Data, iv: Data) -> Data? {
-        var outLen = 0
-        let status = data.withUnsafeBytes { inBuf in
-            key.withUnsafeBytes { keyBuf in
-                iv.withUnsafeBytes { ivBuf in
-                    CCCrypt(CCOperation(kCCEncrypt), CCAlgorithm(kCCAlgorithmAES),
-                            CCOptions(kCCOptionPKCS7Padding),
-                            keyBuf.baseAddress, key.count, ivBuf.baseAddress,
-                            inBuf.baseAddress, data.count,
-                            nil, 0, &outLen)
-                }
-            }
-        }
-        guard status == kCCSuccess else { return nil }
-        let out = NSMutableData(length: outLen)
-        guard let outData = out else { return nil }
-        let status2 = data.withUnsafeBytes { inBuf in
-            key.withUnsafeBytes { keyBuf in
-                iv.withUnsafeBytes { ivBuf in
-                    CCCrypt(CCOperation(kCCEncrypt), CCAlgorithm(kCCAlgorithmAES),
-                            CCOptions(kCCOptionPKCS7Padding),
-                            keyBuf.baseAddress, key.count, ivBuf.baseAddress,
-                            inBuf.baseAddress, data.count,
-                            outData.mutableBytes, outLen, &outLen)
-                }
-            }
-        }
-        guard status2 == kCCSuccess else { return nil }
-        return Data(bytes: outData.bytes, count: outLen)
+        output.count = written
+        return output
     }
 
     // MARK: - 作者后台 rk-enc-v1 加密与签名（o0/llI0.java）

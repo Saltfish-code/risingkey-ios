@@ -26,6 +26,8 @@ targets:
           bash Tests/BuildReportChecks.sh
           bash Tests/NativeConfigChecks.sh
           python3 Tests/LoginFlowChecks.py
+          xcrun --sdk macosx swiftc -parse-as-library ios-spike/CryptoUtils.swift Tests/PhoneEncodingChecks.swift -o "$TEMP_DIR/PhoneEncodingChecks"
+          "$TEMP_DIR/PhoneEncodingChecks"
           xcrun --sdk macosx swiftc -parse-as-library ios-spike/IccdFramer.swift ios-spike/IccdCommands.swift ios-spike/RKEFlow.swift Tests/RKEChecks.swift -o "$TEMP_DIR/RKEChecks"
           "$TEMP_DIR/RKEChecks"
           xcrun --sdk macosx swiftc -parse-as-library ios-spike/SecondaryKeyGuide.swift Tests/SecondaryKeyGuideChecks.swift -o "$TEMP_DIR/SecondaryKeyGuideChecks"
@@ -60,7 +62,7 @@ targets:
         CFBundleDisplayName: 无感验证
         CFBundleIdentifier: com.risingkey.presence
         CFBundleShortVersionString: "0.15"
-        CFBundleVersion: "21"
+        CFBundleVersion: "22"
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
         CFBundleURLTypes:
@@ -110,6 +112,6 @@ targets:
       properties:
         CFBundleDisplayName: 无感验证
         CFBundleShortVersionString: "0.15"
-        CFBundleVersion: "21"
+        CFBundleVersion: "22"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension

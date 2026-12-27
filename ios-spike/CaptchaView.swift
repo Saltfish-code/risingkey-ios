@@ -6,14 +6,18 @@ struct CaptchaSheet: View {
     @State private var attempt = UUID()
     @State private var notice = ""
     @State private var expired = false
+    @State private var ready = false
+    @State private var store = WKWebsiteDataStore.nonPersistent()
 
     var body: some View {
         let id = attempt
         VStack(spacing: 12) {
-            Text(notice.isEmpty ? "请在下方完成验证，通过后自动申请短信。" : notice)
+            if !ready && notice.isEmpty { ProgressView() }
+            Text(notice.isEmpty ? (ready ? "请完成下方验证，通过后自动申请短信。" : "正在加载安全验证…") : notice)
                 .font(.callout).multilineTextAlignment(.center)
                 .padding(.horizontal).accessibilityIdentifier("captchaStatus")
             Button("重新加载验证") {
+                ready = false
                 attempt = UUID()
                 notice = ""
                 expired = false
@@ -21,7 +25,11 @@ struct CaptchaSheet: View {
             if expired {
                 Spacer()
             } else {
-                CaptchaView(onValidate: { value in
+                CaptchaView(store: store, onReady: {
+                    guard id == attempt, !expired, model.showCaptcha else { return }
+                    ready = true
+                    notice = ""
+                }, onValidate: { value in
                     guard id == attempt, !expired, model.showCaptcha else { return }
                     model.sendCode(value)
                 }, onError: { message in
@@ -29,11 +37,17 @@ struct CaptchaSheet: View {
                     notice = message
                 })
                 .id(id)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .padding(.top)
         .task(id: id) {
-            do { try await Task.sleep(for: .seconds(90)) } catch { return }
+            do {
+                try await Task.sleep(for: .seconds(12))
+                guard !Task.isCancelled, id == attempt, model.showCaptcha else { return }
+                if !ready && notice.isEmpty { notice = "验证组件加载较慢。若下方仍为空白，请重新加载验证。" }
+                try await Task.sleep(for: .seconds(78))
+            } catch { return }
             guard !Task.isCancelled, id == attempt, model.showCaptcha else { return }
             expired = true
             notice = "验证已超时，未申请短信。请重新加载验证。"
@@ -42,6 +56,8 @@ struct CaptchaSheet: View {
 }
 
 struct CaptchaView: UIViewRepresentable {
+    let store: WKWebsiteDataStore
+    let onReady: () -> Void
     let onValidate: (String) -> Void
     let onError: (String) -> Void
 
@@ -49,15 +65,35 @@ struct CaptchaView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
+        config.websiteDataStore = store
         config.userContentController.add(context.coordinator, name: "captcha")
-        let view = WKWebView(frame: .zero, configuration: config)
+        let view = SizedWebView(frame: .zero, configuration: config)
         view.navigationDelegate = context.coordinator
-        view.loadHTMLString(Self.html, baseURL: URL(string: NativeConfig.capiBase))
+        view.scrollView.contentInsetAdjustmentBehavior = .never
         return view
     }
 
     func updateUIView(_ view: WKWebView, context: Context) {}
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: WKWebView, context: Context) -> CGSize? {
+        guard let width = proposal.width, let height = proposal.height else { return nil }
+        return CGSize(width: width, height: height)
+    }
+
+    // Wait for the sheet to lay out before the widget measures its container.
+    final class SizedWebView: WKWebView {
+        private var started = false
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard !started, window != nil, bounds.width > 0, bounds.height > 0 else { return }
+            started = true
+            loadHTMLString(CaptchaView.html, baseURL: URL(string: NativeConfig.capiBase))
+        }
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil { setNeedsLayout() }
+        }
+    }
 
     static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
         coordinator.finished = true
@@ -74,6 +110,7 @@ struct CaptchaView: UIViewRepresentable {
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
             guard !finished, message.frameInfo.isMainFrame else { return }
             guard let result = message.body as? [String: String] else { return loadFailed() }
+            if result["state"] == "ready" { parent.onReady(); return }
             // The widget can close before the verification result arrives.
             if let reason = result["error"] {
                 switch reason {
@@ -113,7 +150,7 @@ struct CaptchaView: UIViewRepresentable {
     private static let html = """
     <!doctype html>
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <div id="captcha" style="width:320px;margin:40px auto"></div>
+    <div id="captcha" style="width:100%;max-width:320px;margin:16px auto"></div>
     <script>
     function report(result) { window.webkit.messageHandlers.captcha.postMessage(result); }
     function initFailed() { report({error: "init"}); }
@@ -125,7 +162,7 @@ struct CaptchaView: UIViewRepresentable {
         try {
             initNECaptcha({
                 captchaId: "bac27f5655674a3ebf31d61ad02a2a3a",
-                element: "#captcha", mode: "embed", width: "320px",
+                element: "#captcha", mode: "embed", width: document.getElementById("captcha").clientWidth + "px",
                 onClose: function() { report({error: "cancel"}); },
                 onVerify: function(err, data) {
                     if (err) {
@@ -136,7 +173,7 @@ struct CaptchaView: UIViewRepresentable {
                         report({validate: data.validate.trim()});
                     }
                 }
-            }, function() {}, initFailed);
+            }, function() { report({state: "ready"}); }, initFailed);
         } catch (_) { initFailed(); }
     };
     document.head.appendChild(loader);

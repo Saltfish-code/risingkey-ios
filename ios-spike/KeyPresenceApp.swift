@@ -121,7 +121,7 @@ struct AdvancedView: View {
                 Text("验证码由本 App 申请，短信将发送至你的手机。").font(Design.caption).foregroundStyle(Design.secondaryText)
                 VStack(alignment: .leading, spacing: Design.small) {
                     Text("手机号").font(Design.headline).accessibilityHidden(true)
-                    SecureField("手机号", text: $model.phone)
+                    TextField("手机号", text: $model.phone)
                         .accessibilityLabel("手机号")
                         .controlSize(.large)
                         .textFieldStyle(.roundedBorder)
@@ -623,7 +623,7 @@ final class PresenceModel: ObservableObject {
         showCaptcha = false
         let session = api
         let mobile = phone
-        codeStatus = "正在发送验证码…"
+        codeStatus = "验证已通过，正在申请短信…"
         run {
             do {
                 let sender = RisingKeyAPI(deviceId: Self.deviceID())
@@ -636,9 +636,9 @@ final class PresenceModel: ObservableObject {
                 self.stage = .codeSent
                 self.codeStatus = "验证码已发送，请查收短信"
                 self.startCountdown()
-            } catch RisingKeyAPI.APIError.sms {
+            } catch RisingKeyAPI.APIError.sms(let reason) {
                 guard self.api === session else { return }
-                self.codeError("短信请求未发出，请检查手机号并重新完成滑块验证。")
+                self.codeError("短信请求未发出 · \(reason)。")
             } catch {
                 guard self.api === session else { return }
                 self.startCountdown()
