@@ -67,11 +67,34 @@ final class RisingKeyAPI {
         let ts = String(Int(Date().timeIntervalSince1970 * 1000))
         let nonce = ts + CryptoUtils.randomNonce(length: 20)
         let signText = [nonce, ts, method.uppercased(), path, NativeConfig.capiAppKey].joined(separator: "\n")
-        let sign = CryptoUtils.hmacSHA256(key: NativeConfig.capiHmacKey, message: signText).base64EncodedString()
-
         var req = URLRequest(url: url)
         req.httpMethod = method
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        applyCAPIHeaders(to: &req, ts: ts, nonce: nonce, method: method.uppercased(), path: path)
+
+        if let json = json {
+            req.httpBody = Data(json.utf8)
+        } else if !form.isEmpty {
+            let pairs = form.map { key, value in
+                let v = value.addingPercentEncoding(withAllowedCharacters: .alphanumerics
+                    .union(CharacterSet(charactersIn: "-_.~"))) ?? value
+                return "\(key)=\(v)"
+            }
+            req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            req.httpBody = pairs.joined(separator: "&").data(using: .utf8)
+        }
+
+        let (data, resp) = try await transport.data(for: req)
+        let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        let body = String(data: data, encoding: .utf8) ?? data.hex
+        return Response(status: status, body: body)
+    }
+
+    // MARK: - 公共 CAPI 请求头（reverse/o0/C0402b.java case 0）
+    private func applyCAPIHeaders(to req: inout URLRequest, ts: String, nonce: String,
+                                  method: String, path: String) {
+        let signText = [nonce, ts, method, path, NativeConfig.capiAppKey].joined(separator: "\n")
+        let sign = CryptoUtils.hmacSHA256(key: NativeConfig.capiHmacKey, message: signText).base64EncodedString()
         req.setValue(session.tspToken, forHTTPHeaderField: "x-token")
         req.setValue(ts, forHTTPHeaderField: "x-timestamp")
         req.setValue(nonce, forHTTPHeaderField: "x-nonce")
@@ -98,23 +121,6 @@ final class RisingKeyAPI {
         req.setValue("2.5.0", forHTTPHeaderField: "sdk-version-name")
         req.setValue("793", forHTTPHeaderField: "sdk-version-code")
         req.setValue(session.tenantCode, forHTTPHeaderField: "t-tenantcode")
-
-        if let json = json {
-            req.httpBody = Data(json.utf8)
-        } else if !form.isEmpty {
-            let pairs = form.map { key, value in
-                let v = value.addingPercentEncoding(withAllowedCharacters: .alphanumerics
-                    .union(CharacterSet(charactersIn: "-_.~"))) ?? value
-                return "\(key)=\(v)"
-            }
-            req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-            req.httpBody = pairs.joined(separator: "&").data(using: .utf8)
-        }
-
-        let (data, resp) = try await transport.data(for: req)
-        let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        let body = String(data: data, encoding: .utf8) ?? data.hex
-        return Response(status: status, body: body)
     }
 
     // MARK: - 登录（app-mp/uais/1.0/quickLoginByVcodeV3）
@@ -168,17 +174,9 @@ final class RisingKeyAPI {
         req.httpMethod = "POST"
         req.setValue(phone, forHTTPHeaderField: "watch-man-mobile")
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        // 该登录接口在 CAPI 上带同一套 x-sign 头
+        // reverse/o0/C0402b.java: the same interceptor headers apply to login endpoints.
         let nonce = ts + CryptoUtils.randomNonce(length: 20)
-        let signText = [nonce, ts, "POST", path, NativeConfig.capiAppKey].joined(separator: "\n")
-        req.setValue(ts, forHTTPHeaderField: "x-timestamp")
-        req.setValue(nonce, forHTTPHeaderField: "x-nonce")
-        req.setValue(NativeConfig.capiAppKey, forHTTPHeaderField: "x-appkey")
-        req.setValue(CryptoUtils.hmacSHA256(key: NativeConfig.capiHmacKey, message: signText).base64EncodedString(),
-                     forHTTPHeaderField: "x-sign")
-        req.setValue(path, forHTTPHeaderField: "path")
-        req.setValue(session.deviceId, forHTTPHeaderField: "t-deviceid")
-        req.setValue(session.tenantCode, forHTTPHeaderField: "t-tenantcode")
+        applyCAPIHeaders(to: &req, ts: ts, nonce: nonce, method: "POST", path: path)
 
         req.httpBody = try LoginForm.body(payload: payload, timestamp: ts)
 
