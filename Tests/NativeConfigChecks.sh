@@ -19,6 +19,7 @@ done
 # Exercise shared widget logic in the existing native pre-build check.
 test -s Shared/KeyPresenceAttributes.swift
 test -s Tests/PresenceDisplayChecks.swift
+python3 Tests/WidgetStateChecks.py
 if [[ $(uname -s) == Darwin ]]; then
   cat Shared/KeyPresenceAttributes.swift Tests/PresenceDisplayChecks.swift | xcrun --sdk macosx swift -
 fi

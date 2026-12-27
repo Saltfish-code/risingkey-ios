@@ -25,3 +25,28 @@ do {
     precondition(PresenceDisplay.phase(stale: false, start: start, now: end, status: "已中断") == .finished)
     precondition(PresenceDisplay.phase(stale: true, start: start, now: end) == .finished)
 }
+
+// A delayed update must preserve the original timer on every activity surface.
+do {
+    let start = Date(timeIntervalSince1970: 500)
+    let end = start.addingTimeInterval(45)
+    for offset: TimeInterval in [0, 20, 44, 45, 46] {
+        let now = start.addingTimeInterval(offset)
+        let expiry = PresenceDisplay.deadline(from: now, validFor: 100, guideStart: start)
+        precondition(expiry == end)
+        for stale in [false, true] {
+            for status in ["观察中", "已中断", "计时中断"] {
+                let expected: PresenceDisplay.Phase
+                if now >= end { expected = .finished }
+                else if stale { expected = .stale }
+                else if status != "观察中" { expected = .interrupted }
+                else { expected = .countdown(start...end) }
+                precondition(PresenceDisplay.phase(stale: stale, start: start, now: now,
+                                                   status: status) == expected)
+            }
+        }
+    }
+    let resumed = end.addingTimeInterval(1)
+    precondition(PresenceDisplay.phase(stale: false, start: nil, now: resumed) == .status)
+    precondition(PresenceDisplay.deadline(from: resumed, validFor: 100) == resumed.addingTimeInterval(100))
+}
