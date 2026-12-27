@@ -1287,10 +1287,15 @@ struct UnlockGuideView: View {
                 Divider()
                 step(3, "连接并完成蓝牙认证", ok: model.linkUp && model.authDone,
                      text: model.linkUp ? (model.authDone ? "本地认证响应已发送（车辆未确认）；可尝试上锁/解锁。" : "已连接，等待车端认证帧…") : "未连接：锁定车辆后点「连接 ICCE」。")
-                Button("连接 ICCE") { model.connectIccd() }
-                    .disabled(!model.running || model.linkUp || model.armed || model.probing)
+                HStack {
+                    Button("连接 ICCE") { model.connectIccd() }
+                        .disabled(!model.running || model.linkUp || model.armed || model.probing)
+                    if model.linkUp {
+                        Button("断开连接") { model.disconnect() }
+                    }
+                }
                 Divider()
-                step(4, "RKE 挑战 → 解锁 / 上锁", ok: false, text: "本地认证响应发出后再点「上锁」或「解锁」，观察车门。实体钥匙请放远或用屏蔽袋。")
+                step(4, "RKE 挑战 → 解锁 / 上锁", ok: false, text: "本地认证响应发出后再点「上锁」或「解锁」，观察车门。若日志提示需重新连接：点上方「断开连接」再点「连接 ICCE」。实体钥匙请放远或用屏蔽袋。")
                 HStack {
                     Button("RKE 挑战") { model.sendRkeChallenge() }
                     Button("解锁") { model.sendRKE(.unlock) }
