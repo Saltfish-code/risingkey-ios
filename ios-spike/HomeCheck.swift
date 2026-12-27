@@ -17,7 +17,9 @@ struct HomeCheck: View {
                 report = inspect()
                 showing = true
             } label: {
-                Text("检查本机与钥匙接入")
+                Label("检查本机与钥匙接入", systemImage: "checkmark.circle")
+                    .frame(maxWidth: .infinity, minHeight: Design.target, alignment: .leading)
+                    .contentShape(Rectangle())
             }.sheet(isPresented: $showing) {
                 NavigationStack {
                     List {

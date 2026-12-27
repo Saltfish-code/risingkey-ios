@@ -109,7 +109,7 @@ struct GarageRoot: View {
             .accessibilityAddTraits(tab == target ? .isSelected : [])
     }
 
-    var body: some View {
+    private var pages: some View {
         TabView(selection: $tab) {
             controls.toolbar(.hidden, for: .tabBar).tag(Tab.controls)
             information.toolbar(.hidden, for: .tabBar).tag(Tab.info)
@@ -121,6 +121,7 @@ struct GarageRoot: View {
                                 .frame(minHeight: Design.target)
                         }
                     }
+                    HomeCheck(owner: session.ownerAvailable, provider: session.providerInstalled)
                     AccountPanel(access: session.ownerAccess)
                     keySection
                     settingsSection
@@ -140,18 +141,24 @@ struct GarageRoot: View {
                             Text("请先在实测的蓝牙工具中取消准备并停止观察。")
                         } else if session.running { Text("请先在实测中停止观察。") }
                     }
-                    HomeCheck(owner: session.ownerAvailable, provider: session.providerInstalled)
                 }.scrollContentBackground(.hidden).background(Design.background)
                 .navigationTitle("我的")
                 .navigationDestination(isPresented: $field) { FieldHub(session: session) }
             }.toolbar(.hidden, for: .tabBar).tag(Tab.account)
         }
-        .safeAreaInset(edge: .bottom) {
+    }
+
+    var body: some View {
+        // Reserve the dock's actual height outside TabView, including pushed lists.
+        VStack(spacing: 0) {
+            pages.frame(maxWidth: .infinity, maxHeight: .infinity)
             HStack(spacing: 0) {
                 item(.controls, "车控", "car.side")
                 item(.info, "信息", "gauge.medium")
                 item(.account, "我的", "person")
-            }.padding(.vertical, Design.small).background(Design.background)
+            }.padding(.vertical, Design.small)
+                .fixedSize(horizontal: false, vertical: true)
+                .background(Design.background)
         }
         .safeAreaInset(edge: .top) {
             if phase == .active, let id = session.watch?.reminder {
