@@ -247,7 +247,7 @@ struct CaptchaView: UIViewRepresentable {
             loadFailed()
         }
 
-        private func loadFailed() {
+        func loadFailed() {
             guard !finished else { return }
             finished = true
             parent.onError("验证网页加载失败，未申请短信。请检查网络后重新加载。")
