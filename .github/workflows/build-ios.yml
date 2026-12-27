@@ -49,7 +49,9 @@ jobs:
           python3 Scripts/GenerateNativeConfig.py
 
       - name: Generate Xcode project
-        run: xcodegen generate
+        run: |
+          sed -i '' "s/RKShortCommit: \"dev\"/RKShortCommit: \"${GITHUB_SHA:0:7}\"/" project.yml
+          xcodegen generate
 
       - name: Build unsigned IPA for iPhone
         id: build
