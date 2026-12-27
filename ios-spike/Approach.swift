@@ -18,6 +18,11 @@ struct SignalBand: Codable, Equatable {
         self.init(nearMedian: near, middleMedian: middle)
     }
 
+    init(replaying reference: SignalBand, offset: Double) {
+        enter = reference.enter + offset
+        leave = reference.leave + offset
+    }
+
     var summary: String {
         String(format: "靠近 ≥ %.1f · 远离 ≤ %.1f dBm", enter, leave)
     }

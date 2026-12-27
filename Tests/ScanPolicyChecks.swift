@@ -285,6 +285,14 @@ do {
     precondition(test.liveSummary(sample).contains("临近切换"))
     precondition(test.verdict(sample).contains("+145s 模拟解锁候选"))
     precondition(!test.verdict(sample).contains("模拟落锁候选"))
+    let variants = test.thresholdComparison(sample).components(separatedBy: "\n")
+    precondition(variants.count == 2 && variants.allSatisfy { $0.contains("+131s 中断后重置方向") })
+    precondition(variants[0].contains("-3 dB") && variants[0].contains("+145s 模拟解锁候选"))
+    precondition(variants[1].contains("+3 dB") && variants[1].contains("未触发模拟"))
+    var incomplete = sample
+    incomplete.interrupted = true
+    precondition(test.thresholdComparison(incomplete).isEmpty)
+    precondition(test.live.events.count == 1)
     precondition(test.report(sample).contains("未核实"))
     test.doors = .touch
     precondition(test.report(sample).contains("另一车库 · 口袋"))

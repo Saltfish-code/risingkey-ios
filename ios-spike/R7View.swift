@@ -168,7 +168,7 @@ struct R7View: View {
                 Text("事后回放 · " + road.verdict(row)).font(Design.caption).foregroundStyle(Design.secondaryText)
                 if !road.decisions.isEmpty { Text(road.decisions.joined(separator: "，")).font(Design.caption).foregroundStyle(Design.secondaryText) }
                 Text(road.steps).font(Design.caption).foregroundStyle(Design.secondaryText)
-                DisclosureGroup("时间线详情") { Text(road.report(row)).font(Design.caption).foregroundStyle(Design.secondaryText) }
+                DisclosureGroup("时间线与阈值回放详情") { Text(road.report(row)).font(Design.caption).foregroundStyle(Design.secondaryText) }
             }
             if session.visit.rows.contains(where: { $0.road == nil }) { Text(session.visit.comparison) }
             ForEach(KeyMode.allCases, id: \.self) { mode in

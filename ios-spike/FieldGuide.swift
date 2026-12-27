@@ -36,6 +36,19 @@ struct FieldGuide {
     private(set) var issue: String?
     private(set) var reports: [String] = []
     private var secondCarry = false
+    private var handMedian: Double?
+    private var pocketMedian: Double?
+    var nextCarry: String { pocket ? "手持" : "口袋" }
+
+    var calibration: String? {
+        if let handMedian, let pocketMedian {
+            return String(format: "原位中位数 · 手持 %.1f dBm · 口袋 %.1f dBm · 口袋相对手持 %+.1f dB",
+                          handMedian, pocketMedian, pocketMedian - handMedian)
+        }
+        guard let value = pocket ? pocketMedian : handMedian else { return nil }
+        return carry + String(format: "原位中位数 %.1f dBm", value)
+    }
+
     var number: Int { Leg.allCases.firstIndex(of: leg)! + 1 + (secondCarry ? 4 : 0) }
     var carry: String { pocket ? "口袋" : "手持" }
     var export: String {
@@ -87,7 +100,10 @@ struct FieldGuide {
         if row.interrupted || row.truncated || row.trial != (leg == .near ? Trial.near : Trial.screen) {
             issue = "采集不完整。打开蓝牙并保持本页，重试本步。"
         } else if leg == .near {
-            if !row.usable || signal?.median == nil { issue = "信号不足。确认目标，在同一门旁亮屏重试。" }
+            if !row.usable || signal?.median == nil {
+                issue = pocket ? "口袋标定不足。确认目标，重试时保持亮屏，在同一口袋静止 20 秒，至少需要 5 个有效秒格。"
+                               : "信号不足。确认目标，在同一门旁亮屏重试。"
+            }
         } else if background == nil || row.secondsBefore < 6 {
             issue = "锁前检查不足。重试本步，亮屏等 6 秒，看到提示再锁屏。"
         } else if returned == nil || row.wallSeconds < 45 || row.wallSeconds > Capture.lockLimit {
@@ -104,6 +120,11 @@ struct FieldGuide {
         if leg != .near { lines.append(FieldReport.diagnostic(row)) }
         lines.append("逐秒 dBm " + row.series(target))
         lines.append(FieldReport.interpret(row, target: target))
+        if leg == .near {
+            let value = issue == nil ? signal?.median : nil
+            if pocket { pocketMedian = value } else { handMedian = value }
+            if let calibration { lines.append(calibration) }
+        }
         if let issue { lines.append(issue) }
         reports.append(lines.joined(separator: "\n"))
         appendMark()

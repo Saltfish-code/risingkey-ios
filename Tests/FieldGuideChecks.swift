@@ -28,14 +28,19 @@ do {
         precondition(guide.number == step && guide.pocket == (step > 4))
         guide.start(zero)
         if guide.leg == .near {
-            guide.finish(nearRow, target: target, environment: "地库")
+            var calibrationRow = nearRow
+            if guide.pocket {
+                for second in 0..<5 { calibrationRow.buckets[target]?.samples[second] = -69 }
+            }
+            guide.finish(calibrationRow, target: target, environment: "地库")
             precondition(guide.reports.last == """
             #\(step) 地库 · \(guide.carry) · 原位标定 · 状态不明
             开始 1970-01-01T00:00:00Z
             时长 20s · 回调 5 · 目标 5
-            逐秒 dBm -61,-61,-61,-61,-61,–,–,–,–,–,–,–,–,–,–,–,–,–,–,–
+            逐秒 dBm \(step == 1 ? "-61,-61,-61,-61,-61" : "-69,-69,-69,-69,-69"),–,–,–,–,–,–,–,–,–,–,–,–,–,–,–
             观察：目标回调 5 次，有效信号 5 个秒格
             原因未定：单轮无法判断车辆是否停播、系统是否限制回调或官方钥匙是否干扰。请在相同条件下复测。
+            \(step == 1 ? "手持原位中位数 -61.0 dBm" : "原位中位数 · 手持 -61.0 dBm · 口袋 -69.0 dBm · 口袋相对手持 -8.0 dB")
             """)
         } else {
             guide.mark(zero)
@@ -73,6 +78,14 @@ do {
     precondition(partial.contains("采集不完整") && partial.contains("有效信号 0 个秒格"))
     var retry = FieldGuide()
     retry.choose(pocket: true)
+    retry.start(zero)
+    retry.finish(nearRow, target: target, environment: "地库")
+    precondition(retry.calibration == "口袋原位中位数 -61.0 dBm" && retry.nextCarry == "手持")
+    retry.retry()
+    retry.start(zero)
+    retry.finish(nearRow, target: nil, environment: "地库")
+    precondition(retry.calibration == nil && !retry.canAdvance && retry.issue?.contains("口袋") == true)
+    retry.retry()
     retry.start(zero)
     retry.finish(nearRow, target: target, environment: "地库")
     retry.advance()

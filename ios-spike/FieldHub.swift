@@ -61,6 +61,7 @@ private struct GuidedRound: View {
                     if !confirmed { setup }
                     else if guide.stage == .done {
                         Label("两轮记录已整理", systemImage: "doc.text").font(Design.title).accessibilityAddTraits(.isHeader)
+                        if let calibration = guide.calibration { Text(calibration).panel() }
                         Text("请用官方方式确认车锁，再分享记录。本次仅观察蓝牙，不能确认车锁动作。")
                     } else {
                         Text("第 \(guide.number) / 8 步 · \(guide.carry)").font(Design.headline)
@@ -161,9 +162,12 @@ private struct GuidedRound: View {
     }
 
     @ViewBuilder private var ready: some View {
+        if guide.number == 5 {
+            Text("第二轮改为" + guide.carry + "。回到第一轮的站位，保持朝向和官方钥匙状态一致。")
+        }
         Text(guide.leg.instruction).font(Design.title).panel()
         if guide.pocket {
-            Text(guide.leg == .near ? "点开始后放入同一口袋，不锁屏。约 20 秒后取出查看。" : "锁屏后放入同一口袋，到时间再取出。")
+            Text(guide.leg == .near ? "点开始后立即放入口袋，不锁屏。静止 20 秒后再取出，后续各步使用同一侧口袋，手机朝向不变。" : "锁屏后放入同一口袋，到时间再取出。")
         } else { Text("全程自然手持，保持手机朝向一致。") }
         if guide.leg != .near { Text("亮屏等 6 秒，看到提示再锁屏。若无倒计时，约等一分钟再回来。返回后保持亮屏 6 秒。") }
         if failure || !session.ready { Text("未开始。请开启蓝牙、回到前台后点下方重试。") }
@@ -212,12 +216,16 @@ private struct GuidedRound: View {
         markButton
         if let issue = guide.issue { Text(issue).font(Design.title).panel() }
         else {
+            if guide.leg == .near, let calibration = guide.calibration {
+                Text(calibration).font(Design.headline)
+                Text("仅供比较，不会自动调整阈值。若站位或携带方式有变，请重试本步。")
+            }
             Text(missing ? "目标读数不足或有空窗。记录已保留，可核对蓝牙后重试，也可继续对照。" : "本步数据已记录，车锁状态待验证。").panel()
             if !guide.canAdvance {
                 Text("若已到位，请点上方按钮记录时间。若未到位，请重试本步。").font(Design.headline)
             }
             if guide.canAdvance {
-                Button(guide.number == 8 ? "整理两轮记录" : guide.number == 4 ? "换携带方式，开始下一轮" : "下一步") {
+                Button(guide.number == 8 ? "整理两轮记录" : guide.number == 4 ? "改为" + guide.nextCarry + "，开始第二轮" : "下一步") {
                     guide.advance()
                 }.primaryAction()
             }

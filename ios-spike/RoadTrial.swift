@@ -56,6 +56,10 @@ struct RoadTrial {
         guard let samples = row.buckets[target]?.samples, !samples.isEmpty else {
             return row.total == 0 ? "扫描范围内未收到广播" : "未收到目标有效信号"
         }
+        return replay(samples, duration: row.seconds, using: band)
+    }
+
+    private func replay(_ samples: [Int: Int], duration: Int, using band: SignalBand) -> String {
         var detector = Approach()
         var events: [String] = []
         var prior: Int?
@@ -77,8 +81,19 @@ struct RoadTrial {
         }
         if !moved { events.append("未触发模拟：未连续确认远近转换") }
         if gap && !moved { events.append("目标间隔达 15 秒，已重置方向") }
-        if let prior, row.seconds - prior >= 15 { events.append("末段失联，当前方向未知") }
+        if let prior, duration - prior >= 15 { events.append("末段失联，当前方向未知") }
         return events.joined(separator: "，")
+    }
+
+    func thresholdComparison(_ row: Capture) -> String {
+        guard !row.interrupted, !row.truncated, row.seconds >= 30,
+              let samples = row.buckets[target]?.samples, !samples.isEmpty else { return "" }
+        return [-3, 3].map { offset in
+            let shifted = SignalBand(replaying: band, offset: Double(offset))
+            let delta = String(format: "%+d", offset)
+            return "仅回放 · 双阈值 \(delta) dB · " + shifted.summary + " · " +
+                replay(samples, duration: row.seconds, using: shifted)
+        }.joined(separator: "\n")
     }
 
     func report(_ row: Capture) -> String {
@@ -92,6 +107,7 @@ struct RoadTrial {
                 "目标 dBm（后台起算）" + trace.joined(separator: "，"),
                 "系统按服务查询同标识（未见不代表断开）" + (system.isEmpty ? "未查询" : system.joined(separator: "，")),
                 steps, motion, liveSummary(row), decisions.joined(separator: "，"), "事后回放 · " + verdict(row),
+                thresholdComparison(row),
                 "仅模拟。未读取官方认证或车锁状态，未发车控请求。"]
             .filter { !$0.isEmpty }.joined(separator: "\n")
     }
