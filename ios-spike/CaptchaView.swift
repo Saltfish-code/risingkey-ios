@@ -6,7 +6,7 @@ struct CaptchaDiagnostic: View {
     @State private var attempt = UUID()
     @State private var events = [String]()
     @State private var stopped = false
-    @State private var store = WKWebsiteDataStore.nonPersistent()
+    @State private var store = WKWebsiteDataStore.default()
 
     var body: some View {
         let id = attempt
@@ -65,7 +65,7 @@ struct CaptchaSheet: View {
     @State private var notice = ""
     @State private var expired = false
     @State private var ready = false
-    @State private var store = WKWebsiteDataStore.nonPersistent()
+    @State private var store = WKWebsiteDataStore.default()
 
     var body: some View {
         let id = attempt
