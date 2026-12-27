@@ -12,7 +12,7 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
 
     static let serviceUUID = CBUUID(string: "0000FFE0-0000-1000-8000-00805F9B34FB")
     static let writeUUID = CBUUID(string: "0000FFFD-0000-1000-8000-00805f9b34fb")
-    static let notifyUUID = CBUUID(string: "0000fffe-0000-1000-8000-00805f9b34fb")
+    static let notifyUUID = CBUUID(string: "0000ffe1-0000-1000-8000-00805f9b34fb")
 
 
     weak var keyProvider: IccdSessionKeyProvider?
@@ -27,6 +27,7 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     private var notifyChar: CBCharacteristic?
     private var reassembly = Data()
     private var expectedSeq = 1
+    private var subscribing = false
 
     enum Link: String {
         case starting = "准备中", scanning = "扫描中", connecting = "连接中"
@@ -114,6 +115,7 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         writeChar = nil
         notifyChar = nil
         ready = false
+        subscribing = false
         reassembly.removeAll()
         expectedSeq = 1
     }
@@ -188,33 +190,36 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         guard self.peripheral === peripheral else { return }
-        guard error == nil, let service = peripheral.services?.first(where: { $0.uuid == Self.serviceUUID }) else {
-            let seen = (peripheral.services ?? []).map { $0.uuid.uuidString }.joined(separator: ",")
-            onLog("服务列表: \(seen.isEmpty ? "无" : seen)")
+        let services = peripheral.services ?? []
+        onLog("发现服务 " + services.map { $0.uuid.uuidString }.joined(separator: ","))
+        guard error == nil, !services.isEmpty else {
             return fail("未发现目标服务或服务发现失败")
         }
-        peripheral.discoverCharacteristics(nil, for: service)
+        // Official DigitalKeyService scans every service: write=FFFD, notify=FFE1, read=FFFE.
+        for s in services { peripheral.discoverCharacteristics(nil, for: s) }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
         guard self.peripheral === peripheral else { return }
         let chars = service.characteristics ?? []
         let desc = chars.map { "\($0.uuid.uuidString)=\($0.properties.rawValue)" }.joined(separator: " ")
-        onLog("发现特征 \(desc.isEmpty ? "无" : desc)" + (error != nil ? " 错误码 \((error as NSError?)?.code ?? -1)" : ""))
-        guard error == nil, !chars.isEmpty else {
-            return fail("未找到所需特征或不支持通知")
+        onLog("特征 \(service.uuid.uuidString): \(desc.isEmpty ? "无" : desc)")
+        guard error == nil else { return }
+        if writeChar == nil, let w = chars.first(where: { $0.uuid == Self.writeUUID }) { writeChar = w }
+        if notifyChar == nil,
+           let n = chars.first(where: { $0.uuid == Self.notifyUUID })
+            ?? chars.first(where: { $0.properties.contains(.notify) || $0.properties.contains(.indicate) }) {
+            notifyChar = n
         }
-        let notify = chars.first(where: { $0.uuid == Self.notifyUUID })
-            ?? chars.first(where: { $0.properties.contains(.notify) || $0.properties.contains(.indicate) })
-        let write = chars.first(where: { $0.uuid == Self.writeUUID })
-            ?? chars.first(where: { $0 !== notify && ($0.properties.contains(.write) || $0.properties.contains(.writeWithoutResponse)) })
-        guard let write, let notify,
-              notify.properties.contains(.notify) || notify.properties.contains(.indicate) else {
-            return fail("未找到所需特征或不支持通知")
+        guard let notify = notifyChar else { return }
+        guard writeChar != nil else {
+            // 已找到通知特征但还没看到写特征：等其它服务的回调；若最终缺失由超时兜底。
+            return
         }
-        writeChar = write
-        notifyChar = notify
-        peripheral.setNotifyValue(true, for: notify)
+        if !subscribing {
+            subscribing = true
+            peripheral.setNotifyValue(true, for: notify)
+        }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
