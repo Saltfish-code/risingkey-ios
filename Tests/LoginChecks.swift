@@ -200,3 +200,36 @@ do {
     precondition(gate.state == .invalid && gate.begin(uptime: 201) == nil)
     print("Provisioning gate offline checks passed")
 }
+
+do {
+    var checks = 0
+    func check(_ condition: Bool, line: UInt = #line) {
+        precondition(condition, "Login policy regression", line: line)
+        checks += 1
+    }
+    let identity = LoginIdentity(phone: "a", vin: "ABC", device: "d")
+    check(!identity.requiresLogout(comparedTo: identity))
+    check(!LoginIdentity(phone: "a", vin: " abc ", device: "d").requiresLogout(comparedTo: identity))
+    for changed in [
+        LoginIdentity(phone: "b", vin: "ABC", device: "d"),
+        LoginIdentity(phone: "a", vin: "XYZ", device: "d"),
+        LoginIdentity(phone: "a", vin: "ABC", device: "e")
+    ] {
+        check(changed.requiresLogout(comparedTo: identity))
+    }
+
+    let expectations: [(LoginStep, String, String)] = [
+        (.slider, "重新验证", "未发送短信"),
+        (.send, "先查收", "勿连续发送"),
+        (.login, "重新输入", "过期后重新获取"),
+        (.swap, "重试凭证交换", "无需重发短信"),
+        (.queryKey, "核对车辆", "只读查询"),
+        (.downloadKey, "核实钥匙状态", "请勿重复下载")
+    ]
+    check(expectations.count == LoginStep.allCases.count)
+    for (step, next, safety) in expectations {
+        check(step.guidance.contains(next))
+        check(step.guidance.contains(safety))
+    }
+    print("Login identity and guidance: \(checks) assertions")
+}

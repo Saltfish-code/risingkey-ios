@@ -171,6 +171,52 @@ struct RemoteChecks {
         check(gate.begin(lock, trigger: .manual, occupied: false, now: 30) == .blocked)
         check(gate.begin(next, trigger: .manual, occupied: false, now: 30) == .awaitingFeedback)
         check(gate.feedback(lock, at: 31, now: 31) == .needsReview)
+        // Only a successful begin represents a send. Polls and feedback never
+        // create an intent, even well beyond the feedback and cooldown windows.
+        let baseline = count
+        for scenario in ["mismatch", "timeout", "duplicate", "unknown", "cooldown", "stale"] {
+            var subject = RemoteGate()
+            var sends = 0
+            func attempt(_ request: RemoteGate.Request, occupied: Bool?, now: Double) -> RemoteGate.Decision {
+                let decision = subject.begin(request, trigger: .confirmedDeparture, occupied: occupied, now: now)
+                if decision == .awaitingFeedback { sends += 1 }
+                return decision
+            }
+            let uncertain = ["mismatch", "timeout", "stale"].contains(scenario)
+            if scenario == "unknown" {
+                check(attempt(lock, occupied: nil, now: 5) == .blocked)
+            } else {
+                check(attempt(lock, occupied: false, now: 5) == .awaitingFeedback)
+                switch scenario {
+                case "mismatch":
+                    check(subject.feedback(retry, at: 6, now: 7) == .needsReview)
+                case "timeout":
+                    check(subject.checkTimeout(now: 16) == .needsReview)
+                case "stale":
+                    check(subject.feedback(lock, at: 4, now: 7) == .needsReview)
+                case "duplicate":
+                    check(attempt(lock, occupied: false, now: 6) == .busy)
+                    check(subject.feedback(lock, at: 7, now: 8) == .matched)
+                case "cooldown":
+                    check(subject.feedback(lock, at: 6, now: 7) == .matched)
+                    check(attempt(retry, occupied: false, now: 34) == .cooldown)
+                default: preconditionFailure()
+                }
+            }
+            let expected: RemoteGate.Decision = uncertain ? .needsReview : .idle
+            for now in [35.0, 120, 3600] {
+                check(subject.checkTimeout(now: now) == expected)
+                check(subject.feedback(lock, at: 6, now: now) == expected)
+                if uncertain {
+                    check(attempt(retry, occupied: false, now: now) == .needsReview)
+                }
+            }
+            subject.acknowledgeReview()
+            check(subject.checkTimeout(now: 3601) == .idle)
+            check(attempt(lock, occupied: scenario == "unknown" ? nil : false, now: 3602) == .blocked)
+            check(sends == (scenario == "unknown" ? 0 : 1))
+        }
+        print("Offline counterexamples: \(count - baseline) assertions")
         print("远程车控通过 \(count) 项检查")
     }
 }

@@ -159,3 +159,38 @@ protocol ProvisioningKeychain {
     func handle(for scope: ProvisioningScope) throws -> SDKHandle
     func removeLocalMaterial(for scope: ProvisioningScope) throws
 }
+
+enum LoginStep: String, CaseIterable {
+    case slider = "滑块验证"
+    case send = "短信发送"
+    case login = "短信登录"
+    case swap = "凭证交换"
+    case queryKey = "钥匙查询"
+    case downloadKey = "钥匙下载"
+
+    // Only fixed copy reaches the UI. Never include a response body or SDK error.
+    var guidance: String {
+        switch self {
+        case .slider: return "滑块验证未完成，未发送短信。可点「获取验证码」重新验证。"
+        case .send: return "短信发送未确认。请先查收，勿连续发送。若无法登录，倒计时结束后再重新验证。"
+        case .login: return "短信登录失败。请核对并重新输入有效验证码，过期后重新获取。"
+        case .swap: return "凭证交换失败。可手动重试凭证交换，无需重发短信。"
+        case .queryKey: return "钥匙查询失败。请核对车辆和授权，可手动重试只读查询。"
+        case .downloadKey: return "钥匙下载结果未确认，未确认车辆连接。请勿重复下载，先在官方应用核实钥匙状态，再重新查询。"
+        }
+    }
+}
+
+struct LoginIdentity: Equatable {
+    let phone: String
+    let vin: String
+    let device: String
+
+    init(phone: String, vin: String, device: String) {
+        self.phone = phone
+        self.vin = vin.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        self.device = device
+    }
+
+    func requiresLogout(comparedTo previous: Self) -> Bool { self != previous }
+}

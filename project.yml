@@ -25,6 +25,7 @@ targets:
           export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
           bash Tests/BuildReportChecks.sh
           bash Tests/NativeConfigChecks.sh
+          python3 Tests/LoginFlowChecks.py
           xcrun --sdk macosx swiftc -parse-as-library ios-spike/IccdFramer.swift ios-spike/IccdCommands.swift ios-spike/RKEFlow.swift Tests/RKEChecks.swift -o "$TEMP_DIR/RKEChecks"
           "$TEMP_DIR/RKEChecks"
           xcrun --sdk macosx swiftc -parse-as-library ios-spike/SecondaryKeyGuide.swift Tests/SecondaryKeyGuideChecks.swift -o "$TEMP_DIR/SecondaryKeyGuideChecks"

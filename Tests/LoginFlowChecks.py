@@ -35,7 +35,7 @@ class LoginFlowChecks(unittest.TestCase):
         self.assertFalse(re.search(r"UserDefaults.*(?:session|token|vcode|validate)", SOURCE, re.I))
 
     def test_login_logs(self):
-        flow = " ".join(method(name) for name in ("sendCode", "login", "exchange"))
+        flow = " ".join(method(name) for name in ("sendCode", "login", "exchange", "queryKey", "downloadKey"))
         self.assertFalse(re.search(r"\b(?:print|debugPrint|NSLog|os_log|dump)\(", API + flow))
         for argument in flow.split("append(")[1:]:
             if argument.startswith("codeStatus)"):
@@ -78,6 +78,24 @@ class LoginFlowChecks(unittest.TestCase):
         self.ordered("acceptsSession", "if stage.sessionExpired(status: response.status) { clearLogin()",
                      "return false", "if response.status == 403", "return false", "return true")
         self.assertEqual(method("acceptsSession").count("clearLogin()"), 1)
+
+    def test_identity_invalidation(self):
+        self.assertIn("didSet { invalidateIdentity(previousPhone: oldValue, previousVIN: vin)", SOURCE)
+        self.assertIn("didSet { invalidateIdentity(previousPhone: phone, previousVIN: oldValue)", SOURCE)
+        self.ordered("invalidateIdentity", "device: api.session.deviceId", "identity.requiresLogout", "clearLogin()")
+        self.ordered("run", "invalidateIdentity(", "guard session === api", "try await work()")
+        self.ordered("sendCode", "try await sender.sendVCode", "guard self.api === session", "self.stage = .codeSent")
+
+    def test_step_failures(self):
+        self.assertIn("model.codeError(LoginStep.slider.guidance)", SOURCE)
+        self.ordered("unconfirmedSend", "startCountdown()", "codeError(LoginStep.send.guidance)")
+        self.ordered("run", "try await work()", "guard session === api", "activeStep.guidance")
+        for name, step in [("login", "login"), ("exchange", "swap"),
+                           ("queryKey", "queryKey"), ("downloadKey", "downloadKey")]:
+            self.ordered(name, "activeStep = ." + step, "try await api.", "guard session === api",
+                         "LoginStep." + step + ".guidance")
+        self.ordered("downloadKey", "clearKey()", "try await api.downloadKey", "guard let key",
+                     "api.session.keyId = id", "handshake = IccdHandshake")
 
     def test_cleanup(self):
         self.ordered("clearLogin", "countdown?.cancel()", "countdown = nil", "secondsLeft = 0",
