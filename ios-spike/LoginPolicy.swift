@@ -1,14 +1,46 @@
 import Foundation
 import CoreFoundation
 
-// Public widget identifier. Both halves of a single user-initiated attempt use the same value.
+// The public widget ID configures the page. Keep validation values transient.
 enum SMSVerification {
     static let widgetID = "bac27f5655674a3ebf31d61ad02a2a3a"
 
-    // reverse/o0/llI0.java passes captchaId = null to CapiGetVCodePayload;
-    // widgetID is used by the Yidun WebView only, not by graphicVerificationV2.
+    // The Kotlin constructor uses a default argument mask. Omit the optional
+    // field here; the reference call alone does not prove its wire representation.
     static func payload(encryptedMobile: String, validation: String) -> [String: String] {
         ["mobilePhone": encryptedMobile, "NECaptchaValidate": validation]
+    }
+}
+
+// One user action owns one result. A late callback must not consume a newer attempt.
+struct VerificationAttempt {
+    private(set) var id: UUID?
+
+    mutating func begin() {
+        id = UUID()
+    }
+
+    mutating func cancel() {
+        id = nil
+    }
+
+    mutating func consume(_ candidate: UUID) -> Bool {
+        guard id == candidate else { return false }
+        id = nil
+        return true
+    }
+}
+
+enum LoginForm {
+    static func body(payload: [String: Any], timestamp: String) throws -> Data {
+        let json = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys, .withoutEscapingSlashes])
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
+        guard let text = String(data: json, encoding: .utf8),
+              let value = text.addingPercentEncoding(withAllowedCharacters: allowed),
+              !timestamp.isEmpty, timestamp.utf8.allSatisfy({ (48...57).contains($0) }) else {
+            throw URLError(.badURL)
+        }
+        return Data("data=\(value)&brandCode=4&timestamp=\(timestamp)".utf8)
     }
 }
 
@@ -139,7 +171,7 @@ struct LoginReply {
             ("客户端版本", ["版本","升级","version"]),
             ("账号状态", ["账号","帐号","账户","注册","冻结"]),
             ("设备状态", ["设备","device"]),
-            ("安全校验", ["安全","风险","风控","risk","校验失败"]),
+            ("安全校验", ["安全","风险","风控","risk"]),
             ("服务暂不可用", ["不可用","维护","停止服务","unavailable"]),
             ("系统繁忙", ["繁忙","稍后再试","系统异常"])
         ]
@@ -147,7 +179,9 @@ struct LoginReply {
         let hint = groups.first { group in group.1.contains { combined.contains($0) } }?.0
         let codeText = safeCode.map { "错误码 " + $0 } ?? "无可显示错误码"
         let hasMessage = messages.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        let reason = hint.map { "提示涉及" + $0 } ?? (hasMessage ? "原因未识别（有文字提示）" : "原因未识别（未找到文字提示）")
+        let generic = messages.contains { $0.trimmingCharacters(in: .whitespacesAndNewlines) == "校验失败" }
+        let fallback = generic ? "校验失败（服务端未说明哪一项）" : (hasMessage ? "原因未识别（有文字提示）" : "原因未识别（未找到文字提示）")
+        let reason = hint.map { "提示涉及" + $0 } ?? fallback
         return "业务错误 · \(codeText) · " + reason
     }
     static func smsOutcome(status: Int, body: String) -> String {

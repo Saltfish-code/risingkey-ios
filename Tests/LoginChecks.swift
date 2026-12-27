@@ -270,7 +270,7 @@ do {
     let payload = SMSVerification.payload(encryptedMobile: "test+/=", validation: "fixture")
     let encoded = try JSONSerialization.data(withJSONObject: payload)
     let parsed = try JSONSerialization.jsonObject(with: encoded) as? [String: String]
-    // reverse/o0/llI0.java passes captchaId = null to CapiGetVCodePayload; widgetID is for the WebView only.
+    // This build omits the optional field; the reference constructor uses a default argument.
     precondition(parsed == ["mobilePhone":"test+/=", "NECaptchaValidate":"fixture"])
     precondition(SMSVerification.widgetID.count == 32)
     // Fictional responses with the same code: never infer its meaning from the number alone.
@@ -289,3 +289,30 @@ do {
 precondition(LoginReply.localSMSExplanation(#"{"err_resp":{"msg":"服务暂不可用"}}"#) == "服务暂不可用")
 precondition(LoginReply.localSMSExplanation(#"{"err_resp":{"msg":"号码12345678901"}}"#) == nil)
 precondition(LoginReply.localSMSExplanation(#"{"msg":"token=abc"}"#) == nil)
+
+do {
+    var gate = VerificationAttempt()
+    gate.begin()
+    let original = gate.id!
+    gate.cancel()
+    precondition(!gate.consume(original))
+    gate.begin()
+    let current = gate.id!
+    precondition(!gate.consume(original) && gate.id == current)
+    precondition(gate.consume(current))
+    precondition(!gate.consume(current) && gate.id == nil)
+    let fixture = SMSVerification.payload(encryptedMobile: "test%2B%2F%3D", validation: "demo+/=&% 例")
+    let data = try LoginForm.body(payload: fixture, timestamp: "123")
+    let raw = String(decoding: data, as: UTF8.self)
+    let pairs = raw.components(separatedBy: "&")
+    precondition(pairs.count == 3 && pairs[1] == "brandCode=4" && pairs[2] == "timestamp=123")
+    precondition(pairs[0].hasPrefix("data=") && !raw.contains("+") && !raw.contains(" "))
+    guard let decoded = String(pairs[0].dropFirst(5)).removingPercentEncoding else { fatalError("Malformed form") }
+    let object = try JSONSerialization.jsonObject(with: Data(decoded.utf8)) as? [String: String]
+    precondition(object == fixture)
+    let invalid = try? LoginForm.body(payload: fixture, timestamp: "1&extra=2")
+    precondition(invalid == nil)
+    let result = LoginReply.smsOutcome(status: 200, body: #"{"err_resp":{"code":22002,"msg":"校验失败"}}"#)
+    precondition(result.contains("未说明哪一项") && !result.contains("安全校验"))
+    print("Form round trip and stale callback checks passed")
+}

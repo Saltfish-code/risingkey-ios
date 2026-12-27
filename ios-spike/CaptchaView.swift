@@ -60,6 +60,7 @@ struct CaptchaDiagnostic: View {
 
 struct CaptchaSheet: View {
     @ObservedObject var model: PresenceModel
+    let requestID: UUID
     @State private var attempt = UUID()
     @State private var notice = ""
     @State private var expired = false
@@ -84,19 +85,19 @@ struct CaptchaSheet: View {
                 Spacer()
             } else {
                 CaptchaView(store: store, onReady: {
-                    guard id == attempt, !expired, model.showCaptcha else { return }
+                    guard id == attempt, !expired, model.showCaptcha, model.verification.id == requestID else { return }
                     model.recordLogin("易盾组件已初始化")
                     ready = true
                     notice = ""
                 }, onValidate: { value in
-                    guard id == attempt, !expired, model.showCaptcha else { return }
-                    model.sendCode(value)
+                    guard id == attempt, !expired, model.showCaptcha, model.verification.id == requestID else { return }
+                    model.sendCode(value, requestID: requestID)
                 }, onError: { message in
-                    guard id == attempt, !expired, model.showCaptcha else { return }
+                    guard id == attempt, !expired, model.showCaptcha, model.verification.id == requestID else { return }
                     model.recordLogin(message)
                     notice = message
                 }, progress: { step in
-                    guard id == attempt, !expired, model.showCaptcha else { return }
+                    guard id == attempt, !expired, model.showCaptcha, model.verification.id == requestID else { return }
                     model.recordLogin(step)
                 })
                 .id(id)
@@ -107,11 +108,11 @@ struct CaptchaSheet: View {
         .task(id: id) {
             do {
                 try await Task.sleep(for: .seconds(12))
-                guard !Task.isCancelled, id == attempt, model.showCaptcha else { return }
+                guard !Task.isCancelled, id == attempt, model.showCaptcha, model.verification.id == requestID else { return }
                 if !ready && notice.isEmpty { notice = "验证组件加载较慢。若下方仍为空白，请重新加载验证。" }
                 try await Task.sleep(for: .seconds(78))
             } catch { return }
-            guard !Task.isCancelled, id == attempt, model.showCaptcha else { return }
+            guard !Task.isCancelled, id == attempt, model.showCaptcha, model.verification.id == requestID else { return }
             model.recordLogin("易盾验证超时")
             expired = true
             notice = "验证已超时，未申请短信。请重新加载验证。"

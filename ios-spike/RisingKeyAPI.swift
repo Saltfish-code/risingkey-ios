@@ -157,8 +157,6 @@ final class RisingKeyAPI {
 
     private func loginForm(path: String, phone: String, payload: [String: Any],
                            requestCode: Bool = false) async throws -> Response {
-        let data = try JSONSerialization.data(withJSONObject: payload)
-        let dataStr = String(data: data, encoding: .utf8) ?? ""
         let ts = String(Int(Date().timeIntervalSince1970 * 1000))
 
         let query = requestCode ? "?brandCode=4" : ""
@@ -182,12 +180,7 @@ final class RisingKeyAPI {
         req.setValue(session.deviceId, forHTTPHeaderField: "t-deviceid")
         req.setValue(session.tenantCode, forHTTPHeaderField: "t-tenantcode")
 
-        let pairs = [
-            "data=" + pct(dataStr),
-            "brandCode=4",
-            "timestamp=" + ts
-        ]
-        req.httpBody = pairs.joined(separator: "&").data(using: .utf8)
+        req.httpBody = try LoginForm.body(payload: payload, timestamp: ts)
 
         let (respData, resp) = try await transport.data(for: req)
         return Response(status: (resp as? HTTPURLResponse)?.statusCode ?? 0,
@@ -281,8 +274,4 @@ final class RisingKeyAPI {
         return Response(status: status, body: body)
     }
 
-    private func pct(_ s: String) -> String {
-        s.addingPercentEncoding(withAllowedCharacters: .alphanumerics
-            .union(CharacterSet(charactersIn: "-_.~"))) ?? s
-    }
 }

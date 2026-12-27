@@ -84,10 +84,10 @@ class LoginFlowChecks(unittest.TestCase):
         self.assertIn("didSet { invalidateIdentity(previousPhone: phone, previousVIN: oldValue)", SOURCE)
         self.ordered("invalidateIdentity", "device: api.session.deviceId", "identity.requiresLogout", "clearLogin()")
         self.ordered("run", "invalidateIdentity(", "guard session === api", "try await work()")
-        self.ordered("sendCode", "try await sender.sendVCode", "guard self.api === session", "self.stage = .codeSent")
+        self.ordered("sendCode", "verification.consume(requestID)", "try await sender.sendVCode", "guard self.api === session", "guard sent else", "self.api = sender", "self.stage = .codeSent")
 
     def test_step_failures(self):
-        self.assertIn("CaptchaSheet(model: model)", SOURCE)
+        self.assertIn("CaptchaSheet(model: model, requestID: requestID)", SOURCE)
         view = (Path(__file__).resolve().parents[1] / "ios-spike/CaptchaView.swift").read_text()
         callback = view.split("func userContentController", 1)[1].split("func webViewWebContent", 1)[0]
         self.assertLess(callback.index('case "cancel"'), callback.index("finished = true"))
@@ -131,6 +131,13 @@ class LoginFlowChecks(unittest.TestCase):
         view = (Path(__file__).resolve().parents[1] / "ios-spike/CaptchaView.swift").read_text()
         self.assertIn(r'captchaId: "\(SMSVerification.widgetID)"', view)
         self.assertIn("SMSVerification.payload(encryptedMobile: encrypted, validation: validate)", API)
+
+    def test_form_and_attempt_scope(self):
+        self.assertIn("req.httpBody = try LoginForm.body(payload: payload, timestamp: ts)", API)
+        self.assertIn("verification.cancel()", method("clearLogin"))
+        self.assertIn("verification.cancel()", method("codeError"))
+        self.assertEqual(method("sendCode").count("try await sender.sendVCode"), 1)
+        self.assertEqual(method("sendCode").count("self.api = sender"), 1)
 
     def test_cleanup(self):
         self.ordered("clearLogin", "countdown?.cancel()", "countdown = nil", "secondsLeft = 0",

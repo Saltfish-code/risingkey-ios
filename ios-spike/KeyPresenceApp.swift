@@ -135,17 +135,20 @@ struct AdvancedView: View {
                     }
                     .secondaryAction()
                     .accessibilityHint("先完成安全验证，再发送短信")
-                    .disabled(model.busy || model.secondsLeft > 0)
+                    .disabled(model.busy || model.secondsLeft > 0 || model.stage == .ready || model.stage == .awaitingExchange)
                 }
                 .sheet(isPresented: Binding(
                     get: { model.showCaptcha },
                     set: { if !$0 { model.cancelCaptcha() } }
                 )) {
                     NavigationStack {
-                        CaptchaSheet(model: model)
+                        if let requestID = model.verification.id {
+                            CaptchaSheet(model: model, requestID: requestID)
+                            .id(requestID)
                             .navigationTitle("安全验证")
                             .navigationBarTitleDisplayMode(.inline)
                             .toolbar { Button("取消") { model.cancelCaptcha() } }
+                        }
                     }
                 }
                 if model.stage == .idle {
@@ -252,7 +255,8 @@ final class PresenceModel: ObservableObject {
         loginEvents = Array(loginEvents.suffix(23)) + ["\(time) \(summary)"]
         append(summary)
     }
-    @Published var showCaptcha = false
+    @Published private(set) var verification = VerificationAttempt()
+    var showCaptcha: Bool { verification.id != nil }
     @Published var secondsLeft = 0
     @Published var codeStatus = ""
     @Published private(set) var stage = LoginStage.idle
@@ -602,7 +606,7 @@ final class PresenceModel: ObservableObject {
 
     private func clearLogin() {
         localSMSMessage = nil
-        showCaptcha = false
+        verification.cancel()
         countdown?.cancel()
         countdown = nil
         secondsLeft = 0
@@ -641,6 +645,7 @@ final class PresenceModel: ObservableObject {
     // MARK: - 接口步骤
 
     func requestCaptcha() {
+        guard !busy, !showCaptcha, secondsLeft == 0, stage == .idle || stage == .codeSent else { return }
         phone = phone.trimmingCharacters(in: .whitespacesAndNewlines)
         guard LoginStage.validPhone(phone) else {
             return codeError("请输入正确的 11 位手机号")
@@ -649,7 +654,7 @@ final class PresenceModel: ObservableObject {
         localSMSMessage = nil
         loginEvents = []
         recordLogin("开始易盾验证")
-        showCaptcha = true
+        verification.begin()
     }
 
     func cancelCaptcha() {
@@ -659,13 +664,12 @@ final class PresenceModel: ObservableObject {
     }
 
     func codeError(_ message: String) {
-        showCaptcha = false
+        verification.cancel()
         codeStatus = message
     }
 
-    func sendCode(_ validate: String) {
-        guard !busy, showCaptcha, secondsLeft == 0 else { return }
-        showCaptcha = false
+    func sendCode(_ validate: String, requestID: UUID) {
+        guard !busy, showCaptcha, secondsLeft == 0, verification.consume(requestID) else { return }
         let session = api
         let mobile = phone
         recordLogin("收到易盾回调，准备申请短信")
@@ -680,6 +684,7 @@ final class PresenceModel: ObservableObject {
                 if !sent { self.localSMSMessage = LoginReply.localSMSExplanation(response.body) }
                 guard sent else { return self.unconfirmedSend(LoginReply.smsOutcome(status: response.status, body: response.body)) }
                 self.clearLogin()
+                self.api = sender
                 self.stage = .codeSent
                 self.codeStatus = "验证码已发送，请查收短信"
                 self.startCountdown()
