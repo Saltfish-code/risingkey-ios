@@ -120,6 +120,46 @@ struct LoginReply {
     private static let smsMessageKeys = ["msg","message","desc","err_msg","err_message","errMsg","errMessage","errorMsg","respMsg","errorMessage","err_desc","error_description","errorDesc","errDesc","description","sub_msg","subMsg","detail","reason","tips","hint","returnMsg","resultMsg","rspMsg","resp_msg","error_msg"]
 
     // Local display only. Reject identifiers, links, numbers and mixed payloads.
+    // Diagnostics: key names only, never values.
+    static func shape(_ body: String) -> String {
+        guard let root = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any] else {
+            return "非JSON(len \(body.count))"
+        }
+        func keys(_ obj: [String: Any]) -> String {
+            obj.keys.sorted().prefix(12).joined(separator: ",")
+        }
+        var out = "根[" + keys(root) + "]"
+        if let d = root["data"] as? [String: Any] {
+            out += " data[" + keys(d) + "]"
+        } else if let s = root["data"] as? String {
+            if let obj = try? JSONSerialization.jsonObject(with: Data(s.utf8)) as? [String: Any] {
+                out += " dataStr[" + keys(obj) + "]"
+            } else {
+                out += " dataStr(len \(s.count))"
+            }
+        }
+        return out
+    }
+
+    // Find a token field at any depth, including a JSON string in data.
+    static func findString(_ field: String, in body: String) -> String? {
+        guard let root = try? JSONSerialization.jsonObject(with: Data(body.utf8)) else { return nil }
+        func walk(_ value: Any) -> String? {
+            if let dict = value as? [String: Any] {
+                if let s = dict[field] as? String,
+                   !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return s }
+                for (_, v) in dict { if let f = walk(v) { return f } }
+            } else if let arr = value as? [Any] {
+                for v in arr { if let f = walk(v) { return f } }
+            } else if let s = value as? String,
+                      let obj = try? JSONSerialization.jsonObject(with: Data(s.utf8)) {
+                return walk(obj)
+            }
+            return nil
+        }
+        return walk(root)
+    }
+
     static func localSMSExplanation(_ body: String) -> String? {
         guard let root = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any] else { return nil }
         for source in [root["err_resp"] as? [String: Any] ?? [:], root, root["data"] as? [String: Any] ?? [:]] {
