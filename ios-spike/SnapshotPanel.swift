@@ -10,6 +10,7 @@ struct GarageRoot: View {
     @Environment(\.scenePhase) private var phase
     fileprivate enum Tab: Hashable { case controls, info, account }
     @State private var field = false
+    @AppStorage("firstUse.completed") private var guided = false
     @State private var showingGuide = false
     @ObservedObject private var shortcuts = GarageShortcuts.shared
     @State private var preview: GarageRoute?
@@ -20,18 +21,16 @@ struct GarageRoot: View {
     @State private var advanced = false
     @State private var catalog = false
     @State private var login = false
-    @State private var snapshot: VehicleSnapshot?
-    @State private var details: GarageData?
-    @State private var example = false
+    @State private var status = HomeStatus(snapshot: nil, details: nil, example: false)
     @State private var importing = false
     @State private var failed = false
     @State private var loaded = Date()
     @State private var section = 0
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    private var status: HomeStatus {
-        HomeStatus(snapshot: snapshot, details: details, example: example)
-    }
+    private var snapshot: VehicleSnapshot? { status.snapshot }
+    private var details: GarageData? { status.details }
+    private var example: Bool { status.example }
 
     private var controls: some View {
         NavigationStack {
@@ -205,6 +204,7 @@ struct GarageRoot: View {
         .onOpenURL { url in
             shortcuts.open(url.absoluteString)
         }
+        .onAppear { if !guided && shortcuts.pending == nil { showingGuide = true } }
         .onChange(of: shortcuts.pending, initial: true) { _, _ in followShortcut() }
         .onChange(of: showingGuide) { _, _ in followShortcut() }
         .onChange(of: rememberedTarget) { _, _ in keyLink.stop() }
@@ -214,7 +214,8 @@ struct GarageRoot: View {
         .sensoryFeedback(.selection, trigger: tab)
         .sheet(isPresented: $catalog) { LocalControls() }
         .fullScreenCover(isPresented: $showingGuide) {
-            FirstUseGuide(session: session, model: model, access: session.ownerAccess) { destination in
+            FirstUseGuide(home: status, session: session, model: model, access: session.ownerAccess) { destination in
+                guided = true
                 showingGuide = false
                 if let destination { tab = destination }
             }
@@ -311,9 +312,7 @@ struct GarageRoot: View {
         ClearRow(name: "车况导入", detail: "清除内存中的车况、行程、充电或示例显示。保留原文件。",
                  busy: false, available: snapshot != nil) {
             failed = false
-            snapshot = nil
-            details = nil
-            example = false
+            status = HomeStatus(snapshot: nil, details: nil, example: false)
             section = 0
             return true
         }
@@ -386,11 +385,8 @@ struct GarageRoot: View {
     }
 
     private func load(_ data: Data, demo: Bool) throws {
-        let (status, extra) = try GarageData.load(data)
+        status = try HomeStatus.load(data, example: demo)
         failed = false
-        snapshot = status
-        details = extra
-        example = demo
         loaded = Date()
     }
 
@@ -475,23 +471,14 @@ private struct MetricRow: View {
     }
 }
 
-private extension GarageData.Trip {
-    var departure: String { Date(timeIntervalSince1970: Double(startTimeMs) / 1000).formatted() }
-    var summary: String {
-        let minutes = (endTimeMs - startTimeMs) / 60000
-        let duration = minutes == 0 ? "不足 1 分钟" : "\(minutes) 分钟"
-        return String(format: "%.1f km", distanceKm) + " · " + duration
-    }
-    var energyText: String { energyKwh.map { String(format: "%.1f kWh", $0) } ?? "暂无数据" }
-}
-
 private struct TripDetail: View {
     let trip: GarageData.Trip
 
     var body: some View {
         List {
             Section("导入记录 · 非实时") {
-                Text(trip.departure)
+                MetricRow("出发", value: trip.departure)
+                MetricRow("到达", value: trip.arrival)
                 Text(trip.summary)
                 EmptyStateView(icon: "map", title: "暂无路线", detail: "当前未接入轨迹数据。")
             }
@@ -523,7 +510,9 @@ private struct JourneyList: View {
             }
         }
         Section("行驶记录") {
-            if details.journeys.isEmpty { EmptyStateView(icon: "car", title: "暂无行程", detail: "未连接行程服务。请导入含有效行程的脱敏文件。") }
+            if let reason = details.tripEmptyReason {
+                EmptyStateView(icon: "car", title: "暂无行程", detail: reason)
+            }
             ForEach(Array(details.journeys.enumerated()), id: \.offset) { item in
                 let trip = item.element
                 NavigationLink {
@@ -550,6 +539,7 @@ private struct JourneyList: View {
 
 @MainActor
 private struct FirstUseGuide: View {
+    let home: HomeStatus
     @ObservedObject var session: R7Session
     @ObservedObject var model: PresenceModel
     @ObservedObject var access: OwnerAccess
@@ -573,6 +563,17 @@ private struct FirstUseGuide: View {
             return ("短信登录", signedIn ? "已登录" : "尚未确认登录",
                     signedIn ? "短信登录与车主授权相互独立。继续查看车辆配置。" : "在「我的」点「短信登录」，按提示输入验证码。只做蓝牙实测可直接点下一步。")
         case 2:
+            switch home.guidance(vehicleSelected: model.normalizedVIN.count == 17 || !access.vehicles.isEmpty,
+                                 hasKeyID: model.hasKeyID || bound) {
+            case .noVehicle:
+                return ("确认车辆", "尚未选择车辆", "请在官方应用确认车辆归属，再到「我的」查看车主授权。导入车况或保存蓝牙目标不会绑定车辆。")
+            case .noKey:
+                return ("检查钥匙", "尚未确认本机钥匙", "在「我的」查看车主授权与钥匙，按官方应用提示开通。蓝牙标定不能代替钥匙。")
+            case .offline:
+                return ("检查车辆网络", "文件记录为离线", "文件只反映采集时的状态。请在官方应用核实当前连接，恢复后可在「信息」导入新记录。")
+            case .review:
+                break
+            }
             let owner = bound ? "车主授权就绪" : (access.stage == .unavailable ? "绑车未接通" : "车主授权待确认")
             return ("绑车与标定", owner + (session.hasProfile ? " · 已存标定" : " · 未存标定"),
                     session.hasProfile ? "本机配置仅用于观察。请在车旁实测核对目标，不能据此确认钥匙可用。" : "在「实测」打开「蓝牙工具与诊断」，核实目标后按提示采样并保存。标定不会绑定车辆。")

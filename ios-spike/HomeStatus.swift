@@ -85,3 +85,19 @@ struct HomeStatus {
         ]
     }
 }
+
+extension HomeStatus {
+    static func load(_ data: Data, example: Bool) throws -> HomeStatus {
+        let (snapshot, details) = try GarageData.load(data)
+        return HomeStatus(snapshot: snapshot, details: details, example: example)
+    }
+
+    enum Guidance { case noVehicle, noKey, offline, review }
+
+    func guidance(vehicleSelected: Bool, hasKeyID: Bool) -> Guidance {
+        // An anonymous file cannot identify the selected vehicle or grant access.
+        if !example && snapshot?.online == false { return .offline }
+        guard vehicleSelected else { return .noVehicle }
+        return hasKeyID ? .review : .noKey
+    }
+}

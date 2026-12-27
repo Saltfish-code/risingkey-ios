@@ -71,6 +71,13 @@ struct GarageData: Decodable {
     let seat: Seats?
     let updateTime: Int64?
     let trips: [Trip]?
+    private let tripCount: Int?
+
+    var tripEmptyReason: String? {
+        guard journeys.isEmpty else { return nil }
+        guard let tripCount else { return "文件未提供可读取的行程列表。请导入含行程的脱敏文件。" }
+        return tripCount == 0 ? "文件中的行程列表为空。" : "没有有效行程。请检查出发和到达时间（毫秒）及里程（公里）。"
+    }
     let charges: [Charge]?
     var journeys: [Trip] { (trips ?? []).filter(\.valid).sorted { $0.startTimeMs > $1.startTimeMs } }
     var sessions: [Charge] { (charges ?? []).filter(\.valid).sorted { $0.endTimeMs > $1.endTimeMs } }
@@ -209,7 +216,19 @@ extension GarageData {
         door = fields.value("door")
         seat = fields.value("seat")
         updateTime = fields.integer("updateTime")
+        tripCount = fields.arrayCount("trips")
         trips = fields.rows("trips")
         charges = fields.rows("charges")
     }
+}
+
+extension GarageData.Trip {
+    var arrival: String { Date(timeIntervalSince1970: Double(endTimeMs) / 1000).formatted() }
+    var departure: String { Date(timeIntervalSince1970: Double(startTimeMs) / 1000).formatted() }
+    var summary: String {
+        let minutes = (endTimeMs - startTimeMs) / 60000
+        let duration = minutes == 0 ? "不足 1 分钟" : "\(minutes) 分钟"
+        return String(format: "%.1f km", distanceKm) + " · " + duration
+    }
+    var energyText: String { energyKwh.map { String(format: "%.1f kWh", $0) } ?? "暂无数据" }
 }

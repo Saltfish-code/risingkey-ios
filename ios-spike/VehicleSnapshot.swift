@@ -149,6 +149,10 @@ struct VehicleFields {
         init(from decoder: Decoder) throws { item = try? T(from: decoder) }
     }
 
+    func arrayCount(_ name: String) -> Int? {
+        try? fields.nestedUnkeyedContainer(forKey: Key(stringValue: name)).count
+    }
+
     func rows<T: Decodable>(_ name: String) -> [T]? {
         let rows: [Row<T>]? = value(name)
         return rows?.compactMap(\.item)

@@ -10,6 +10,17 @@ permissions:
   issues: write
 
 jobs:
+  vehicle-checks:
+    runs-on: macos-26
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check offline vehicle data and home bindings
+        run: |
+          cat ios-spike/{VehicleSnapshot,GarageData,HomeStatus}.swift Tests/{VehicleDataChecks,HomeStatusChecks}.swift > "$RUNNER_TEMP/main.swift"
+          swift "$RUNNER_TEMP/main.swift"
+
   build:
     if: github.repository == 'Saltfish-code/risingkey-ios' && github.ref == 'refs/heads/main'
     runs-on: macos-26
