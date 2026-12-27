@@ -144,6 +144,8 @@ struct CaptchaView: UIViewRepresentable {
         return components?.url
     }()
 
+    private static let androidUserAgent = "Mozilla/5.0 (Linux; Android 14; ALN-AL00 Build/HUAWEIALN-AL00; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/114.0.5735.196 Mobile Safari/537.36"
+
     private static let bridgeEvents = ["onReady", "onLoad", "onValidate", "onError", "onFloatHeightChange"]
 
     func makeUIView(context: Context) -> WKWebView {
@@ -154,6 +156,9 @@ struct CaptchaView: UIViewRepresentable {
             config.userContentController.add(coordinator, name: event)
         }
         let view = WKWebView(frame: .zero, configuration: config)
+        // The H5 bridge runs with os=android (runEnv=20); match the official
+        // Android WebView UA so the issued validation is not flagged as mismatched.
+        view.customUserAgent = Self.androidUserAgent
         view.navigationDelegate = coordinator
         view.scrollView.contentInsetAdjustmentBehavior = .never
         view.isOpaque = false
