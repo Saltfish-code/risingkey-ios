@@ -166,13 +166,10 @@ struct VehicleHero: View {
 
     private func control(_ title: String, _ icon: String) -> some View {
         Button(action: {}) {
-            VStack(spacing: Design.small) {
-                Image(systemName: icon).font(Design.title)
-                    .frame(minWidth: Design.target * 2, minHeight: Design.target * 2)
-                    .background(R7Theme.bgSurface2, in: Circle())
-                    .overlay(Circle().strokeBorder(R7Theme.rim, lineWidth: 1))
-                Text(title).font(Design.headline)
-            }
+            Image(systemName: icon).font(Design.title)
+                .frame(minWidth: Design.target * 2, minHeight: Design.target * 2)
+                .background(R7Theme.bgSurface2, in: Circle())
+                .overlay(Circle().strokeBorder(R7Theme.rim, lineWidth: 1))
         }.buttonStyle(TouchActionStyle()).disabled(true)
             .accessibilityLabel(Text(title + "，车控未接通"))
     }
@@ -194,7 +191,7 @@ struct HomeOverview: View {
                     VStack(spacing: Design.compact) {
                         Image(systemName: card.attention ? "exclamationmark.triangle.fill" : card.icon)
                             .accessibilityHidden(true)
-                        Text(card.title)
+                        Text(card.title).font(.system(size: 10)).foregroundStyle(R7Theme.tertiary)
                         Text(card.summary).bold()
                     }
                     .font(Design.caption)
@@ -222,15 +219,16 @@ struct HomeOverview: View {
     }
 
     private func preview(_ title: String, _ icon: String) -> some View {
-        Button(action: {}) {
-            VStack(spacing: Design.small) {
+        VStack(spacing: Design.compact) {
+            Button(action: {}) {
                 Image(systemName: icon).font(Design.headline)
                     .frame(width: Design.target, height: Design.target)
                     .background(R7Theme.bgSurface2, in: Circle())
-                Text(title).font(Design.caption)
-            }
-        }.buttonStyle(TouchActionStyle()).disabled(true)
-            .accessibilityLabel(Text(title + "，预览，未接通"))
+            }.buttonStyle(TouchActionStyle()).disabled(true)
+                .accessibilityLabel(Text(title + "，预览，未接通"))
+            Text(title).font(.system(size: 10)).foregroundStyle(R7Theme.tertiary)
+                .accessibilityHidden(true)
+        }
     }
 }
 
@@ -244,7 +242,7 @@ struct InfoCards: View {
         LazyVGrid(columns: Design.columns(for: typeSize), spacing: Design.small) {
             ForEach(cards, id: \.title) { card in
                 VStack(alignment: .leading, spacing: Design.small) {
-                    Label(card.title, systemImage: card.icon)
+                    Text(card.title)
                         .font(Design.headline)
                         .foregroundStyle(card.attention ? Design.warning : Design.primaryText)
                     if let source = card.source {

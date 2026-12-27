@@ -45,7 +45,7 @@ struct ReportView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Design.small) {
             ShareLink(item: FieldReport.calibration(model.report)) {
-                Label("分享信号报告", systemImage: "square.and.arrow.up")
+                Text("分享信号报告")
             }.primaryAction()
             Text("本机保存最近 3 轮已归档的报告。分享前可先复制到备忘录核对。")
                 .font(Design.caption).foregroundStyle(Design.secondaryText)
@@ -54,7 +54,7 @@ struct ReportView: View {
                     ForEach(model.history.indices, id: \.self) { index in
                         let report = FieldReport.calibration(model.history[index])
                         ShareLink(item: report) {
-                            Label("历史报告 \(index + 1)", systemImage: "doc.text").frame(minHeight: Design.target)
+                            Text("历史报告 \(index + 1)").frame(minHeight: Design.target)
                         }.padding(.vertical, Design.compact)
                     }
                     Button("清空本机历史报告", role: .destructive) { confirm = true }

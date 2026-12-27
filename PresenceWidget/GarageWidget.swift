@@ -41,10 +41,8 @@ private struct GarageWidgetView: View {
     @ViewBuilder var body: some View {
         switch family {
         case .accessoryCircular:
-            VStack(spacing: 0) {
-                Image(systemName: "lock.slash")
-                Text("未知").font(.caption)
-            }.accessibilityElement(children: .ignore).accessibilityLabel("车锁未知，打开车况文件")
+            Image(systemName: "lock.slash")
+                .accessibilityLabel("车锁未知，打开车况文件")
         case .accessoryInline:
             Text("R7 续航未知 · 车锁未知")
         case .accessoryRectangular:
@@ -81,12 +79,9 @@ private struct GarageWidgetView: View {
 
     private func shortcut(_ route: GarageRoute) -> some View {
         Link(destination: route.url) {
-            VStack(spacing: 2) {
-                Image(systemName: route.symbol).foregroundStyle(.cyan)
-                Text(route.title).font(.caption)
-            }
-            .frame(width: 60, height: 44)
-            .background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
+            Image(systemName: route.symbol).foregroundStyle(.cyan)
+                .frame(width: 60, height: 44)
+                .background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
         }.accessibilityLabel(route.title + "，打开车控预览，未接通")
     }
 }

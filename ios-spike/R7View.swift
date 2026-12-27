@@ -64,7 +64,7 @@ struct R7View: View {
                 Button("取消准备") { session.cancelPreparation(); session.stop() }
             } else if session.active == nil {
                 Button { session.quickStart() } label: {
-                    Label("一键开始实测", systemImage: "figure.walk").frame(maxWidth: .infinity)
+                    Text("一键开始实测").frame(maxWidth: .infinity)
                 }.primaryAction()
                 Text("仅验证蓝牙。未接入实车钥匙，暂不能自动开关车门。").font(Design.caption).foregroundStyle(Design.secondaryText)
                 Picker("环境", selection: $session.environment) {
@@ -185,7 +185,7 @@ struct R7View: View {
                         Text(prefix + row.summary(row.road?.target ?? session.visit.target))
                     }
                 }
-                ShareLink(item: session.report) { Label("分享合并报告", systemImage: "square.and.arrow.up") }
+                ShareLink(item: session.report) { Text("分享合并报告") }
                     .disabled(session.active != nil)
             } else if !session.saved.isEmpty {
                 ShareLink(item: session.saved) { Text("分享上次自动保存的报告") }

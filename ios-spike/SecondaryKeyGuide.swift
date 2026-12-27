@@ -85,7 +85,7 @@ struct SecondaryKeyScreen: View {
                 Text(step.prompt).font(.title2)
                 if step == .report {
                     Text(guide.report).textSelection(.enabled)
-                    ShareLink(item: guide.report) { Label("分享报告", systemImage: "square.and.arrow.up") }
+                    ShareLink(item: guide.report) { Text("分享报告") }
                         .buttonStyle(.borderedProminent)
                     Button("重新开始") { guide = SecondaryKeyGuide() }
                 } else {
@@ -94,8 +94,9 @@ struct SecondaryKeyScreen: View {
                         Button {
                             choice = index
                         } label: {
-                            Label(step.options[index] + (index == 0 ? "（默认）" : ""),
-                                  systemImage: choice == index ? "checkmark.circle.fill" : "circle")
+                            Text(step.options[index] + (index == 0 ? "（默认）" : ""))
+                                .underline(choice == index)
+                                .accessibilityAddTraits(choice == index ? .isSelected : [])
                                 .font(.headline).frame(maxWidth: .infinity, alignment: .leading).padding(8)
                         }.buttonStyle(.bordered)
                     }

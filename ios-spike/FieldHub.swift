@@ -19,18 +19,18 @@ struct FieldHub: View {
                     if session.running || session.preparing { Text("请先在蓝牙工具中结束测试并停止观察。") }
                 }.panel()
                 NavigationLink { SecondaryKeyScreen(guide: $secondary) } label: {
-                    Label("副卡隔离调试 · 仅记录", systemImage: "checklist").panel()
+                    Text("副卡隔离调试 · 仅记录").panel()
                 }
                 if !last.isEmpty {
                     Text("含精确到秒的 UTC 时间和信号。").font(Design.caption).foregroundStyle(Design.secondaryText)
-                    ShareLink(item: last) { Label("分享最近的引导记录", systemImage: "square.and.arrow.up").panel() }
+                    ShareLink(item: last) { Text("分享最近的引导记录").panel() }
                 }
                 ClearRow(name: "本机引导副本", detail: "仅清除最近的引导记录，保留工具报告。",
                          busy: false, available: !last.isEmpty) {
                     last = ""
                     return last.isEmpty
                 }
-                Button { tools = true } label: { Label("蓝牙工具与诊断", systemImage: "wrench.and.screwdriver").panel() }
+                Button { tools = true } label: { Text("蓝牙工具与诊断").panel() }
             }.padding(Design.gap)
         }.navigationTitle("实测").background(Design.background)
         .fullScreenCover(isPresented: $guiding) { GuidedRound(last: $last) }
@@ -75,7 +75,7 @@ private struct GuidedRound: View {
                         }
                     }
                     if !guide.reports.isEmpty && guide.stage != .recording {
-                        ShareLink(item: guide.export) { Label("分享本次全部记录", systemImage: "square.and.arrow.up").panel() }
+                        ShareLink(item: guide.export) { Text("分享本次全部记录").panel() }
                         Text("仅保留最近一次引导副本。含精确到秒的 UTC 时间和信号，不含广播名、坐标或账号。").font(Design.caption).foregroundStyle(Design.secondaryText)
                     }
                 }.padding(Design.gap)
@@ -112,7 +112,7 @@ private struct GuidedRound: View {
 
     private func option(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Label(title, systemImage: selected ? "checkmark.circle.fill" : "circle")
+            Text(title).underline(selected)
                 .foregroundStyle(selected ? Design.accent : Design.primaryText).panel()
         }.accessibilityLabel(Text(title)).accessibilityAddTraits(selected ? .isSelected : [])
     }

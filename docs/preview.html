@@ -17,9 +17,11 @@ button{font:inherit;color:#9aa4b2;background:none;border:0;border-radius:40px;pa
 nav button{flex:1;cursor:pointer;transition:background .14s}
 nav [aria-pressed=true]{background:#162a49;color:#64b5ff}
 nav button:active{background:#242c38}
-svg{width:22px;height:22px;display:block;margin:0 auto 4px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round}
+svg{width:22px;height:22px;display:block;margin:0 auto;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round}
+button:disabled{padding:0}
+.caption{display:block;margin-top:4px;font-size:10px;color:#5f6a7a}
 button:disabled svg{background:#1a2029;border-radius:50%;padding:11px;width:44px;height:44px}
-.locks svg{width:88px;height:88px;padding:25px;border:1px solid #ffffff2e}
+.locks button:disabled svg{width:88px;height:88px;padding:25px;border:1px solid #ffffff2e}
 .locks{max-width:280px;margin:12px auto}
 p,.row,small{font-size:13px;color:#9aa4b2;text-align:center}
 strong{display:block;color:#64b5ff;font-size:34px}
@@ -75,14 +77,15 @@ const paths={
 }
 const icon=k=>'<svg aria-hidden="true" viewBox="0 0 24 24"><path d="'+paths[k]+'"/></svg>'
 const fill=(selector,keys,render)=>document.querySelector(selector).innerHTML=keys.split(' ').map(render).join('')
-const disabled=k=>'<button disabled>'+icon(k)+k+'</button>'
+const disabled=k=>'<button disabled aria-label="'+k+'，车控未接通">'+icon(k)+'</button>'
+const caption=k=>'<span class="caption">'+k+'</span>'
 fill('#locks','上锁 解锁',disabled)
-fill('#quick','寻车 车窗 后备箱 空调 充电',disabled)
-fill('#strip','车门 车窗 胎压 充电',k=>'<div>'+icon(k)+k+'<br>暂无数据</div>')
+fill('#quick','寻车 车窗 后备箱 空调 充电',k=>'<div>'+disabled(k)+caption(k)+'</div>')
+fill('#strip','车门 车窗 胎压 充电',k=>'<div>'+icon(k)+caption(k)+'暂无数据</div>')
 fill('.grid','车门 车窗 胎压 充电 停车位置 总里程',k=>'<article>'+k+'<p>暂无数据</p></article>')
 for(const el of document.querySelectorAll('.energy'))
   el.innerHTML='<div class="row"><div>电量<strong>—</strong></div><div>续航<strong>—</strong></div></div><p>快照更新 · 暂无数据</p>'
-fill('nav','车控 信息 我的',k=>'<button>'+icon(k)+k+'</button>')
+fill('nav','车控 信息 我的',k=>'<button aria-label="'+k+'">'+icon(k)+'</button>')
 const tabs=document.querySelectorAll('nav button')
 function select(i){
   tabs.forEach((button,j)=>button.setAttribute('aria-pressed',i===j))

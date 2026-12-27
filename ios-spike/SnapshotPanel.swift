@@ -64,13 +64,13 @@ struct GarageRoot: View {
                     NavigationLink {
                         List { ParkingPanel(session: session, parking: session.parking) }
                             .navigationTitle("停车位置")
-                    } label: { entry("停车位置", "mappin.and.ellipse") }
+                    } label: { entry("停车位置") }
                     if snapshot == nil {
                         EmptyStateView(icon: "doc", title: "尚未载入记录", detail: "导入单车脱敏 JSON，或在车况文件中查看虚构示例。")
                         importButton.primaryAction()
                     }
-                    NavigationLink { statusPage } label: { entry("车况文件", "doc") }
-                    NavigationLink { journeys } label: { entry("行程与充电", "chart.bar") }
+                    NavigationLink { statusPage } label: { entry("车况文件") }
+                    NavigationLink { journeys } label: { entry("行程与充电") }
                 }.foregroundStyle(Design.primaryText).padding(Design.gap)
             }.background(Design.background).navigationTitle("信息")
             .navigationDestination(isPresented: $showStatus) { statusPage }
@@ -79,10 +79,8 @@ struct GarageRoot: View {
 
     private func item(_ target: Tab, _ title: String, _ icon: String) -> some View {
         Button { tab = target } label: {
-            VStack(spacing: Design.compact) {
-                Image(systemName: icon).font(.headline)
-                Text(title).font(.caption.bold())
-            }.frame(maxWidth: .infinity, minHeight: Design.target).padding(.vertical, 4)
+            Image(systemName: icon).font(.headline)
+                .frame(maxWidth: .infinity, minHeight: Design.target).padding(.vertical, 4)
                 .contentShape(Capsule())
         }.buttonStyle(CapsuleItemStyle(selected: tab == target))
             .accessibilityLabel(Text(title))
@@ -106,13 +104,13 @@ struct GarageRoot: View {
                     settingsSection
                     Section("高级与调试") {
                         Button { field = true } label: {
-                            Label("蓝牙实测与标定 · " + observation, systemImage: "antenna.radiowaves.left.and.right")
+                            Text("蓝牙实测与标定 · " + observation)
                         }
                         Button { showingGuide = true } label: {
-                            Label("首次使用引导", systemImage: "map")
+                            Text("首次使用引导")
                         }
                         Button { catalog = true } label: {
-                            Label("车控预览说明", systemImage: "slider.horizontal.3")
+                            Text("车控预览说明")
                         }
                         Button("接口与蓝牙诊断 · 手动报文") { advanced = true }
                             .disabled(session.running || session.preparing)
@@ -204,7 +202,7 @@ struct GarageRoot: View {
                     profileClear
                 }.navigationTitle("钥匙详情")
             } label: {
-                Label("钥匙详情 · 未接通", systemImage: "key").frame(minHeight: Design.target)
+                Text("钥匙详情 · 未接通").frame(minHeight: Design.target)
             }
         }
     }
@@ -339,12 +337,9 @@ struct GarageRoot: View {
         loaded = Date()
     }
 
-    private func entry(_ title: String, _ icon: String) -> some View {
-        HStack(spacing: Design.small) {
-            Label(title, systemImage: icon).font(Design.headline)
-            Spacer()
-            Image(systemName: "chevron.right").accessibilityHidden(true)
-        }.frame(minHeight: Design.target).panel().contentShape(Rectangle())
+    private func entry(_ title: String) -> some View {
+        Text(title).font(Design.headline)
+            .frame(minHeight: Design.target).panel().contentShape(Rectangle())
     }
 
     @ViewBuilder private var importButton: some View {

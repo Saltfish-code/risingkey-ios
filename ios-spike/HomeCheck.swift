@@ -17,7 +17,7 @@ struct HomeCheck: View {
                 report = inspect()
                 showing = true
             } label: {
-                Label("检查本机与钥匙接入", systemImage: "checklist")
+                Text("检查本机与钥匙接入")
             }.sheet(isPresented: $showing) {
                 NavigationStack {
                     List {
@@ -27,7 +27,7 @@ struct HomeCheck: View {
                                 if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                             }
                             Button("重新检查") { report = inspect() }
-                            ShareLink(item: report) { Label("分享检查摘要", systemImage: "square.and.arrow.up") }
+                            ShareLink(item: report) { Text("分享检查摘要") }
                         }
 
                     }.navigationTitle("接入检查")
