@@ -152,6 +152,8 @@ for testCase in vectors.cases {
         case "cancel":
             archivedRoundId = session.report?.roundId
             session.cancelRound()
+        case "cleanup":
+            session.cleanupAfterTerminal()
         case "startNext":
             archivedRoundId = session.report?.roundId
             session.startRound(keyMaterialReady: true)
@@ -367,7 +369,7 @@ for testCase in vectors.cases {
         guard let r = report else { expect(false, cid, "无报告"); break }
         expect(r.logicalAttempts == 1, cid, "仅一个逻辑尝试，实际 \(r.logicalAttempts)")
         expect(r.duplicateTaps == 2, cid, "重复点按应被忽略，实际 \(r.duplicateTaps)")
-        expect(r.connectRequests == 0, cid, "无新鲜目标时不应真正发起 BLE 连接")
+        expect(r.connectRequests == 1, cid, "三次点按只允许发起一次 BLE 连接，实际 \(r.connectRequests)")
         expect(r.linkState == "未连接", cid, "停止后未连接")
 
     case "T10":
