@@ -25,7 +25,7 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     private var central: CBCentralManager!
     private var peripheral: CBPeripheral?
     private var writeChar: CBCharacteristic?
-    private var notifyChar: CBCharacteristic?
+    private var notifyChars: [CBCharacteristic] = []
     private var reassembly = Data()
     private var expectedSeq = 1
     private var subscribing = false
@@ -114,7 +114,7 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         peripheral?.delegate = nil
         peripheral = nil
         writeChar = nil
-        notifyChar = nil
+        notifyChars = []
         ready = false
         subscribing = false
         reassembly.removeAll()
@@ -148,7 +148,7 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         if let w = writeChar {
             target = w
             writeType = w.properties.contains(.write) ? .withResponse : .withoutResponse
-        } else if let n = notifyChar {
+        } else if let n = notifyChars.first(where: { $0.uuid == Self.notifyUUID }) ?? notifyChars.first {
             // 车端未暴露写特征时的实验回退：向通知特征无响应写入。
             target = n
             writeType = .withoutResponse
@@ -223,23 +223,25 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         onLog("特征 \(service.uuid.uuidString): \(desc.isEmpty ? "无" : desc)")
         guard error == nil else { return }
         if writeChar == nil, let w = chars.first(where: { $0.uuid == Self.writeUUID }) { writeChar = w }
-        if notifyChar == nil,
-           let n = chars.first(where: { $0.uuid == Self.notifyUUID })
-            ?? chars.first(where: { $0.properties.contains(.notify) || $0.properties.contains(.indicate) }) {
-            notifyChar = n
-        }
-        guard let notify = notifyChar else { return }
-        // 先订阅通知（可能触发配对或补全服务），不要求此时已找到写特征。
-        if !subscribing {
-            subscribing = true
-            onLog("订阅通知 \(notify.uuid.uuidString)")
-            peripheral.setNotifyValue(true, for: notify)
+        // 官方同时订阅 FFE1（配对通知）与 FFFE（车端认证/测距数据）；这里订阅所有 notify/indicate 特征。
+        for c in chars where c.properties.contains(.notify) || c.properties.contains(.indicate) {
+            if !notifyChars.contains(where: { $0 === c }) {
+                notifyChars.append(c)
+                onLog("订阅通知 \(c.uuid.uuidString)")
+                peripheral.setNotifyValue(true, for: c)
+            }
         }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
-        guard self.peripheral === peripheral, characteristic === notifyChar else { return }
-        guard error == nil, characteristic.isNotifying else { return fail("通知订阅失败或中断") }
+        guard self.peripheral === peripheral,
+              notifyChars.contains(where: { $0 === characteristic }) else { return }
+        if let error {
+            onLog("通知订阅失败 \(characteristic.uuid.uuidString) 错误码 \((error as NSError).code)")
+            return fail("通知订阅失败或中断")
+        }
+        guard characteristic.isNotifying else { return fail("通知订阅失败或中断") }
+        guard !ready, notifyChars.allSatisfy({ $0.isNotifying }) else { return }
         timeout?.invalidate()
         timeout = nil
         ready = true
@@ -268,7 +270,8 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
         // The home indicator needs subscription state only.
         guard report == nil else { return }
-        guard self.peripheral === peripheral, characteristic === notifyChar,
+        guard self.peripheral === peripheral,
+              notifyChars.contains(where: { $0 === characteristic }),
               error == nil, let data = characteristic.value else { return }
         guard let parsed = IccdFramer.parse(data) else {
             onLog("帧 CRC 校验失败或格式不符，忽略 \(data.count) 字节")
