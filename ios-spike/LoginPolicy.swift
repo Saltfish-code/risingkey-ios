@@ -411,3 +411,4 @@ extension LoginReply {
         walk(root)
         return out
     }
+}
