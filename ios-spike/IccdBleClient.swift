@@ -202,7 +202,10 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
         guard self.peripheral === peripheral else { return }
         let chars = service.characteristics ?? []
-        let desc = chars.map { "\($0.uuid.uuidString)=\($0.properties.rawValue)" }.joined(separator: " ")
+        let desc = chars.map { c -> String in
+            let descriptors = (c.descriptors ?? []).map { $0.uuid.uuidString }.joined(separator: ",")
+            return "\(c.uuid.uuidString)=\(c.properties.rawValue)" + (descriptors.isEmpty ? "" : "[d:\(descriptors)]")
+        }.joined(separator: " ")
         onLog("特征 \(service.uuid.uuidString): \(desc.isEmpty ? "无" : desc)")
         guard error == nil else { return }
         if writeChar == nil, let w = chars.first(where: { $0.uuid == Self.writeUUID }) { writeChar = w }
@@ -212,12 +215,10 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
             notifyChar = n
         }
         guard let notify = notifyChar else { return }
-        guard writeChar != nil else {
-            // 已找到通知特征但还没看到写特征：等其它服务的回调；若最终缺失由超时兜底。
-            return
-        }
+        // 先订阅通知（可能触发配对或补全服务），不要求此时已找到写特征。
         if !subscribing {
             subscribing = true
+            onLog("订阅通知 \(notify.uuid.uuidString)")
             peripheral.setNotifyValue(true, for: notify)
         }
     }
@@ -232,7 +233,12 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
             guard ready else { return fail("钥匙服务不支持写入") }
             report?(.connected, "仅蓝牙链路，钥匙未认证")
         }
-        onLog(ready ? "GATT 就绪，通知已订阅（未认证）" : "已订阅，但写特征不可写")
+        if ready {
+            onLog("GATT 就绪，通知已订阅（未认证）")
+        } else {
+            onLog("通知已订阅，写特征缺失；重新发现服务")
+            peripheral.discoverServices(nil)
+        }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didModifyServices invalidatedServices: [CBService]) {
