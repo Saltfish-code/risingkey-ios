@@ -949,7 +949,10 @@ final class PresenceModel: ObservableObject {
         handshakeLoaded = true
         authDone = false
         // 只记长度与尾号，不把密钥材料写进日志。
-        append("钥匙已载入 keyId尾4=\(id.suffix(4)) ksLen=\(key.ks.count) krHexLen=\(key.krHex.count)")
+        let keyId4 = String(id.suffix(4))
+        let ksLen = key.ks.count
+        let krLen = key.krHex.count
+        append("钥匙已载入 keyId尾4=\(keyId4) ksLen=\(ksLen) krHexLen=\(krLen)")
         codeStatus = "已载入钥匙数据，尚未验证车辆连接或蓝牙认证。"
     }
 
