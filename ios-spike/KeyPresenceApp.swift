@@ -30,6 +30,7 @@ struct KeyPresenceApp: App {
 
 struct AdvancedView: View {
     @State private var testingCaptcha = false
+    @State private var unlockGuide = false
     @ObservedObject var model: PresenceModel
     let accountOnly: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -64,6 +65,11 @@ struct AdvancedView: View {
                                 Text(model.stateText)
                                     .font(Design.caption).foregroundStyle(Design.secondaryText)
                             }
+                            Button("车旁解锁引导") { unlockGuide = true }
+                                .secondaryAction()
+                                .sheet(isPresented: $unlockGuide) {
+                                    NavigationStack { UnlockGuideView(model: model) }
+                                }
                             VStack(alignment: .leading, spacing: Design.small) {
                                 Button("连接 ICCE") { model.connectIccd() }.disabled(model.armed || model.probing)
                                 Button("断开") { model.disconnect() }
@@ -328,6 +334,8 @@ final class PresenceModel: ObservableObject {
     @Published private(set) var link = "自动连接关闭"
     @Published private(set) var probing = false
     @Published private(set) var armed = false
+    @Published private(set) var handshakeLoaded = false
+    @Published private(set) var authDone = false
     @Published private(set) var conflict = false
     @Published var resumeScan = false {
         didSet { remember() }
@@ -627,6 +635,8 @@ final class PresenceModel: ObservableObject {
 
     private func clearHandshake() {
         handshake = nil
+        handshakeLoaded = false
+        authDone = false
         keySession.k2 = nil
         keySession.iv = nil
     }
@@ -936,6 +946,8 @@ final class PresenceModel: ObservableObject {
         api.session.keyId = id
         api.session.vin = normalizedVIN
         handshake = IccdHandshake(ksHex: key.ks, keyId: id, krHex: key.krHex)
+        handshakeLoaded = true
+        authDone = false
         codeStatus = "已载入钥匙数据，尚未验证车辆连接或蓝牙认证。"
     }
 
@@ -1054,6 +1066,7 @@ final class PresenceModel: ObservableObject {
                           let handshake = self.handshake else { return }
                     do {
                         let result = try handshake.handleCarAPDU(payload.hexString)
+                        if result.done { self.authDone = true }
                         if let k2 = handshake.k2, let iv = handshake.cardiv {
                             self.keySession.k2 = k2
                             self.keySession.iv = iv
@@ -1171,5 +1184,74 @@ final class PresenceModel: ObservableObject {
         )
         Task { [activity] in await activity?.update(content) }
         append(status)
+    }
+}
+
+struct UnlockGuideView: View {
+    @ObservedObject var model: PresenceModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                step(1, "准备钥匙", ok: model.handshakeLoaded,
+                     text: model.handshakeLoaded ? "钥匙已载入本机内存，测试中勿杀 App。" : (model.hasKeyID ? "点下方按钮下载钥匙。" : "先完成登录并查询钥匙。"))
+                if !model.handshakeLoaded {
+                    Button("下载钥匙") { model.run { try await model.downloadKey() } }
+                        .disabled(!model.hasKeyID || model.busy)
+                }
+                Divider()
+                step(2, "扫描并选中车辆", ok: model.running && !model.suffix.isEmpty, text: model.stateText)
+                if model.running {
+                    Button("停止扫描") { model.toggle() }
+                } else {
+                    Button("开始扫描（留空浏览）") { model.suffix = ""; model.toggle() }
+                }
+                if !model.candidates.isEmpty && !model.running {
+                    Text("点选已确认是本车的广播：").font(.caption).foregroundStyle(.secondary)
+                    ForEach(model.candidates.keys.sorted(), id: \.self) { name in
+                        Button("\(name) · \(ScanPolicy.signal(model.candidates[name] ?? 127))") {
+                            model.suffix = String(name.suffix(12))
+                            model.toggle()
+                        }
+                    }
+                }
+                Divider()
+                step(3, "连接并完成蓝牙认证", ok: model.authDone,
+                     text: model.authDone ? "认证流程返回完成，是否解锁以车门动作为准。" : "目标锁定后点「连接 ICCE」，等日志出现认证 step2。")
+                Button("连接 ICCE") { model.connectIccd() }
+                    .disabled(!model.running || model.authDone || model.armed || model.probing)
+                Divider()
+                step(4, "RKE 挑战 → 解锁 / 上锁", ok: false, text: "认证完成后先点「RKE 挑战」，再点解锁或上锁，观察车门。实体钥匙请放远或用屏蔽袋。")
+                HStack {
+                    Button("RKE 挑战") { model.sendRkeChallenge() }
+                    Button("解锁") { model.sendRKE(.unlock) }
+                    Button("上锁") { model.sendRKE(.lock) }
+                }
+                .disabled(!model.authDone || model.armed || model.probing)
+                Divider()
+                Text("最近日志").font(.headline)
+                ForEach(Array(model.logs.prefix(8).enumerated()), id: \.offset) { _, line in
+                    Text(line).font(.caption.monospaced()).frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .padding()
+        }
+        .navigationTitle("车旁解锁引导")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { Button("完成") { dismiss() } }
+    }
+
+    @ViewBuilder
+    private func step(_ n: Int, _ title: String, ok: Bool, text: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Image(systemName: ok ? "checkmark.circle.fill" : "\(n).circle")
+                    .foregroundStyle(ok ? .green : .secondary)
+                Text(title).font(.headline)
+            }
+            Text(text).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
