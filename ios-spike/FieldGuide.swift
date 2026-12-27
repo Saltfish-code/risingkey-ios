@@ -132,6 +132,17 @@ struct FieldGuide {
 }
 
 enum FieldReport {
+    // 敏感认证/密钥内容一律不进入日志、报告与历史。
+    private static let sensitiveMarkers = ["APDU", "认证变量", "RKE 随机数", "keyId尾4", "回发 APDU"]
+
+    static func isSensitive(_ line: String) -> Bool {
+        sensitiveMarkers.contains { line.contains($0) }
+    }
+
+    static func scrub(_ raw: String) -> String {
+        raw.components(separatedBy: .newlines).filter { !isSensitive($0) }.joined(separator: "\n")
+    }
+
     static func interpret(_ row: Capture, target: UUID?) -> String {
         var facts = [String]()
         if row.interrupted || row.truncated { facts.append("采集不完整") }

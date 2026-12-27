@@ -18,6 +18,7 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     weak var keyProvider: IccdSessionKeyProvider?
     var onLog: (String) -> Void
     var onFrame: ((UInt8, UInt8, Data) -> Void)?
+    var onLinkChange: ((Bool) -> Void)?
 
     private var timeout: Timer?
     private var ready = false
@@ -118,6 +119,7 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         subscribing = false
         reassembly.removeAll()
         expectedSeq = 1
+        onLinkChange?(false)
     }
 
     private func fail(_ message: String) {
@@ -129,7 +131,7 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     /// 发送一条 ICCE 命令；encrypted=true 时用会话密钥 AES-128-CBC 加密
     func send(msgId: UInt8, cmdId: UInt8, tlv: Data,
               encrypted: Bool = false, isRequest: Bool = false, isAsync: Bool = false) throws {
-        guard ready, let writeChar, let peripheral, peripheral.state == .connected else {
+        guard ready, let peripheral, peripheral.state == .connected else {
             throw IccdError.notConnected
         }
         var body = Data([msgId, cmdId]) + tlv
@@ -141,9 +143,21 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         }
         let frames = IccdFramer.frames(msgId: msgId, cmdId: cmdId, payload: body,
                                        encrypted: encrypted, isRequest: isRequest, isAsync: isAsync)
-        let writeType: CBCharacteristicWriteType = writeChar.properties.contains(.write) ? .withResponse : .withoutResponse
+        let target: CBCharacteristic
+        let writeType: CBCharacteristicWriteType
+        if let w = writeChar {
+            target = w
+            writeType = w.properties.contains(.write) ? .withResponse : .withoutResponse
+        } else if let n = notifyChar {
+            // 车端未暴露写特征时的实验回退：向通知特征无响应写入。
+            target = n
+            writeType = .withoutResponse
+            onLog("无写特征，尝试向通知特征写入")
+        } else {
+            throw IccdError.notConnected
+        }
         for f in frames {
-            peripheral.writeValue(f, for: writeChar, type: writeType)
+            peripheral.writeValue(f, for: target, type: writeType)
         }
         onLog("发送 \(frames.count) 帧 msgId=\(msgId) cmdId=\(cmdId) enc=\(encrypted)")
     }
@@ -169,7 +183,7 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         guard self.peripheral === peripheral else { return }
         onLog("已连接，开始发现服务")
-        peripheral.discoverServices([Self.serviceUUID])
+        peripheral.discoverServices(nil)
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
@@ -215,10 +229,6 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
             notifyChar = n
         }
         guard let notify = notifyChar else { return }
-        if !ready, writeChar != nil, notify.isNotifying {
-            ready = true
-            onLog("GATT 就绪，通知已订阅（未认证）")
-        }
         // 先订阅通知（可能触发配对或补全服务），不要求此时已找到写特征。
         if !subscribing {
             subscribing = true
@@ -232,17 +242,21 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         guard error == nil, characteristic.isNotifying else { return fail("通知订阅失败或中断") }
         timeout?.invalidate()
         timeout = nil
-        ready = writeChar != nil
+        ready = true
+        onLinkChange?(true)
         if report != nil {
-            guard ready else { return fail("钥匙服务不支持写入") }
             report?(.connected, "仅蓝牙链路，钥匙未认证")
         }
-        if ready {
+        if writeChar != nil {
             onLog("GATT 就绪，通知已订阅（未认证）")
         } else {
             onLog("通知已订阅，写特征缺失；重新发现服务")
             peripheral.discoverServices(nil)
         }
+    }
+
+    func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
+        if let error { onLog("写入失败 错误码 \((error as NSError).code)") }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didModifyServices invalidatedServices: [CBService]) {

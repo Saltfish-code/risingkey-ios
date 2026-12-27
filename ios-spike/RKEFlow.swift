@@ -91,7 +91,7 @@ final class RKEFlow {
             return true
         }
         let rnd = fields[1].value
-        log("RKE 随机数 " + rnd.hexString)
+        log("已收到 RKE 挑战随机数")
         guard seen.insert(rnd).inserted else {
             finish("RKE 拒绝认证或重复随机数")
             return true
