@@ -823,6 +823,7 @@ final class PresenceModel: ObservableObject {
         let found = LoginReply.vehicles(from: r.body)
         vehicleChoices = found
         if found.count == 1 { vin = found[0].vin }
+        SessionVault.save(api.session)
         if !found.isEmpty {
             codeStatus = found.count == 1 ? "已读取车辆并填入 VIN，可点查询钥匙" : "已读取 \(found.count) 辆车，点选车辆填入 VIN"
         }
