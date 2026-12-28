@@ -211,7 +211,9 @@ final class FieldSession {
                 if r.linkState == "已就绪" || r.linkState == "本地已发送" || r.linkState == "连接中" {
                     r.linkState = "未连接"
                 }
-                r.localResponseSent = false
+                // E15A：已结束报告保留本地响应已发等历史事实（重启后导出与查看最近保存一致）；
+                // 实时就绪/连接/操作权限由 publish 对终态清零（snapshot.localResponseSent/linkUp/canSendRKE 均不沿用）。
+                r.vehicleConfirmed = false
                 r.recoveryNotice = r.recoveryNotice ?? "已从本机恢复上次摘要"
                 report = r
                 publish()
@@ -1084,9 +1086,10 @@ final class FieldSession {
             onChange?(snapshot)
             return
         }
-        let linkUp = r.linkState == "已就绪" || r.linkState == "本地已发送"
-        let connecting = r.linkState == "连接中"
         let terminal = isTerminal(r)
+        // E15A：历史事实留在 report/摘要；已终态后实时链路与动作状态一律清零（恢复后 authDone/linkUp/canSendRKE 均不沿用）。
+        let linkUp = !terminal && (r.linkState == "已就绪" || r.linkState == "本地已发送")
+        let connecting = !terminal && r.linkState == "连接中"
         let shown = r.saveFailed ? "保存失败" : r.status
         // 界面“当前记录”显示活动轮次的值；历史终态报告不改写，显示本次暂存（无则未知）。
         let shownOfficial = terminal ? stagedLabel : (r.officialKeyState ?? stagedLabel)
@@ -1103,7 +1106,7 @@ final class FieldSession {
             conflict: r.conflict,
             linkUp: linkUp,
             connecting: connecting,
-            localResponseSent: r.localResponseSent && !r.authFailed,
+            localResponseSent: !terminal && r.localResponseSent && !r.authFailed,
             authFailed: r.authFailed,
             vehicleConfirmed: false,
             canConnect: !terminal && !linkUp && !connecting && r.targetFresh && !r.conflict,

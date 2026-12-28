@@ -1370,11 +1370,69 @@ do {
     expect(r?.firstCause?.isTimeout == true && r?.firstCause?.domain == "无", "E15", "首因仍为超时首因")
     expect(r?.laterErrors.last?.domain == "CB" && r?.laterErrors.last?.code == 7 && r?.laterErrors.last?.isLate == true, "E15", "迟到断开应记为 isLate=true 的后续错误")
     expect(r?.localResponseSent == true, "E15", "迟到断开不得抹掉本地响应已发事实")
-    expect(s.snapshot.localResponseSent == true && s.snapshot.linkUp == false, "E15", "快照保留本地响应已发且链路未连接")
+    expect(s.snapshot.localResponseSent == false && s.snapshot.linkUp == false, "E15", "终态实时快照清空已发/链路（历史事实保留在报告与摘要）")
     let mem = s.exportSummary()
     expect(mem.contains("本地响应已发 是") && mem.contains("迟到 是") && mem.contains("错误域 CB") && mem.contains("码 7"), "E15", "摘要应保留事实并标出迟到")
     let disk = decodeReports(fs).first.map { FieldSession.summary(for: $0, info: info) } ?? ""
     expect(disk == mem, "E15", "离线读回摘要应与内存摘要一致")
+    // E15A：同一内存文件系统新建第二个 FieldSession 模拟关掉 App 后重启恢复。
+    let restored = FieldSession(info: info, store: store, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
+    let loadResult = restored.recoverOnLaunch()
+    if case .loaded = loadResult {} else { expect(false, "E15A", "重启应读取到已结束报告") }
+    expect(restored.report?.status == "未确认" && restored.report?.localResponseSent == true, "E15A", "恢复后报告保留未确认与本地响应已发历史事实")
+    expect(restored.report?.firstCause?.isTimeout == true && restored.report?.firstCause?.domain == "无", "E15A", "恢复后保留超时首因")
+    expect(restored.report?.laterErrors.last?.domain == "CB" && restored.report?.laterErrors.last?.code == 7 && restored.report?.laterErrors.last?.isLate == true, "E15A", "恢复后保留迟到 CB/7")
+    expect(restored.snapshot.localResponseSent == false && restored.snapshot.linkUp == false && restored.snapshot.connecting == false, "E15A", "恢复后实时链路/认证状态必须清零")
+    expect(restored.snapshot.canConnect == false && restored.snapshot.canCancelConnect == false && restored.snapshot.canSendRKE == false, "E15A", "恢复后操作权限全部关闭")
+    expect(restored.snapshot.vehicleConfirmed == false && restored.report?.vehicleConfirmed == false, "E15A", "恢复后车辆确认仍为未知")
+    expect(restored.report?.keyMaterialReady == false && restored.report?.targetFresh == false, "E15A", "恢复后不假定钥匙或目标可用")
+    expect(restored.report?.ended == true && restored.snapshot.ended == true, "E15A", "恢复后仍为已结束报告")
+    let live = restored.exportSummary()
+    let stored = restored.latestStoredSummary()
+    let pick: (String, String) -> String? = { text, prefix in
+        text.components(separatedBy: "\n").first { $0.hasPrefix(prefix) }
+    }
+    for key in ["版本 ", "轮次 ", "首因:", "最后可靠阶段", "后续错误1:"] {
+        expect(pick(live, key) != nil && pick(live, key) == pick(stored, key), "E15A", "重启后 \(key) 行应一致：live=\(pick(live, key) ?? "nil") stored=\(pick(stored, key) ?? "nil")")
+    }
+    for text in [live, stored] {
+        expect(text.contains("本地响应已发 是") && text.contains("超时 是") && text.contains("错误域 CB") && text.contains("码 7") && text.contains("迟到 是"), "E15A", "重启后实时导出与最近保存都保留已发/超时首因/迟到 CB/7")
+    }
+    expect(live.contains("恢复: 已从本机恢复上次摘要"), "E15A", "实时摘要标明来自恢复（仅恢复提示与磁盘不同）")
+    expect(live.contains("当前内存 未载入"), "E15A", "恢复后当前内存钥匙为未载入")
+}
+
+// E15B 对照：本地响应已发后先收到系统断开（未到确认超时）→ 首因为系统断开 CB/7（非迟到），状态断开，本地响应已发撤回为否；重启一致。
+do {
+    let fs = MemoryFieldFileSystem()
+    let store = FieldReportStore(directory: "/offline/e15b", fs: fs)
+    var clock: Int64 = 0
+    let s = FieldSession(info: info, store: store, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
+    clock = 10; s.startRound(keyMaterialReady: true)
+    clock = 20; s.markTargetSeen()
+    clock = 30; expect(s.requestConnect(), "E15B", "连接请求应受理")
+    clock = 40; s.linkReady()
+    clock = 50; s.localResponseReturned()
+    clock = 60; s.iccdFailure(phase: "断开", domain: "CB", code: 7)
+    let r = s.report
+    expect(r?.status == "断开" && r?.firstCause?.domain == "CB" && r?.firstCause?.code == 7 && r?.firstCause?.isLate == false, "E15B", "先断开应记系统断开首因且非迟到")
+    expect(r?.firstCause?.source == "系统断开" && r?.firstCause?.phase == "本地已发送", "E15B", "先断开来源系统断开、阶段本地已发送")
+    expect(r?.laterErrors.isEmpty == true, "E15B", "先断开不应写入后续错误")
+    expect(r?.localResponseSent == false, "E15B", "先断开（未到确认超时）撤回本地已发送")
+    expect(s.snapshot.localResponseSent == false && s.snapshot.linkUp == false && s.snapshot.canSendRKE == false, "E15B", "先断开实时状态清零")
+    let restored = FieldSession(info: info, store: store, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
+    let loadResult = restored.recoverOnLaunch()
+    if case .loaded = loadResult {} else { expect(false, "E15B", "重启应读取到已结束报告") }
+    let live = restored.exportSummary()
+    let stored = restored.latestStoredSummary()
+    let pick: (String, String) -> String? = { text, prefix in
+        text.components(separatedBy: "\n").first { $0.hasPrefix(prefix) }
+    }
+    let first = pick(live, "首因:") ?? ""
+    expect(first.contains("阶段 本地已发送") && first.contains("错误域 CB") && first.contains("码 7") && first.contains("超时 否"), "E15B", "先断开重启后首因仍为 CB/7 且非超时")
+    expect(live.contains("本地响应已发 否") && stored.contains("本地响应已发 否"), "E15B", "先断开重启后两份摘要都是未发")
+    expect(live.contains("迟到 是") == false && stored.contains("迟到 是") == false, "E15B", "先断开无迟到后续错误")
+    expect(restored.snapshot.localResponseSent == false && restored.snapshot.linkUp == false && restored.snapshot.canSendRKE == false, "E15B", "先断开重启后实时状态清零")
 }
 
 let eventTotal = vectors.cases.reduce(0) { $0 + $1.events.count }

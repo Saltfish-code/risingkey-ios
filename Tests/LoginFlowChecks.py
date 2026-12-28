@@ -476,6 +476,15 @@ class LoginFlowChecks(unittest.TestCase):
         terminal_branch = session[start:end]
         self.assertNotIn("localResponseSent = false", terminal_branch)
         self.assertIn('rr.linkState = "未连接"', terminal_branch)
+        # E15A recovery: ended report keeps historical localResponseSent; snapshot live fields are zeroed for terminal rounds.
+        loaded = session[session.index("case .loaded(var r):"):session.index("case .restricted(let previous):")]
+        ended_part = loaded.split("} else {", 1)[1]
+        self.assertNotIn("localResponseSent = false", ended_part)
+        self.assertIn("localResponseSent: !terminal && r.localResponseSent && !r.authFailed,", session)
+        self.assertNotIn("localResponseSent: r.localResponseSent && !r.authFailed,", session)
+        self.assertIn('let linkUp = !terminal && (r.linkState == "已就绪" || r.linkState == "本地已发送")', session)
+        self.assertIn('let connecting = !terminal && r.linkState == "连接中"', session)
+        self.assertIn("r.vehicleConfirmed = false", ended_part)
         # workflows mount source read-only per REVIEW 21:52
         for wf in workflows:
             self.assertIn('-v "$PWD":/src:ro -w /src', wf)
