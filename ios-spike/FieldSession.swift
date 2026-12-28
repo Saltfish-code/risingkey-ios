@@ -1331,6 +1331,15 @@ struct KeyPrepController: Equatable {
     /// E13 后续：查询钥匙入口共用的在途保护——任何下载在途时拒绝查询，避免清掉在途标记后又触发第二次准备。
     func canStartQuery() -> Bool { !gate.inFlight }
 
+    /// E13 文案（REVIEW 12:59）：查询成功后的准备提示只从实时状态派生，异步完成后不再残留“正在自动准备”，也不覆盖操作提示。
+    func queryStatusText(isReady: Bool) -> String {
+        if isReady { return "查询成功，钥匙已载入（车辆未确认）。" }
+        if gate.inFlight { return "查询成功，正在自动准备钥匙…" }
+        if blocked { return "查询成功，已暂停自动准备（请先确认绑定或授权）。" }
+        if offline { return "查询成功，缺网络：联网回到前台后自动准备。" }
+        return "查询成功，尚未自动准备钥匙（可手动下载或回前台重试）。"
+    }
+
     /// 统一结果处理：成功清暂停/离线；明确拒绝暂停自动；网络类失败仅记离线（回前台可重试一次）；会话失效/过期结果只释放在途。
     @discardableResult
     mutating func finish(identity: String, attempt: Int, result: Result) -> Bool {

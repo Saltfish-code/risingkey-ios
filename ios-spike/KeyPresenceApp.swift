@@ -196,8 +196,8 @@ struct AdvancedView: View {
                         model.cancelLogin()
                     }
                 }
-                if !model.codeStatus.isEmpty {
-                    Text(model.codeStatus).font(.callout).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
+                if !model.displayStatusText.isEmpty {
+                    Text(model.displayStatusText).font(.callout).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
                 }
                 if let explanation = model.localSMSMessage {
                     Text("服务端提示（仅本机显示）").font(.caption)
@@ -383,6 +383,8 @@ final class PresenceModel: ObservableObject {
     @Published private(set) var keyPrepBlocked = false
     @Published private(set) var keyPrepOffline = false
     private var keyPrepController = KeyPrepController()
+    /// E13 文案：查询成功触发准备后只置位，不把瞬态提示写进 codeStatus；显示由实时准备状态派生。
+    @Published private(set) var queryPrepActive = false
     private var didFinishInit = false
     @Published private(set) var authDone = false
     @Published private(set) var linkUp = false
@@ -416,6 +418,11 @@ final class PresenceModel: ObservableObject {
         if keyPrepOffline { return "缺网络：联网回到前台后自动准备" }
         return "尚未准备钥匙（可使用高级页下载或回前台自动准备）"
     }
+    /// E13 文案：查询后的提示由实时准备状态派生（与首页 keyPrepStatusText 同源）；完成/离线/暂停/就绪后不再显示“正在自动准备”。
+    var queryPrepStatusText: String? {
+        queryPrepActive ? keyPrepController.queryStatusText(isReady: currentKeyReady) : nil
+    }
+    var displayStatusText: String { queryPrepStatusText ?? codeStatus }
     var canConnectIccd: Bool {
         FieldSession.canConnect(running: running, linkUp: linkUp, connecting: connecting, conflict: conflict,
                                 targetFresh: targetFresh, armed: armed, probing: probing,
@@ -891,6 +898,11 @@ final class PresenceModel: ObservableObject {
         invalidateIdentity(previousPhone: phone, previousVIN: vin)
         guard session === api else { return }
         busy = true
+        // E13 文案：新操作开始时结束上一次查询的派生提示；同时清掉它留下的兜底文字，避免盖住后续操作提示。
+        if queryPrepActive {
+            queryPrepActive = false
+            if codeStatus == "查询成功，尚未下载钥匙。" { codeStatus = "" }
+        }
         Task {
             defer {
                 // E13：手动下载结束不再强制触发自动下载（成功已就绪；拒绝/断网由协调器记录，回前台再按一次规则重试）。
@@ -899,12 +911,8 @@ final class PresenceModel: ObservableObject {
                 activeStep = nil
                 busy = false
                 triggerAutoPrepareKey(forceRetry: resetAuto)
-                // E13 后续：查询成功后的提示与实际准备状态一致（正在准备/已暂停/已载入）。
-                if wasQuery && hasKeyID {
-                    if keyPrepInFlight { codeStatus = "查询成功，正在自动准备钥匙…" }
-                    else if keyPrepBlocked { codeStatus = "查询成功，已暂停自动准备（请先确认绑定或授权）。" }
-                    else if currentKeyReady { codeStatus = "查询成功，钥匙已载入（车辆未确认）。" }
-                }
+                // E13 文案：查询成功仅置位，提示由 queryPrepStatusText 从实时准备状态派生；异步完成/离线/拒绝后自动更新，不改写 codeStatus。
+                if wasQuery && hasKeyID { queryPrepActive = true }
             }
             do {
                 try await work()
@@ -954,6 +962,7 @@ final class PresenceModel: ObservableObject {
         clearKey()
         keyPrepController.invalidate()
         syncKeyPrepPublished()
+        queryPrepActive = false
         stage = .idle
         vcode = ""
         vehicleChoices = []

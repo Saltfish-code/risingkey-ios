@@ -1245,6 +1245,47 @@ do {
     expect(calls == 5, "E13Q", "E13Q 假服务总调用计数与预期一致")
 }
 
+// E13T 查询后文案从实时状态派生：等待/成功/离线/拒绝/未启动各态文案正确，三种异步结果完成后均不再显示“正在自动准备”。
+do {
+    let id = "user1|VIN1|key1"
+    var c = KeyPrepController()
+    let d1 = c.startAuto(identity: id, isReady: false, eligible: true, forceRetry: true)
+    if case .started(_) = d1 {} else { expect(false, "E13T", "查询后自动准备应启动") }
+    let a1 = c.gate.attempt
+    expect(c.queryStatusText(isReady: false) == "查询成功，正在自动准备钥匙…", "E13T", "准备在途提示正在自动准备")
+    expect(c.queryStatusText(isReady: false).contains("正在自动准备"), "E13T", "在途文案应提示正在准备")
+    // 结果1：成功 → 已载入（不再提示正在准备）。
+    _ = c.finish(identity: id, attempt: a1, result: .loaded)
+    expect(c.queryStatusText(isReady: true) == "查询成功，钥匙已载入（车辆未确认）。", "E13T", "成功文案应为已载入")
+    expect(!c.queryStatusText(isReady: true).contains("正在"), "E13T", "成功后不得残留正在准备")
+    // 结果2：离线（超时/断网）→ 缺网络提示（不再提示正在准备）。
+    var c2 = KeyPrepController()
+    let d2 = c2.startAuto(identity: id, isReady: false, eligible: true, forceRetry: true)
+    if case .started(_) = d2 {} else { expect(false, "E13T", "离线场景应启动") }
+    _ = c2.finish(identity: id, attempt: c2.gate.attempt, result: .offline)
+    expect(c2.queryStatusText(isReady: false) == "查询成功，缺网络：联网回到前台后自动准备。", "E13T", "离线文案应提示缺网络")
+    expect(!c2.queryStatusText(isReady: false).contains("正在"), "E13T", "离线后不得残留正在准备")
+    // 结果3：明确拒绝（403/缺材料）→ 已暂停（不再提示正在准备）。
+    var c3 = KeyPrepController()
+    let d3 = c3.startAuto(identity: id, isReady: false, eligible: true, forceRetry: true)
+    if case .started(_) = d3 {} else { expect(false, "E13T", "拒绝场景应启动") }
+    _ = c3.finish(identity: id, attempt: c3.gate.attempt, result: .blocked)
+    expect(c3.queryStatusText(isReady: false) == "查询成功，已暂停自动准备（请先确认绑定或授权）。", "E13T", "拒绝文案应提示已暂停")
+    expect(!c3.queryStatusText(isReady: false).contains("正在"), "E13T", "拒绝后不得残留正在准备")
+    // 未启动/回前台前兜底文案也不提示正在准备；已暂停后即使调用失败也不回到正在准备。
+    var c4 = KeyPrepController()
+    expect(c4.queryStatusText(isReady: false) == "查询成功，尚未自动准备钥匙（可手动下载或回前台重试）。", "E13T", "兜底文案不报正在准备")
+    expect(!c4.queryStatusText(isReady: false).contains("正在"), "E13T", "兜底文案不得含正在")
+    // 迟到结果被丢弃时不改变当前文案（旧尝试不影响新状态）。
+    var c5 = KeyPrepController()
+    let d5 = c5.startAuto(identity: id, isReady: false, eligible: true, forceRetry: true)
+    if case .started(_) = d5 {} else { expect(false, "E13T", "迟到场景应启动") }
+    let oldAttempt = c5.gate.attempt
+    c5.invalidate()
+    expect(c5.finish(identity: id, attempt: oldAttempt, result: .loaded) == false, "E13T", "旧结果不得生效")
+    expect(c5.queryStatusText(isReady: false) == "查询成功，尚未自动准备钥匙（可手动下载或回前台重试）。", "E13T", "丢弃旧结果后文案不变")
+}
+
 let eventTotal = vectors.cases.reduce(0) { $0 + $1.events.count }
 print("------------------------------------------------------------")
 print("OFFLINE CASES: \(passCount)/\(vectors.cases.count) cases passed, \(eventTotal) events, \(failures.count) failures")

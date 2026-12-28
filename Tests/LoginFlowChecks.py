@@ -404,9 +404,22 @@ class LoginFlowChecks(unittest.TestCase):
         self.ordered("clearLogin", "clearKey()", "keyPrepController.invalidate()", "syncKeyPrepPublished()", "stage = .idle")
         self.assertIn(".disabled(model.stage != .ready || model.normalizedVIN.count != 17 || model.keyPrepInFlight)", SOURCE)
         self.assertIn("let wasQuery = activeStep == .queryKey", method("run"))
-        self.assertIn("if wasQuery && hasKeyID {", method("run"))
-        for text in ("查询成功，正在自动准备钥匙…", "查询成功，已暂停自动准备（请先确认绑定或授权）。", "查询成功，钥匙已载入（车辆未确认）。"):
-            self.assertIn(text, SOURCE)
+        self.assertIn("if wasQuery && hasKeyID { queryPrepActive = true }", method("run"))
+        self.assertIn("var queryPrepActive = false", SOURCE)
+        self.assertIn("var queryPrepStatusText: String? {", SOURCE)
+        self.assertIn("var displayStatusText: String { queryPrepStatusText ?? codeStatus }", SOURCE)
+        self.assertIn("Text(model.displayStatusText)", SOURCE)
+        self.assertIn("func queryStatusText(isReady: Bool) -> String {", session)
+        self.assertNotIn('codeStatus = "查询成功，正在自动准备钥匙…"', SOURCE)
+        self.assertNotIn('codeStatus = "查询成功，已暂停', SOURCE)
+        self.assertNotIn('codeStatus = "查询成功，钥匙已载入', SOURCE)
+        self.assertNotIn('codeStatus = "查询成功，缺网络', SOURCE)
+        self.assertIn('codeStatus = "查询成功，尚未下载钥匙。"', SOURCE)
+        self.assertNotIn("查询成功，正在自动准备钥匙…", SOURCE)
+        for text in ("查询成功，正在自动准备钥匙…", "查询成功，已暂停自动准备（请先确认绑定或授权）。",
+                     "查询成功，钥匙已载入（车辆未确认）。", "查询成功，缺网络：联网回到前台后自动准备。",
+                     "查询成功，尚未自动准备钥匙（可手动下载或回前台重试）。"):
+            self.assertIn(text, session)
         connect = method("connectIccd")
         self.assertIn("guard let client = iccd, !connecting, !linkUp, !fieldSnap.ended, currentKeyReady else", connect)
         self.assertIn("guard field.requestConnect(keyReady: currentKeyReady) else", connect)
