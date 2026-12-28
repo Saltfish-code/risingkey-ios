@@ -30,6 +30,8 @@ struct FieldErrorRecord: Codable, Equatable {
     var isLate: Bool
     var afterStop: Bool
     var attribution: String
+    var source: String?
+    var waiting: String?
 }
 
 struct FieldKeyEvent: Codable, Equatable {
@@ -94,6 +96,8 @@ struct FieldRoundReport: Codable, Equatable {
     var recoveryNotice: String?
     var uiFlags: [String]
     var ignoredForeignEvents: Int
+    var lastMilestone: String?
+    var waitingStep: String?
 }
 
 struct FieldSnapshot: Equatable {
@@ -327,7 +331,8 @@ final class FieldSession {
             rr.ended = true
             let err = FieldErrorRecord(domain: "无", code: nil, hasSystemError: false,
                                        phase: "目标不明确", atMs: t, seq: seq, isTimeout: false,
-                                       isLate: false, afterStop: rr.userStopRequested, attribution: "未知")
+                                       isLate: false, afterStop: rr.userStopRequested, attribution: "未知",
+                                       source: "目标歧义", waiting: nil)
             if rr.firstCause == nil { rr.firstCause = err }
         }
     }
@@ -404,7 +409,8 @@ final class FieldSession {
     }
 
     /// 系统断开或异步写入/订阅失败；error 为 nil 时错误域记“无”，不伪造 0 或 -1。
-    func disconnect(domain: String?, code: Int?) {
+    /// E10：source 为失败回调来源，waiting 为失败时正在等待的步骤；phase 仍保留最后可靠阶段。
+    func disconnect(domain: String?, code: Int?, source: String? = nil, waiting: String? = nil) {
         guard let r = report, r.roundIndex > 0 else { return }
         let dom = FieldPrivacy.domain(domain)
         let hasSystemError = dom != "无"
@@ -412,7 +418,8 @@ final class FieldSession {
         recordEvent("disconnect", detail: "domain=\(dom) code=\(FieldPrivacy.codeText(code))", ended: true) { rr, seq, t in
             let err = FieldErrorRecord(domain: dom, code: code, hasSystemError: hasSystemError,
                                        phase: rr.lastReliablePhase, atMs: t, seq: seq, isTimeout: false,
-                                       isLate: false, afterStop: rr.userStopRequested, attribution: "未知")
+                                       isLate: false, afterStop: rr.userStopRequested, attribution: "未知",
+                                       source: source ?? "系统断开", waiting: waiting ?? rr.waitingStep)
             if rr.userStopRequested {
                 rr.disconnectAfterStop = true
                 self.appendLaterError(&rr, err)
@@ -438,13 +445,14 @@ final class FieldSession {
         }
     }
 
-    func asyncFailure(domain: String? = "异步", code: Int? = nil) {
+    func asyncFailure(domain: String? = "异步", code: Int? = nil, source: String? = nil, waiting: String? = nil) {
         guard let r = report, !isTerminal(r) else { return }
         let dom = FieldPrivacy.domain(domain ?? "异步")
         recordEvent("asyncFailure", detail: "domain=\(dom) code=\(FieldPrivacy.codeText(code))", ended: true) { rr, seq, t in
             let err = FieldErrorRecord(domain: dom, code: code, hasSystemError: true,
                                        phase: rr.lastReliablePhase, atMs: t, seq: seq, isTimeout: false,
-                                       isLate: false, afterStop: rr.userStopRequested, attribution: "未知")
+                                       isLate: false, afterStop: rr.userStopRequested, attribution: "未知",
+                                       source: source ?? "异步失败", waiting: waiting ?? rr.waitingStep)
             if rr.firstCause == nil { rr.firstCause = err } else { self.appendLaterError(&rr, err) }
             rr.authFailed = true
             rr.localResponseSent = false
@@ -533,7 +541,8 @@ final class FieldSession {
         recordEvent("permissionLost", detail: "stoppedNoPrompt", ended: true) { rr, seq, t in
             let err = FieldErrorRecord(domain: "无", code: nil, hasSystemError: false,
                                        phase: rr.lastReliablePhase, atMs: t, seq: seq, isTimeout: false,
-                                       isLate: false, afterStop: rr.userStopRequested, attribution: "系统权限撤销")
+                                       isLate: false, afterStop: rr.userStopRequested, attribution: "系统权限撤销",
+                                       source: "系统权限撤销", waiting: nil)
             if rr.firstCause == nil { rr.firstCause = err }
             rr.status = "权限不足"
             rr.phase = "权限不足"
@@ -653,12 +662,29 @@ final class FieldSession {
     /// BLE 失败回调的统一入口：PresenceModel.handleIccdFailure 与离线入口测试共用此转换。
     /// phase == "超时"（20 秒连接/订阅超时）记为超时首因，不伪装成普通断开或系统错误；
     /// 本地已发送后的写入失败走异步失败；其余系统断开走 disconnect（无错误时域=无、码=空）。
+    private static func failureSource(for phase: String) -> String {
+        switch phase {
+        case "超时": return "超时"
+        case "连接": return "连接失败回调"
+        case "服务发现", "发现服务": return "服务发现失败"
+        case "发现特征", "特征发现": return "特征发现失败"
+        case "订阅": return "订阅失败"
+        case "写入": return "写入失败"
+        case "断开": return "系统断开"
+        case "服务已失效": return "服务失效回调"
+        case "蓝牙状态": return "蓝牙状态不可用"
+        case "设备不可用": return "连接发起失败"
+        default: return "未知"
+        }
+    }
+
     func iccdFailure(phase: String, domain: String?, code: Int?) {
         guard let r = report else { return }
+        let source = FieldSession.failureSource(for: phase)
         if isTerminal(r) {
             // 已终态（超时/失败/停止等）后再来的系统断开只追加为后续事件，不改首因与结果。
-            if phase == "断开" || phase == "连接" || phase == "订阅" || phase == "蓝牙状态" {
-                disconnect(domain: domain, code: code)
+            if phase == "断开" || phase == "连接" || phase == "订阅" || phase == "蓝牙状态" || phase == "写入" {
+                disconnect(domain: domain, code: code, source: source, waiting: r.waitingStep)
             }
             return
         }
@@ -667,10 +693,30 @@ final class FieldSession {
         if phase == "超时" {
             deadline()
         } else if phase == "写入", r.localResponseSent, r.linkState == "本地已发送" {
-            asyncFailure(domain: domain ?? "异步", code: code)
+            asyncFailure(domain: domain ?? "异步", code: code, source: source, waiting: r.waitingStep)
         } else {
-            disconnect(domain: domain, code: code)
+            disconnect(domain: domain, code: code, source: source, waiting: r.waitingStep)
         }
+    }
+
+    static let milestoneWhitelist: Set<String> = [
+        "连接请求已发出", "系统已连接", "服务发现完成", "特征发现完成", "通知已订阅",
+        "通知已订阅（写特征缺失）", "GATT完整就绪", "Step1响应已发送",
+        "本地响应已发送（车辆未确认）"
+    ]
+    static let waitingWhitelist: Set<String> = [
+        "等待连接回调", "等待服务发现", "等待特征发现", "等待通知订阅结果",
+        "等待写特征/重新发现服务", "等待认证帧", "等待第二步帧", "等待认证完成", "连接等待复核", "未知"
+    ]
+
+    /// E10：记录最后成功里程碑与当前等待步骤（仅固定枚举；终态后迟到进度忽略）。
+    func noteProgress(milestone: String? = nil, waiting: String? = nil) {
+        guard var r = report, r.roundIndex > 0, r.phase != "恢复受限", !isTerminal(r) else { return }
+        if let milestone, FieldSession.milestoneWhitelist.contains(milestone) { r.lastMilestone = milestone }
+        if let waiting, FieldSession.waitingWhitelist.contains(waiting) { r.waitingStep = waiting }
+        guard r != report else { return }
+        report = r
+        persist()
     }
 
     /// 认证/协议里程碑（只接受固定名称与白名单细节，不含报文内容）。
@@ -860,14 +906,15 @@ final class FieldSession {
         lines.append("版本 \(r.appVersion) (\(r.build)) · 提交 \(r.shortCommit) · 平台 \(r.platform) · 开始 \(r.startedAtWall)")
         lines.append("轮次 #\(r.roundIndex) · 编号 \(r.roundId) · 结果 \(shown) · 阶段 \(r.phase)")
         if let c = r.firstCause {
-            lines.append("首因: 阶段 \(c.phase) · 错误域 \(c.domain) · 码 \(FieldPrivacy.codeText(c.code)) · 系统错误 \(c.hasSystemError ? "有" : "无") · 超时 \(c.isTimeout ? "是" : "否") · 停止后 \(c.afterStop ? "是" : "否") · 归因 \(c.attribution) · t=\(c.atMs)ms seq=\(c.seq)")
+            lines.append("首因: 阶段 \(c.phase) · 错误域 \(c.domain) · 码 \(FieldPrivacy.codeText(c.code)) · 系统错误 \(c.hasSystemError ? "有" : "无") · 超时 \(c.isTimeout ? "是" : "否") · 停止后 \(c.afterStop ? "是" : "否") · 归因 \(c.attribution) · 失败来源 \(c.source ?? "未知") · 失败时等待 \(c.waiting ?? "未知") · t=\(c.atMs)ms seq=\(c.seq)")
         } else {
             lines.append("首因: 无")
         }
         for (index, e) in r.laterErrors.enumerated() {
-            lines.append("后续错误\(index + 1): 阶段 \(e.phase) · 错误域 \(e.domain) · 码 \(FieldPrivacy.codeText(e.code)) · 系统错误 \(e.hasSystemError ? "有" : "无") · 超时 \(e.isTimeout ? "是" : "否") · 停止后 \(e.afterStop ? "是" : "否") · 归因 \(e.attribution) · t=\(e.atMs)ms seq=\(e.seq)")
+            lines.append("后续错误\(index + 1): 阶段 \(e.phase) · 错误域 \(e.domain) · 码 \(FieldPrivacy.codeText(e.code)) · 系统错误 \(e.hasSystemError ? "有" : "无") · 超时 \(e.isTimeout ? "是" : "否") · 停止后 \(e.afterStop ? "是" : "否") · 归因 \(e.attribution) · 来源 \(e.source ?? "未知") · 等待 \(e.waiting ?? "未知") · t=\(e.atMs)ms seq=\(e.seq)")
         }
         lines.append("最后可靠阶段 \(r.lastReliablePhase) · 链路 \(r.linkState) · 本地响应已发 \(r.localResponseSent ? "是" : "否") · 车辆确认 否（未知）")
+        lines.append("进度: 最后成功 \(r.lastMilestone ?? "无") · 当前等待 \(r.waitingStep ?? "无")")
         lines.append("时间(单调ms): 开始 \(r.startedAtMs) · 最后 \(r.lastEventAtMs) · 事件 \(r.totalEvents) · 丢弃 \(r.droppedEvents)")
         let lastSeen = r.lastSeenMs.map { " · 最后见目标 \($0)ms" } ?? ""
         let gap = r.recheckGapMs.map { " · 后台空窗 \($0)ms" } ?? ""
@@ -1005,7 +1052,8 @@ final class FieldSession {
     private func recordFirstTimeout(_ rr: inout FieldRoundReport, seq: Int, t: Int64) {
         let err = FieldErrorRecord(domain: "无", code: nil, hasSystemError: false,
                                    phase: rr.lastReliablePhase, atMs: t, seq: seq, isTimeout: true,
-                                   isLate: false, afterStop: rr.userStopRequested, attribution: "未知")
+                                   isLate: false, afterStop: rr.userStopRequested, attribution: "未知",
+                                   source: "超时", waiting: rr.waitingStep)
         if rr.firstCause == nil { rr.firstCause = err } else { self.appendLaterError(&rr, err) }
     }
 
@@ -1024,11 +1072,90 @@ final class FieldSession {
             keyMaterialReady: false, officialStatus: nil, officialKeyState: nil, officialKeySource: nil,
             pairingPrompt: nil, pairingAccepted: false,
             permissionsRequested: 0, saveFailed: false, saveNotice: nil, recoveryNotice: nil,
-            uiFlags: [], ignoredForeignEvents: 0)
+            uiFlags: [], ignoredForeignEvents: 0, lastMilestone: nil, waitingStep: nil)
     }
 
     private static func makeRoundId() -> String {
         let raw = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         return String(raw.prefix(8))
+    }
+}
+
+/// E11：GATT 就绪纯状态跟踪。通知订阅完成不等于完整就绪：
+/// 缺写特征时不发布 ready、保留连接超时，只允许一次自动重新发现；补齐后仅发布一次完整就绪；
+/// 断开/关闭后迟到回调不得再发布旧轮就绪。
+struct LinkReadiness: Equatable {
+    enum State: String { case idle, connecting, waitingServices, waitingCharacteristics, waitingNotify, missingWrite, ready, closed }
+    enum Action: Equatable { case none, rediscover, missingBounded, publishReady }
+
+    private(set) var state: State = .idle
+    private(set) var pendingServices = 0
+    private(set) var notifyTotal = 0
+    private(set) var notifyReady = 0
+    private(set) var hasWrite = false
+    private(set) var rediscoveries = 0
+    private(set) var readyPublished = false
+
+    var keepTimeoutActive: Bool {
+        state == .connecting || state == .waitingServices || state == .waitingCharacteristics
+            || state == .waitingNotify || state == .missingWrite
+    }
+
+    mutating func reset() {
+        self = LinkReadiness()
+    }
+
+    mutating func beginConnect() {
+        reset()
+        state = .connecting
+    }
+
+    mutating func connected() {
+        guard state == .connecting else { return }
+        state = .waitingServices
+    }
+
+    mutating func servicesDiscovered(count: Int) {
+        guard state != .idle, state != .closed, state != .ready else { return }
+        pendingServices = count
+        notifyTotal = 0
+        notifyReady = 0
+        state = count > 0 ? .waitingCharacteristics : .waitingNotify
+    }
+
+    mutating func update(pending: Int, hasWrite: Bool, notifyTotal: Int, notifyReady: Int) {
+        guard state != .idle, state != .closed, state != .ready else { return }
+        self.pendingServices = pending
+        self.hasWrite = hasWrite
+        self.notifyTotal = notifyTotal
+        self.notifyReady = min(notifyTotal, notifyReady)
+        if pending > 0 {
+            state = .waitingCharacteristics
+        } else if notifyTotal == 0 || self.notifyReady < notifyTotal {
+            state = .waitingNotify
+        }
+    }
+
+    mutating func markClosed() {
+        state = .closed
+    }
+
+    mutating func evaluate() -> Action {
+        guard state != .idle, state != .closed, state != .ready, !readyPublished else { return .none }
+        guard pendingServices == 0, notifyTotal > 0, notifyReady >= notifyTotal else { return .none }
+        if hasWrite {
+            state = .ready
+            readyPublished = true
+            return .publishReady
+        }
+        if state != .missingWrite {
+            state = .missingWrite
+            if rediscoveries < 1 {
+                rediscoveries += 1
+                return .rediscover
+            }
+            return .missingBounded
+        }
+        return .none
     }
 }

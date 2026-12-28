@@ -835,6 +835,107 @@ do {
     }
 }
 
+// E10 失败来源/当前等待/最后成功里程碑：同域同码五类来源可区分；服务发现前断开与等待订阅时断开可区分；离线重读一致；迟到不改首因。
+do {
+    func failSummary(milestone: String, waiting: String, phase: String, source: String) -> String {
+        let fs = MemoryFieldFileSystem()
+        let store = FieldReportStore(directory: "/offline/e10", fs: fs)
+        var clock: Int64 = 0
+        let s = FieldSession(info: info, store: store, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
+        s.startRound(keyMaterialReady: true)
+        clock = 10
+        s.markTargetSeen()
+        clock = 20
+        _ = s.requestConnect()
+        s.noteProgress(milestone: milestone, waiting: waiting)
+        clock = 30
+        s.iccdFailure(phase: phase, domain: "A", code: 7)
+        let mem = s.exportSummary()
+        let first = s.report?.firstCause
+        expect(first?.domain == "A" && first?.code == 7 && first?.source == source && first?.waiting == waiting, "E10", "首因来源/等待/域码不符：\(phase) -> \(String(describing: first?.source))/\(String(describing: first?.waiting))")
+        expect(mem.contains("失败来源 \(source)") && mem.contains("失败时等待 \(waiting)") && mem.contains("最后成功 \(milestone)"), "E10", "内存摘要缺少来源/等待/里程碑：\(phase)")
+        let disk = decodeReports(fs).first.map { FieldSession.summary(for: $0, info: info) } ?? ""
+        expect(disk.contains("失败来源 \(source)") && disk.contains("失败时等待 \(waiting)") && disk.contains("最后成功 \(milestone)"), "E10", "离线读回摘要缺少来源/等待/里程碑：\(phase)")
+        // 迟到进度与迟到断开不得覆盖首因
+        clock = 40
+        s.noteProgress(milestone: "GATT完整就绪", waiting: "等待认证帧")
+        s.iccdFailure(phase: "断开", domain: "B", code: 9)
+        expect(s.report?.firstCause?.domain == "A" && s.report?.firstCause?.code == 7 && s.report?.firstCause?.source == source, "E10", "迟到事件不得覆盖首因：\(phase)")
+        expect(!s.exportSummary().contains("最后成功 GATT完整就绪"), "E10", "终态后迟到进度不得改写里程碑")
+        return mem
+    }
+    let sConnect = failSummary(milestone: "连接请求已发出", waiting: "等待连接回调", phase: "连接", source: "连接失败回调")
+    let sService = failSummary(milestone: "系统已连接", waiting: "等待服务发现", phase: "发现服务", source: "服务发现失败")
+    let sChar = failSummary(milestone: "服务发现完成", waiting: "等待特征发现", phase: "发现特征", source: "特征发现失败")
+    let sSub = failSummary(milestone: "特征发现完成", waiting: "等待通知订阅结果", phase: "订阅", source: "订阅失败")
+    let sDisc = failSummary(milestone: "通知已订阅", waiting: "等待认证帧", phase: "断开", source: "系统断开")
+    let sDiscDuringSub = failSummary(milestone: "特征发现完成", waiting: "等待通知订阅结果", phase: "断开", source: "系统断开")
+    let all = [sConnect, sService, sChar, sSub, sDisc, sDiscDuringSub]
+    expect(Set(all).count == 6, "E10", "六种组合摘要应互不相同")
+    expect(!sService.contains("失败来源 连接失败回调"), "E10", "服务发现失败不得与连接失败混淆")
+    expect(!sSub.contains("失败来源 特征发现失败"), "E10", "订阅失败不得与特征发现失败混淆")
+    expect(sDiscDuringSub != sDisc && !sDiscDuringSub.contains("等待认证帧"), "E10", "等待订阅时断开与就绪后断开应可区分")
+}
+
+// E11 GATT 就绪门控：通知先完成/能力后补齐/始终缺失/等待时断开/旧轮迟到成功/正常一次就绪；摘要不得先报完整就绪。
+do {
+    var r = LinkReadiness()
+    r.beginConnect()
+    expect(r.state == .connecting && r.keepTimeoutActive && !r.readyPublished, "E11", "连接中应保留超时且未就绪")
+    r.connected()
+    r.servicesDiscovered(count: 2)
+    r.update(pending: 1, hasWrite: false, notifyTotal: 1, notifyReady: 0)
+    expect(r.evaluate() == .none && r.state == .waitingCharacteristics && !r.readyPublished, "E11", "特征未发现完不得就绪")
+    r.update(pending: 0, hasWrite: false, notifyTotal: 2, notifyReady: 1)
+    expect(r.evaluate() == .none && r.state == .waitingNotify && !r.readyPublished, "E11", "通知未全部订阅不得就绪")
+    r.update(pending: 0, hasWrite: false, notifyTotal: 2, notifyReady: 2)
+    expect(r.evaluate() == .rediscover && r.state == .missingWrite && !r.readyPublished && r.keepTimeoutActive, "E11", "写特征缺失只能先重新发现，不得先报就绪")
+    expect(r.evaluate() == .none && !r.readyPublished, "E11", "缺失状态未补齐不能重复动作")
+    r.update(pending: 0, hasWrite: true, notifyTotal: 2, notifyReady: 2)
+    expect(r.evaluate() == .publishReady && r.state == .ready && r.readyPublished && !r.keepTimeoutActive, "E11", "能力补齐后发布一次完整就绪")
+    expect(r.evaluate() == .none, "E11", "就绪只发布一次")
+    var r2 = LinkReadiness()
+    r2.beginConnect(); r2.connected(); r2.servicesDiscovered(count: 1)
+    r2.update(pending: 0, hasWrite: false, notifyTotal: 1, notifyReady: 1)
+    expect(r2.evaluate() == .rediscover && !r2.readyPublished, "E11", "首次缺失重新发现")
+    r2.servicesDiscovered(count: 2)
+    r2.update(pending: 0, hasWrite: false, notifyTotal: 1, notifyReady: 1)
+    expect(r2.evaluate() == .missingBounded && r2.state == .missingWrite && !r2.readyPublished && r2.keepTimeoutActive, "E11", "始终缺失保留超时与缺失状态")
+    var r3 = LinkReadiness()
+    r3.beginConnect(); r3.connected(); r3.servicesDiscovered(count: 1)
+    r3.update(pending: 0, hasWrite: false, notifyTotal: 1, notifyReady: 1)
+    _ = r3.evaluate()
+    r3.markClosed()
+    r3.update(pending: 0, hasWrite: true, notifyTotal: 2, notifyReady: 2)
+    expect(r3.evaluate() == .none && r3.state == .closed && !r3.readyPublished && !r3.keepTimeoutActive, "E11", "断开后迟到成功不得发布旧轮就绪")
+    var r4 = LinkReadiness()
+    r4.beginConnect(); r4.connected(); r4.servicesDiscovered(count: 2)
+    r4.update(pending: 1, hasWrite: true, notifyTotal: 1, notifyReady: 0)
+    expect(r4.evaluate() == .none, "E11", "服务未发现完不变")
+    r4.update(pending: 0, hasWrite: true, notifyTotal: 2, notifyReady: 2)
+    expect(r4.evaluate() == .publishReady && r4.readyPublished, "E11", "正常一次就绪")
+    expect(r4.evaluate() == .none, "E11", "正常就绪不重复")
+    let fs = MemoryFieldFileSystem()
+    let store = FieldReportStore(directory: "/offline/e11", fs: fs)
+    var clock: Int64 = 0
+    let s = FieldSession(info: info, store: store, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
+    s.startRound(keyMaterialReady: true)
+    clock = 10; s.markTargetSeen()
+    clock = 20; _ = s.requestConnect()
+    s.noteProgress(milestone: "通知已订阅（写特征缺失）", waiting: "等待写特征/重新发现服务")
+    let mid = s.exportSummary()
+    expect(mid.contains("最后成功 通知已订阅（写特征缺失）") && mid.contains("当前等待 等待写特征/重新发现服务"), "E11", "缺失状态应写入摘要")
+    expect(!mid.contains("GATT完整就绪") && !mid.contains("linkReady"), "E11", "缺失时摘要不得报完整就绪")
+    clock = 30
+    s.iccdFailure(phase: "超时", domain: nil, code: nil)
+    let end = s.exportSummary()
+    expect(end.contains("首因") && end.contains("超时") && end.contains("失败时等待 等待写特征/重新发现服务") && end.contains("失败来源 超时"), "E11", "等待超时首因应带等待步骤与来源")
+    let diskEnd = decodeReports(fs).first.map { FieldSession.summary(for: $0, info: info) } ?? ""
+    expect(diskEnd.contains("最后成功 通知已订阅（写特征缺失）") && diskEnd.contains("失败时等待 等待写特征/重新发现服务"), "E11", "离线读回缺失/超时状态一致")
+    s.noteProgress(milestone: "GATT完整就绪", waiting: "等待认证帧")
+    expect(!s.exportSummary().contains("最后成功 GATT完整就绪"), "E11", "终态后迟到进度不得改写")
+}
+
 let eventTotal = vectors.cases.reduce(0) { $0 + $1.events.count }
 print("------------------------------------------------------------")
 print("OFFLINE CASES: \(passCount)/\(vectors.cases.count) cases passed, \(eventTotal) events, \(failures.count) failures")

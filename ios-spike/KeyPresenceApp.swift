@@ -1284,6 +1284,9 @@ final class PresenceModel: ObservableObject {
                 client.onFailure = { [weak self] phase, domain, code in
                     self?.handleIccdFailure(phase: phase, domain: domain, code: code)
                 }
+                client.onProgress = { [weak self] milestone, waiting in
+                    self?.field.noteProgress(milestone: milestone, waiting: waiting)
+                }
                 client.onFrame = { [weak self] flags, seq, payload in
                     self?.handleIccdFrame(flags: flags, seq: seq, payload: payload)
                 }
@@ -1371,10 +1374,12 @@ final class PresenceModel: ObservableObject {
                 authFailed = false
                 authDone = true
                 field.localResponseReturned()
+                field.noteProgress(milestone: "本地响应已发送（车辆未确认）", waiting: "等待认证完成")
                 append("本地流程返回，尚未核实车辆授权与车门状态")
             } else {
                 append("已回发 GetProcessDataResponse（认证 step2）")
                 field.noteProtocol("authStep1ResponseSent", detail: "msg=1/1")
+                field.noteProgress(milestone: "Step1响应已发送", waiting: "等待第二步帧")
             }
         } catch {
             authDone = false

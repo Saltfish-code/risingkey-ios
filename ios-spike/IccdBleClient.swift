@@ -21,9 +21,12 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     var onLinkChange: ((Bool) -> Void)?
     /// 异步失败：阶段、系统错误域（可为 nil=无错误）、系统错误码（可为 nil=无码）。
     var onFailure: ((_ phase: String, _ domain: String?, _ code: Int?) -> Void)?
+    /// E10：固定枚举的进度里程碑与当前等待步骤（不含设备标识/报文/自由文本）。
+    var onProgress: ((_ milestone: String?, _ waiting: String?) -> Void)?
 
     private var timeout: Timer?
     private var ready = false
+    private var readiness = LinkReadiness()
     private var connecting = false
     private var central: CBCentralManager!
     private var peripheral: CBPeripheral?
@@ -79,13 +82,15 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         }
         // CBPeripheral 必须由发起连接的 central 获取。
         guard let p = central.retrievePeripherals(withIdentifiers: [candidate.identifier]).first else {
-            fail("设备已不可用，请重新扫描", phase: "连接")
+            fail("设备已不可用，请重新扫描", phase: "设备不可用")
             return false
         }
         peripheral = p
         connecting = true
+        readiness.beginConnect()
         p.delegate = self
         onLog("正在连接，等待服务和通知订阅")
+        onProgress?("连接请求已发出", "等待连接回调")
         timeout = Timer.scheduledTimer(withTimeInterval: 20, repeats: false) { [weak self] _ in
             self?.fail("连接或订阅超时", phase: "超时")
         }
@@ -130,6 +135,7 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         notifyChars = []
         pendingServices = 0
         ready = false
+        readiness.markClosed()
         connecting = false
         subscribing = false
         IccdFramer.reset()
@@ -199,6 +205,8 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         guard self.peripheral === peripheral else { return }
+        readiness.connected()
+        onProgress?("系统已连接", "等待服务发现")
         onLog("已连接，开始发现服务")
         peripheral.discoverServices(nil)
     }
@@ -235,28 +243,38 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
             return fail("未发现目标服务或服务发现失败", phase: "发现服务")
         }
         pendingServices = services.count
+        onProgress?("服务发现完成", "等待特征发现")
         // Official DigitalKeyService scans every service: write=FFFD, notify=FFE1, read=FFFE.
         for s in services { peripheral.discoverCharacteristics(nil, for: s) }
     }
 
-    /// 所有服务的特征都发现完、所有 notify/indicate 特征都订阅成功后才算 GATT 就绪。
-    private func completeReadyIfNeeded() {
-        guard !ready, pendingServices == 0, !notifyChars.isEmpty,
-              notifyChars.allSatisfy({ $0.isNotifying }),
-              let peripheral = self.peripheral else { return }
-        timeout?.invalidate()
-        timeout = nil
-        ready = true
-        connecting = false
-        onLinkChange?(true)
-        if report != nil {
-            report?(.connected, "仅蓝牙链路，钥匙未认证")
-        }
-        if writeChar != nil {
-            onLog("GATT 就绪，通知已订阅（未认证）")
-        } else {
+    /// E11：所有服务特征发现完且通知订阅完成只是“能力待齐”；写特征缺失时不发布完整就绪、保留连接超时。
+    private func evaluateReadiness(_ peripheral: CBPeripheral) {
+        guard self.peripheral === peripheral else { return }
+        readiness.update(pending: pendingServices, hasWrite: writeChar != nil,
+                         notifyTotal: notifyChars.count,
+                         notifyReady: notifyChars.filter { $0.isNotifying }.count)
+        switch readiness.evaluate() {
+        case .none:
+            break
+        case .rediscover:
+            onProgress?("通知已订阅（写特征缺失）", "等待写特征/重新发现服务")
             onLog("通知已订阅，写特征缺失；重新发现服务")
             peripheral.discoverServices(nil)
+        case .missingBounded:
+            onProgress?("通知已订阅（写特征缺失）", "等待写特征/重新发现服务")
+            onLog("写特征仍缺失，保留连接超时等待；未发布完整就绪")
+        case .publishReady:
+            timeout?.invalidate()
+            timeout = nil
+            ready = true
+            connecting = false
+            onProgress?("GATT完整就绪", "等待认证帧")
+            onLinkChange?(true)
+            if report != nil {
+                report?(.connected, "仅蓝牙链路，钥匙未认证")
+            }
+            onLog("GATT 就绪，通知已订阅且写特征就绪（未认证）")
         }
     }
 
@@ -282,7 +300,8 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
                 peripheral.setNotifyValue(true, for: c)
             }
         }
-        completeReadyIfNeeded()
+        if pendingServices == 0 { onProgress?("特征发现完成", "等待通知订阅结果") }
+        evaluateReadiness(peripheral)
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
@@ -296,7 +315,10 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         guard characteristic.isNotifying else {
             return fail("通知订阅失败或中断", phase: "订阅")
         }
-        completeReadyIfNeeded()
+        if notifyChars.allSatisfy({ $0.isNotifying }) {
+            onProgress?("通知已订阅", nil)
+        }
+        evaluateReadiness(peripheral)
     }
 
     func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
