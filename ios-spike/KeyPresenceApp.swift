@@ -255,7 +255,7 @@ struct AdvancedView: View {
                         Button("白盒初始化") { model.run { try await model.whiteBoxInit() } }
                             .disabled(model.stage != .ready)
                         Button("查询钥匙") { model.run { try await model.queryKey() } }
-                            .disabled(model.stage != .ready || model.normalizedVIN.count != 17)
+                            .disabled(model.stage != .ready || model.normalizedVIN.count != 17 || model.keyPrepInFlight)
                         Button("下载钥匙") { model.run { try await model.downloadKey() } }
                             .disabled(!model.hasKeyID || model.keyPrepInFlight)
                         Button("时间同步") { model.run { try await model.timeSync() } }
@@ -894,10 +894,17 @@ final class PresenceModel: ObservableObject {
         Task {
             defer {
                 // E13：手动下载结束不再强制触发自动下载（成功已就绪；拒绝/断网由协调器记录，回前台再按一次规则重试）。
+                let wasQuery = activeStep == .queryKey
                 let resetAuto = activeStep == .login || activeStep == .swap || activeStep == .queryKey
                 activeStep = nil
                 busy = false
                 triggerAutoPrepareKey(forceRetry: resetAuto)
+                // E13 后续：查询成功后的提示与实际准备状态一致（正在准备/已暂停/已载入）。
+                if wasQuery && hasKeyID {
+                    if keyPrepInFlight { codeStatus = "查询成功，正在自动准备钥匙…" }
+                    else if keyPrepBlocked { codeStatus = "查询成功，已暂停自动准备（请先确认绑定或授权）。" }
+                    else if currentKeyReady { codeStatus = "查询成功，钥匙已载入（车辆未确认）。" }
+                }
             }
             do {
                 try await work()
@@ -933,8 +940,6 @@ final class PresenceModel: ObservableObject {
     private func clearKey() {
         api.session.keyId = ""
         api.session.vin = ""
-        keyPrepController.invalidate()
-        syncKeyPrepPublished()
         clearHandshake()
     }
 
@@ -947,6 +952,8 @@ final class PresenceModel: ObservableObject {
         countdown = nil
         secondsLeft = 0
         clearKey()
+        keyPrepController.invalidate()
+        syncKeyPrepPublished()
         stage = .idle
         vcode = ""
         vehicleChoices = []
@@ -1207,6 +1214,12 @@ final class PresenceModel: ObservableObject {
 
     func queryKey() async throws {
         guard stage == .ready else { return append("请先完成登录和凭证交换") }
+        // E13 后续：查询入口与自动/手动下载共用在途保护；准备中拒绝查询，不清状态、不并发也不随后重复准备。
+        guard keyPrepController.canStartQuery() else {
+            codeStatus = "钥匙正在准备或下载中，请稍候再查询钥匙。"
+            append("钥匙准备在途，未发起查询，现有状态保持不变")
+            return
+        }
         vin = normalizedVIN
         guard vin.count == 17 else { return append("请输入 17 位 VIN") }
         clearKey()

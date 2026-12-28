@@ -22,6 +22,9 @@ jobs:
           swift "$RUNNER_TEMP/main.swift"
 
   build:
+    # 两次 macOS 排队任务（057 vehicle-checks / 059 build）均在创建后 15 分钟未获 runner 被自动取消。
+    # 让 build 等 vehicle-checks 完成后再单独排队，避免两个 macos-26 任务同时争抢排队窗口；两者仍都必跑。
+    needs: vehicle-checks
     if: github.repository == 'Saltfish-code/risingkey-ios' && github.ref == 'refs/heads/main'
     runs-on: macos-26
     timeout-minutes: 30

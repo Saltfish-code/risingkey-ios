@@ -1328,6 +1328,9 @@ struct KeyPrepController: Equatable {
         return .started(attempt: gate.attempt)
     }
 
+    /// E13 后续：查询钥匙入口共用的在途保护——任何下载在途时拒绝查询，避免清掉在途标记后又触发第二次准备。
+    func canStartQuery() -> Bool { !gate.inFlight }
+
     /// 统一结果处理：成功清暂停/离线；明确拒绝暂停自动；网络类失败仅记离线（回前台可重试一次）；会话失效/过期结果只释放在途。
     @discardableResult
     mutating func finish(identity: String, attempt: Int, result: Result) -> Bool {

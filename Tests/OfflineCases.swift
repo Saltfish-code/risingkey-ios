@@ -1201,6 +1201,50 @@ do {
     expect(calls == 7, "E13C", "假服务总调用计数与预期一致")
 }
 
+// E13Q 查询钥匙在途保护：自动/手动下载在途时查询入口拒绝（不清状态、不并发）；迟到旧结果不覆盖新状态；回前台/查询后不重复准备。
+do {
+    let id = "user1|VIN1|key1"
+    var calls = 0
+    var c = KeyPrepController()
+    let d = c.startAuto(identity: id, isReady: false, eligible: true, forceRetry: false)
+    if case .started(_) = d { calls += 1 } else { expect(false, "E13Q", "自动入口应启动") }
+    let a = c.gate.attempt
+    expect(c.canStartQuery() == false, "E13Q", "自动准备在途时查询入口应被拒绝")
+    expect(c.inFlight && c.gate.attempt == a && calls == 1, "E13Q", "拒绝查询后在途代号不变且不新增请求")
+    expect(c.finish(identity: id, attempt: a, result: .loaded), "E13Q", "在途自动结果按当前代号生效一次")
+    expect(c.canStartQuery(), "E13Q", "在途结束后允许查询")
+    if case .alreadyReady = c.startAuto(identity: id, isReady: true, eligible: true, forceRetry: true) {} else { expect(false, "E13Q", "已就绪后回前台不重复准备") }
+    expect(calls == 1, "E13Q", "查询被拒场景无重复准备请求")
+    // 准备中切车/换编号/退出：invalidate 使旧请求迟到不覆盖新状态；新身份只准备一次。
+    var c2 = KeyPrepController()
+    let d2 = c2.startAuto(identity: id, isReady: false, eligible: true, forceRetry: false)
+    if case .started(_) = d2 { calls += 1 } else { expect(false, "E13Q", "自动入口应启动") }
+    let old = c2.gate.attempt
+    c2.invalidate()
+    expect(c2.canStartQuery(), "E13Q", "失效后查询入口可用")
+    expect(c2.finish(identity: id, attempt: old, result: .loaded) == false, "E13Q", "旧结果迟到不得覆盖新状态")
+    let id2 = "user1|VIN1|key2"
+    let d3 = c2.startAuto(identity: id2, isReady: false, eligible: true, forceRetry: false)
+    if case .started(_) = d3 { calls += 1 } else { expect(false, "E13Q", "新编号可自动准备") }
+    let cur = c2.gate.attempt
+    expect(cur > old && c2.finish(identity: id2, attempt: cur, result: .loaded), "E13Q", "新身份结果生效且代号递增")
+    // 手动在途时查询同样拒绝；结束后查询可用。
+    var c3 = KeyPrepController()
+    let d4 = c3.startManual(identity: id, eligible: true)
+    if case .started(_) = d4 { calls += 1 } else { expect(false, "E13Q", "手动入口应启动") }
+    expect(c3.canStartQuery() == false, "E13Q", "手动下载在途时查询入口也应被拒绝")
+    _ = c3.finish(identity: id, attempt: c3.gate.attempt, result: .offline)
+    expect(c3.canStartQuery() && c3.offline, "E13Q", "手动超时结束后可查询且保持离线标记")
+    // 离线/暂停不影响查询入口（查询是明确用户操作），但查询后不会自动重试被暂停的下载。
+    var c4 = KeyPrepController()
+    let d5 = c4.startManual(identity: id, eligible: true)
+    if case .started(_) = d5 { calls += 1 } else { expect(false, "E13Q", "手动入口应启动") }
+    _ = c4.finish(identity: id, attempt: c4.gate.attempt, result: .blocked)
+    expect(c4.canStartQuery(), "E13Q", "暂停自动后仍允许手动查询")
+    if case .refusedIneligible = c4.startAuto(identity: id, isReady: false, eligible: true, forceRetry: true) {} else { expect(false, "E13Q", "暂停状态不因查询入口解除") }
+    expect(calls == 5, "E13Q", "E13Q 假服务总调用计数与预期一致")
+}
+
 let eventTotal = vectors.cases.reduce(0) { $0 + $1.events.count }
 print("------------------------------------------------------------")
 print("OFFLINE CASES: \(passCount)/\(vectors.cases.count) cases passed, \(eventTotal) events, \(failures.count) failures")
