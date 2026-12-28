@@ -1127,6 +1127,80 @@ do {
                                    ended: false, keyReady: false) == false, "E13", "未就绪时即便其余条件满足也拒绝")
 }
 
+// E13 手动/自动共用协调器（假服务调用计数）：自动在途→手动拒绝总计 1；手动 403 后回前台仍 1；手动超时不立即重发；成功不重复；换车/退出清空。
+do {
+    let id = "user1|VIN1|key1"
+    var calls = 0
+    // 场景1：自动在途再点手动 → 只发出 1 次；在途时回前台（forceRetry）不并发；成功后不重复。
+    var c1 = KeyPrepController()
+    let d1 = c1.startAuto(identity: id, isReady: false, eligible: true, forceRetry: false)
+    if case .started(_) = d1 { calls += 1 } else { expect(false, "E13C", "自动入口应启动") }
+    let a1 = c1.gate.attempt
+    expect(c1.inFlight && !c1.blocked && !c1.offline, "E13C", "自动下载在途状态")
+    if case .refusedBusy = c1.startManual(identity: id, eligible: true) {} else { expect(false, "E13C", "自动在途时手动应被拒绝") }
+    if case .refusedBusy = c1.startAuto(identity: id, isReady: false, eligible: true, forceRetry: true) {} else { expect(false, "E13C", "在途时回前台不得并发") }
+    expect(calls == 1, "E13C", "自动在途再点手动总计仅 1 次请求")
+    expect(c1.finish(identity: id, attempt: a1, result: .loaded), "E13C", "自动成功结果应被接受")
+    expect(!c1.inFlight && !c1.blocked && !c1.offline, "E13C", "自动成功清在途/暂停/离线")
+    if case .alreadyReady = c1.startAuto(identity: id, isReady: true, eligible: true, forceRetry: true) {} else { expect(false, "E13C", "已就绪回前台不得重复") }
+    expect(calls == 1, "E13C", "正常成功不重复")
+
+    // 场景2：手动 403 → 暂停自动；回前台/再次触发仍不自动请求；明确手动重试只发一次且仍暂停自动。
+    var c2 = KeyPrepController()
+    let d2 = c2.startManual(identity: id, eligible: true)
+    if case .started(_) = d2 { calls += 1 } else { expect(false, "E13C", "手动入口应启动") }
+    let m2 = c2.gate.attempt
+    if case .refusedBusy = c2.startAuto(identity: id, isReady: false, eligible: true, forceRetry: false) {} else { expect(false, "E13C", "手动在途时自动不得并发") }
+    expect(c2.finish(identity: id, attempt: m2, result: .blocked), "E13C", "手动 403 结果应被接受")
+    expect(c2.blocked && !c2.inFlight, "E13C", "手动 403 应暂停自动准备")
+    let callsAfter403 = calls
+    if case .refusedIneligible = c2.startAuto(identity: id, isReady: false, eligible: true, forceRetry: false) {} else { expect(false, "E13C", "拒绝后自动触发应被拒") }
+    if case .refusedIneligible = c2.startAuto(identity: id, isReady: false, eligible: true, forceRetry: true) {} else { expect(false, "E13C", "拒绝后回前台不得解除暂停") }
+    expect(calls == callsAfter403, "E13C", "手动 403 后回前台仍总计 1 次请求")
+    let d2b = c2.startManual(identity: id, eligible: true)
+    if case .started(_) = d2b { calls += 1 } else { expect(false, "E13C", "暂停自动后手动明确重试可发起") }
+    let m2b = c2.gate.attempt
+    _ = c2.finish(identity: id, attempt: m2b, result: .blocked)
+    expect(c2.blocked && calls == callsAfter403 + 1, "E13C", "手动重试仅一次且仍暂停自动")
+
+    // 场景3：手动超时（离线）→ 结束后立即触发自动（run defer, forceRetry=false）不重发；回前台才允许再试一次；再成功后不重复。
+    var c3 = KeyPrepController()
+    let d3 = c3.startManual(identity: id, eligible: true)
+    if case .started(_) = d3 { calls += 1 } else { expect(false, "E13C", "手动入口应启动") }
+    let m3 = c3.gate.attempt
+    expect(c3.finish(identity: id, attempt: m3, result: .offline), "E13C", "手动超时结果应被接受")
+    expect(c3.offline && !c3.blocked && !c3.inFlight, "E13C", "手动超时应记离线不暂停")
+    let callsAfterTimeout = calls
+    if case .refusedAttempted = c3.startAuto(identity: id, isReady: false, eligible: true, forceRetry: false) {} else { expect(false, "E13C", "手动超时后不得立即自动重发") }
+    expect(calls == callsAfterTimeout, "E13C", "手动超时后不立即重发")
+    let d3b = c3.startAuto(identity: id, isReady: false, eligible: true, forceRetry: true)
+    if case .started(_) = d3b { calls += 1 } else { expect(false, "E13C", "回前台可重试一次") }
+    let a3 = c3.gate.attempt
+    expect(c3.inFlight && !c3.offline, "E13C", "回前台重试置在途")
+    if case .refusedBusy = c3.startManual(identity: id, eligible: true) {} else { expect(false, "E13C", "重试在途手动拒绝") }
+    if case .refusedBusy = c3.startAuto(identity: id, isReady: false, eligible: true, forceRetry: true) {} else { expect(false, "E13C", "重试在途回前台不并发") }
+    expect(calls == callsAfterTimeout + 1, "E13C", "重试在途仍只 1 次")
+    expect(c3.finish(identity: id, attempt: a3, result: .loaded), "E13C", "重试成功结果应被接受")
+    if case .alreadyReady = c3.startAuto(identity: id, isReady: true, eligible: true, forceRetry: true) {} else { expect(false, "E13C", "成功后再回前台不重复") }
+
+    // 场景4：准备中切车/退出 → invalidate 使在途失效、迟到结果丢弃；新身份可自动准备且成功后不重复。
+    var c4 = KeyPrepController()
+    let d4 = c4.startAuto(identity: id, isReady: false, eligible: true, forceRetry: false)
+    if case .started(_) = d4 { calls += 1 } else { expect(false, "E13C", "自动入口应启动") }
+    let a4 = c4.gate.attempt
+    c4.invalidate()
+    expect(!c4.inFlight && !c4.blocked && !c4.offline, "E13C", "切车/退出清空在途与标记")
+    expect(c4.finish(identity: id, attempt: a4, result: .loaded) == false, "E13C", "旧身份迟到结果不得生效")
+    let id2 = "user1|VIN2|key2"
+    let d4b = c4.startAuto(identity: id2, isReady: false, eligible: true, forceRetry: false)
+    if case .started(_) = d4b { calls += 1 } else { expect(false, "E13C", "新身份可自动准备") }
+    let a4b = c4.gate.attempt
+    expect(a4b > a4, "E13C", "新身份尝试代号递增")
+    expect(c4.finish(identity: id2, attempt: a4b, result: .loaded), "E13C", "新身份成功结果应被接受")
+    if case .alreadyReady = c4.startAuto(identity: id2, isReady: true, eligible: true, forceRetry: true) {} else { expect(false, "E13C", "新身份成功后不重复") }
+    expect(calls == 7, "E13C", "假服务总调用计数与预期一致")
+}
+
 let eventTotal = vectors.cases.reduce(0) { $0 + $1.events.count }
 print("------------------------------------------------------------")
 print("OFFLINE CASES: \(passCount)/\(vectors.cases.count) cases passed, \(eventTotal) events, \(failures.count) failures")

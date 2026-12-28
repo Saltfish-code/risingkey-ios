@@ -1294,6 +1294,63 @@ struct KeyPrepGate: Equatable {
     }
 }
 
+/// E13：手动与自动钥匙下载共用的在途/结果协调器（纯状态，供模型与离线回归共用）。
+/// 自动入口：已就绪不重复、每次触发只试一次、明确拒绝后前后台切换不解除；
+/// 手动入口：明确用户操作可与自动共用同一在途锁，在途期间拒绝并发；结果分类统一。
+struct KeyPrepController: Equatable {
+    enum Result: Equatable { case loaded, blocked, offline, sessionExpired, stale }
+    enum StartDecision: Equatable { case started(attempt: Int), refusedBusy, refusedIneligible, refusedAttempted, alreadyReady }
+
+    private(set) var gate = KeyPrepGate()
+    private(set) var blocked = false
+    private(set) var offline = false
+
+    var inFlight: Bool { gate.inFlight }
+
+    /// 自动入口。forceRetry 仅在没有在途下载时清除“本次已尝试”标记（回前台重试一次），不解除暂停。
+    mutating func startAuto(identity: String, isReady: Bool, eligible: Bool, forceRetry: Bool) -> StartDecision {
+        if forceRetry && !gate.inFlight { gate.allowRetry() }
+        if isReady { return .alreadyReady }
+        if gate.inFlight { return .refusedBusy }
+        guard eligible && !blocked else { return .refusedIneligible }
+        guard gate.canStart(identity: identity, isReady: false, isEligible: true) else { return .refusedAttempted }
+        gate.begin(identity: identity)
+        offline = false
+        return .started(attempt: gate.attempt)
+    }
+
+    /// 手动入口：只受在途和基本授权条件限制；明确用户操作在已就绪或暂停自动后仍可尝试，但不会与自动并发。
+    mutating func startManual(identity: String, eligible: Bool) -> StartDecision {
+        if gate.inFlight { return .refusedBusy }
+        guard eligible else { return .refusedIneligible }
+        gate.begin(identity: identity)
+        offline = false
+        return .started(attempt: gate.attempt)
+    }
+
+    /// 统一结果处理：成功清暂停/离线；明确拒绝暂停自动；网络类失败仅记离线（回前台可重试一次）；会话失效/过期结果只释放在途。
+    @discardableResult
+    mutating func finish(identity: String, attempt: Int, result: Result) -> Bool {
+        guard gate.isCurrent(identity: identity, attempt: attempt) else { return false }
+        gate.finish(identity: identity, attempt: attempt)
+        switch result {
+        case .loaded: blocked = false; offline = false
+        case .blocked: blocked = true; offline = false
+        case .offline: offline = true
+        case .sessionExpired: blocked = false; offline = false
+        case .stale: break
+        }
+        return true
+    }
+
+    /// 换车/换账号/退出：清空在途、一次性标记、暂停与离线标记，迟到结果因 attempt 失效被丢弃。
+    mutating func invalidate() {
+        gate.invalidate()
+        blocked = false
+        offline = false
+    }
+}
+
 extension FieldSession {
     /// E13：连接按钮（canConnectIccd）与实际请求入口共用的纯门控；本机钥匙未就绪一律不允许发起。
     static func canConnect(running: Bool, linkUp: Bool, connecting: Bool, conflict: Bool,

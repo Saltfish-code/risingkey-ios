@@ -257,7 +257,7 @@ struct AdvancedView: View {
                         Button("查询钥匙") { model.run { try await model.queryKey() } }
                             .disabled(model.stage != .ready || model.normalizedVIN.count != 17)
                         Button("下载钥匙") { model.run { try await model.downloadKey() } }
-                            .disabled(!model.hasKeyID)
+                            .disabled(!model.hasKeyID || model.keyPrepInFlight)
                         Button("时间同步") { model.run { try await model.timeSync() } }
                             .disabled(!model.hasKeyID)
                         Button("重置设备号") { model.confirmReset = true }
@@ -382,7 +382,7 @@ final class PresenceModel: ObservableObject {
     @Published private(set) var keyPrepInFlight = false
     @Published private(set) var keyPrepBlocked = false
     @Published private(set) var keyPrepOffline = false
-    private var keyPrepGate = KeyPrepGate()
+    private var keyPrepController = KeyPrepController()
     private var didFinishInit = false
     @Published private(set) var authDone = false
     @Published private(set) var linkUp = false
@@ -764,79 +764,109 @@ final class PresenceModel: ObservableObject {
         field.notePairingDetail(kind: kind, token: token)
     }
 
-    // MARK: - E13 钥匙自动准备
+    // MARK: - E13 钥匙准备（手动与自动共用 KeyPrepController 的在途锁与结果处理）
+
+    private enum KeyPrepOutcome {
+        case loaded(IccdHandshake, keyId: String, vin: String)
+        case blocked(String)
+        case offline(String)
+        case sessionExpired
+        case stale
+    }
+
+    private var keyPrepIdentity: String {
+        "\(api.session.userId ?? "anon")|\(normalizedVIN)|\(api.session.keyId)"
+    }
+
+    private func syncKeyPrepPublished() {
+        if keyPrepInFlight != keyPrepController.inFlight { keyPrepInFlight = keyPrepController.inFlight }
+        if keyPrepBlocked != keyPrepController.blocked { keyPrepBlocked = keyPrepController.blocked }
+        if keyPrepOffline != keyPrepController.offline { keyPrepOffline = keyPrepController.offline }
+    }
+
+    private func isOfflineKeyError(_ error: Error) -> Bool {
+        guard let urlError = error as? URLError else { return false }
+        return [.notConnectedToInternet, .networkConnectionLost, .timedOut, .cannotConnectToHost].contains(urlError.code)
+    }
+
+    private func rememberLoadedKey(_ key: IccdHandshake, keyId: String, vin: String) {
+        handshake = key
+        handshakeLoaded = true
+        loadedKeyId = keyId
+        loadedKeyVin = vin
+        authDone = false
+        authFailed = false
+    }
 
     private func invalidateKeyPrepForIdentityChange() {
-        keyPrepGate.invalidate()
-        keyPrepInFlight = false
-        keyPrepBlocked = false
-        keyPrepOffline = false
+        keyPrepController.invalidate()
+        syncKeyPrepPublished()
         clearHandshake()
     }
 
     /// 冷启动/登录或查询钥匙后/回前台统一调用：已有匹配内存状态直接复用；缺失且授权有效时每次触发只自动准备一次。
     func triggerAutoPrepareKey(forceRetry: Bool = false) {
-        if forceRetry { keyPrepGate.allowRetry() }
-        let identity = "\(api.session.userId ?? "anon")|\(normalizedVIN)|\(api.session.keyId)"
-        let eligible = stage == .ready && normalizedVIN.count == 17 && hasKeyID && !busy && !keyPrepBlocked
-        guard keyPrepGate.canStart(identity: identity, isReady: currentKeyReady, isEligible: eligible) else { return }
-        keyPrepGate.begin(identity: identity)
-        let attempt = keyPrepGate.attempt
-        keyPrepInFlight = true
-        keyPrepOffline = false
+        let identity = keyPrepIdentity
+        let eligible = stage == .ready && normalizedVIN.count == 17 && hasKeyID && !busy
+        guard case .started(let attempt) = keyPrepController.startAuto(identity: identity, isReady: currentKeyReady, eligible: eligible, forceRetry: forceRetry) else {
+            syncKeyPrepPublished()
+            return
+        }
+        syncKeyPrepPublished()
         let session = api
         let vin = normalizedVIN
         let keyId = api.session.keyId
         Task { @MainActor [weak self] in
             guard let self else { return }
-            defer {
-                if self.keyPrepGate.isCurrent(identity: identity, attempt: attempt) {
-                    self.keyPrepGate.finish(identity: identity, attempt: attempt)
-                    self.keyPrepInFlight = self.keyPrepGate.inFlight
-                }
-            }
             do {
                 let r = try await session.downloadKey(keyId: keyId)
-                guard self.keyPrepGate.isCurrent(identity: identity, attempt: attempt),
+                guard self.keyPrepController.gate.isCurrent(identity: identity, attempt: attempt),
                       self.api === session, self.stage == .ready, self.normalizedVIN == vin,
-                      self.api.session.keyId == keyId else { return }
+                      self.api.session.keyId == keyId else {
+                    self.applyKeyPrepOutcome(identity: identity, attempt: attempt, outcome: .stale)
+                    return
+                }
                 if self.stage.sessionExpired(status: r.status) {
-                    self.clearLogin()
-                    self.codeStatus = "自动准备钥匙失败：登录已失效，请重新登录。"
-                    return
-                }
-                if r.status == 403 {
-                    self.keyPrepBlocked = true
-                    self.append("自动准备钥匙被拒绝，已停止自动重试")
-                    return
-                }
-                guard r.status == 200, let key = r.reply?.keyMaterial(id: keyId, vin: vin) else {
-                    self.keyPrepBlocked = true
-                    self.append("自动准备钥匙未返回可用钥匙材料，已停止自动重试")
-                    return
-                }
-                self.handshake = IccdHandshake(ksHex: key.ks, keyId: keyId, krHex: key.krHex)
-                self.handshakeLoaded = true
-                self.loadedKeyId = keyId
-                self.loadedKeyVin = vin
-                self.keyPrepBlocked = false
-                self.keyPrepOffline = false
-                self.authDone = false
-                self.authFailed = false
-                self.append("已自动准备钥匙（车辆未确认）")
-                self.field.noteKeyMaterialReady(true)
-            } catch {
-                guard self.keyPrepGate.isCurrent(identity: identity, attempt: attempt),
-                      self.api === session, self.normalizedVIN == vin else { return }
-                if let urlError = error as? URLError,
-                   [.notConnectedToInternet, .networkConnectionLost, .timedOut, .cannotConnectToHost].contains(urlError.code) {
-                    self.keyPrepOffline = true
-                    self.append("自动准备钥匙：缺网络，稍后回前台重试")
+                    self.applyKeyPrepOutcome(identity: identity, attempt: attempt, outcome: .sessionExpired)
+                } else if r.status == 403 {
+                    self.applyKeyPrepOutcome(identity: identity, attempt: attempt, outcome: .blocked("自动准备钥匙被拒绝，已停止自动重试"))
+                } else if r.status == 200, let key = r.reply?.keyMaterial(id: keyId, vin: vin) {
+                    self.applyKeyPrepOutcome(identity: identity, attempt: attempt, outcome: .loaded(IccdHandshake(ksHex: key.ks, keyId: keyId, krHex: key.krHex), keyId: keyId, vin: vin))
                 } else {
-                    self.keyPrepBlocked = true
-                    self.append("自动准备钥匙失败，已停止自动重试")
+                    self.applyKeyPrepOutcome(identity: identity, attempt: attempt, outcome: .blocked("自动准备钥匙未返回可用钥匙材料，已停止自动重试"))
                 }
+            } catch {
+                let offline = self.isOfflineKeyError(error)
+                self.applyKeyPrepOutcome(identity: identity, attempt: attempt, outcome: offline ? .offline("自动准备钥匙：缺网络，稍后回前台重试") : .blocked("自动准备钥匙失败，已停止自动重试"))
             }
+        }
+    }
+
+    /// 自动统一收尾：先按结果更新协调器（成功清暂停、明确拒绝暂停自动、网络失败记离线），再同步界面与副作用。
+    private func applyKeyPrepOutcome(identity: String, attempt: Int, outcome: KeyPrepOutcome) {
+        let result: KeyPrepController.Result
+        switch outcome {
+        case .loaded: result = .loaded
+        case .blocked: result = .blocked
+        case .offline: result = .offline
+        case .sessionExpired: result = .sessionExpired
+        case .stale: result = .stale
+        }
+        let applied = keyPrepController.finish(identity: identity, attempt: attempt, result: result)
+        syncKeyPrepPublished()
+        guard applied else { return }
+        switch outcome {
+        case .loaded(let key, let keyId, let vin):
+            rememberLoadedKey(key, keyId: keyId, vin: vin)
+            append("已自动准备钥匙（车辆未确认）")
+            field.noteKeyMaterialReady(true)
+        case .blocked(let message), .offline(let message):
+            append(message)
+        case .sessionExpired:
+            clearLogin()
+            codeStatus = "自动准备钥匙失败：登录已失效，请重新登录。"
+        case .stale:
+            break
         }
     }
     private let whitebox = PlaceholderWhitebox()
@@ -863,8 +893,8 @@ final class PresenceModel: ObservableObject {
         busy = true
         Task {
             defer {
-                let resetAuto = activeStep == .login || activeStep == .swap
-                    || activeStep == .queryKey || activeStep == .downloadKey
+                // E13：手动下载结束不再强制触发自动下载（成功已就绪；拒绝/断网由协调器记录，回前台再按一次规则重试）。
+                let resetAuto = activeStep == .login || activeStep == .swap || activeStep == .queryKey
                 activeStep = nil
                 busy = false
                 triggerAutoPrepareKey(forceRetry: resetAuto)
@@ -903,6 +933,8 @@ final class PresenceModel: ObservableObject {
     private func clearKey() {
         api.session.keyId = ""
         api.session.vin = ""
+        keyPrepController.invalidate()
+        syncKeyPrepPublished()
         clearHandshake()
     }
 
@@ -915,10 +947,6 @@ final class PresenceModel: ObservableObject {
         countdown = nil
         secondsLeft = 0
         clearKey()
-        keyPrepGate.invalidate()
-        keyPrepInFlight = false
-        keyPrepBlocked = false
-        keyPrepOffline = false
         stage = .idle
         vcode = ""
         vehicleChoices = []
@@ -1209,38 +1237,63 @@ final class PresenceModel: ObservableObject {
         guard hasKeyID else { return append("请先查询钥匙拿到 keyId") }
         let id = api.session.keyId
         let startVin = normalizedVIN
+        let identity = keyPrepIdentity
+        let eligible = stage == .ready && normalizedVIN.count == 17 && hasKeyID
+        // E13：手动入口与自动入口共用同一在途锁；自动正在准备时拒绝并发，不重复请求。
+        guard case .started(let attempt) = keyPrepController.startManual(identity: identity, eligible: eligible) else {
+            syncKeyPrepPublished()
+            codeStatus = "钥匙正在准备或下载中，请稍候，不会重复下载。"
+            append("已有钥匙下载在途或当前条件不满足，未重复发起")
+            return
+        }
+        syncKeyPrepPublished()
         codeStatus = "正在下载钥匙…"
         activeStep = .downloadKey
         let session = api
-        let r = try await api.downloadKey(keyId: id)
-        // E13：迟到/换车/退出后的下载结果丢弃，不恢复旧就绪；失败时保留原有匹配钥匙，不提前清空。
-        guard session === api, stage == .ready, normalizedVIN == startVin,
-              api.session.keyId == id else { return }
-        guard acceptsSession(r) else { return }
-        append("downloadKey HTTP \(r.status)")
-        recordLogin("下载钥匙 HTTP \(r.status)")
-        let dlShape = LoginReply.shape(r.body)
-        recordLogin("下载钥匙响应键 " + dlShape)
-        if let hint = LoginReply.hint(r.body) ?? LoginReply.localSMSExplanation(r.body) {
-            recordLogin("下载钥匙提示 " + hint)
+        do {
+            let r = try await api.downloadKey(keyId: id)
+            // E13：迟到/换车/退出后的下载结果丢弃，不恢复旧就绪；失败时保留原有匹配钥匙，不提前清空。
+            guard session === api, stage == .ready, normalizedVIN == startVin, api.session.keyId == id else {
+                _ = keyPrepController.finish(identity: identity, attempt: attempt, result: .stale)
+                syncKeyPrepPublished()
+                return
+            }
+            guard acceptsSession(r) else {
+                let result: KeyPrepController.Result = r.status == 403 ? .blocked : .stale
+                _ = keyPrepController.finish(identity: identity, attempt: attempt, result: result)
+                syncKeyPrepPublished()
+                if r.status == 403 { append("下载钥匙被拒绝，已暂停自动准备") }
+                return
+            }
+            append("downloadKey HTTP \(r.status)")
+            recordLogin("下载钥匙 HTTP \(r.status)")
+            let dlShape = LoginReply.shape(r.body)
+            recordLogin("下载钥匙响应键 " + dlShape)
+            if let hint = LoginReply.hint(r.body) ?? LoginReply.localSMSExplanation(r.body) {
+                recordLogin("下载钥匙提示 " + hint)
+            }
+            guard let key = r.reply?.keyMaterial(id: id, vin: startVin) else {
+                _ = keyPrepController.finish(identity: identity, attempt: attempt, result: .blocked)
+                syncKeyPrepPublished()
+                append("下载钥匙未返回可用钥匙材料，已暂停自动准备")
+                codeStatus = LoginStep.downloadKey.guidance
+                return
+            }
+            _ = keyPrepController.finish(identity: identity, attempt: attempt, result: .loaded)
+            syncKeyPrepPublished()
+            api.session.keyId = id
+            api.session.vin = startVin
+            rememberLoadedKey(IccdHandshake(ksHex: key.ks, keyId: id, krHex: key.krHex), keyId: id, vin: startVin)
+            append("钥匙已载入")
+            field.noteKeyMaterialReady(true)
+            codeStatus = "已载入钥匙数据，尚未验证车辆连接或蓝牙认证。"
+        } catch {
+            // 网络类失败记离线但不立即重发；未知错误暂停自动，避免重复请求循环。
+            let offline = isOfflineKeyError(error)
+            _ = keyPrepController.finish(identity: identity, attempt: attempt, result: offline ? .offline : .blocked)
+            syncKeyPrepPublished()
+            throw error
         }
-        guard let key = r.reply?.keyMaterial(id: id, vin: startVin) else {
-            codeStatus = LoginStep.downloadKey.guidance
-            return
-        }
-        api.session.keyId = id
-        api.session.vin = startVin
-        handshake = IccdHandshake(ksHex: key.ks, keyId: id, krHex: key.krHex)
-        handshakeLoaded = true
-        loadedKeyId = id
-        loadedKeyVin = startVin
-        keyPrepBlocked = false
-        keyPrepOffline = false
-        authDone = false
-        authFailed = false
-        append("钥匙已载入")
-        field.noteKeyMaterialReady(true)
-        codeStatus = "已载入钥匙数据，尚未验证车辆连接或蓝牙认证。"
     }
 
     func timeSync() async throws {
