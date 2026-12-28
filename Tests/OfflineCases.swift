@@ -998,6 +998,64 @@ do {
     }
 }
 
+// E12 后续：弹窗细节六场景（未弹窗断开、车机显示数字且手机要求输入、手机要求输入但无码、核对数字、取消后断开、先断开后补记）经模型入口；只存固定类别不收数字。
+do {
+    let fs = MemoryFieldFileSystem()
+    let store = FieldReportStore(directory: "/offline/e12detail", fs: fs)
+    var clock: Int64 = 0
+    let s = FieldSession(info: info, store: store, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
+    clock = 10
+    s.startRound(keyMaterialReady: true)
+    clock = 20; s.markTargetSeen()
+    clock = 30; expect(s.requestConnect(), "E12D", "连接请求应受理")
+    clock = 40; s.linkReady()
+    // 场景1+6：先断开后补记，未见弹窗不改首因。
+    clock = 50; s.disconnect(domain: "CB", code: 7)
+    let cause1 = s.report?.firstCause
+    s.notePairingObservation(token: "noneSeen")
+    expect(s.report?.firstCause?.code == cause1?.code && s.report?.firstCause?.domain == cause1?.domain, "E12D", "补记未见弹窗不得改首因")
+    expect(s.exportSummary().contains("弹窗目视补充: 未见弹窗"), "E12D", "未见弹窗应入摘要")
+    // 场景2：车机显示数字且手机要求输入（只记类别，不收数字）。
+    s.notePairingDetail(kind: "source", token: "car")
+    s.notePairingDetail(kind: "codeLocation", token: "carScreen")
+    s.notePairingDetail(kind: "inputSide", token: "ios")
+    s.notePairingDetail(kind: "outcome", token: "cancelled")
+    let sum2 = s.exportSummary()
+    expect(sum2.contains("弹窗细节: 来源 提示来自车机 · 码位置 本次码显示在车机 · 要求 要求手机输入 · 处理 已取消，未输入"), "E12D", "弹窗细节行应完整入摘要")
+    s.notePairingDetail(kind: "codeLocation", token: "987654")
+    s.notePairingDetail(kind: "raw", token: "ios")
+    expect(!s.exportSummary().contains("987654") && s.report?.pairingCodeLocation == "本次码显示在车机", "E12D", "非白名单/数字 token 应忽略且不保存")
+    expect(s.report?.pairingObservation == "未见弹窗", "E12D", "细节补记不得改弹窗目视补充")
+    // 场景3：手机要求输入但无码。
+    clock = 60; s.startRound(keyMaterialReady: true)
+    s.notePairingObservation(token: "codeRequired")
+    s.notePairingDetail(kind: "source", token: "ios")
+    s.notePairingDetail(kind: "codeLocation", token: "notSeen")
+    s.notePairingDetail(kind: "inputSide", token: "ios")
+    s.notePairingDetail(kind: "outcome", token: "unknown")
+    let sum3 = s.exportSummary()
+    expect(sum3.contains("要求输入配对码") && sum3.contains("未看到本次码") && sum3.contains("要求手机输入") && sum3.contains("结果未知"), "E12D", "手机要求输入但无码应可只记类别")
+    // 场景4：核对数字一致（断开后补记仍关联本轮）。
+    clock = 70; s.markTargetSeen()
+    clock = 80; expect(s.requestConnect(), "E12D", "新轮连接应受理")
+    clock = 90; s.disconnect(domain: "CB", code: 7)
+    s.notePairingObservation(token: "numberMatched")
+    s.notePairingDetail(kind: "source", token: "unknown")
+    expect(s.exportSummary().contains("核对数字一致") && s.exportSummary().contains("提示来源不明") && s.snapshot.pairingObservation == "核对数字一致", "E12D", "核对数字场景应入本轮")
+    // 场景5：出现要求输入码提示后取消未输入，再断开；仍保留本轮摘要与细节。
+    clock = 100; s.startRound(keyMaterialReady: true)
+    s.notePairingObservation(token: "codeRequired")
+    s.notePairingDetail(kind: "outcome", token: "cancelled")
+    s.userStop()
+    s.disconnect(domain: "CB", code: 7)
+    let sum5 = s.exportSummary()
+    expect(s.report?.status == "用户已停止" && sum5.contains("处理 已取消，未输入") && sum5.contains("要求输入配对码"), "E12D", "取消后断开仍保留本轮摘要与细节")
+    // 离线读回：细节与本轮关联、不含任何数字码。
+    let disk = decodeReports(fs).first.map { FieldSession.summary(for: $0, info: info) } ?? ""
+    expect(disk.contains("弹窗细节:"), "E12D", "离线读回应含弹窗细节")
+    expect(!disk.contains("987654"), "E12D", "离线摘要不得含数字码")
+}
+
 // E13 钥匙准备门控：未就绪拒绝且不消耗连接次数；准备完成无需重开整轮；重启不继承历史就绪；并发/换车/已就绪门控。
 do {
     let fs = MemoryFieldFileSystem()
