@@ -1286,6 +1286,34 @@ do {
     expect(c5.queryStatusText(isReady: false) == "查询成功，尚未自动准备钥匙（可手动下载或回前台重试）。", "E13T", "丢弃旧结果后文案不变")
 }
 
+// E13U 查询提示归属当前车辆（REVIEW 13:11）：A 车查询成功提示仅在当前身份仍为 A 时显示；切到 B 或清空 VIN 后不显示 A 的结果，旧响应/旧结果不改变当前提示。
+do {
+    let a = "user1|VINA|keyA"
+    let b = "user1|VINB|keyB"
+    let cleared = "user1||keyA"
+    expect(KeyPrepController.queryStatusVisible(queryIdentity: a, currentIdentity: a), "E13U", "同一车辆应显示查询提示")
+    expect(KeyPrepController.queryStatusVisible(queryIdentity: a, currentIdentity: b) == false, "E13U", "切到 B 车不得显示 A 的查询提示")
+    expect(KeyPrepController.queryStatusVisible(queryIdentity: a, currentIdentity: cleared) == false, "E13U", "清空 VIN 不得显示 A 的查询提示")
+    expect(KeyPrepController.queryStatusVisible(queryIdentity: nil, currentIdentity: a) == false, "E13U", "未查询成功不显示查询提示")
+    expect(KeyPrepController.queryStatusVisible(queryIdentity: "", currentIdentity: "") == false, "E13U", "空身份不显示查询提示")
+    // 旧响应/旧结果不覆盖新状态：A 自动准备在途 → 切车 invalidate → B 自动准备开始；A 迟到结果被丢弃，当前提示仍是 B 的进行中。
+    var c = KeyPrepController()
+    let dA = c.startAuto(identity: a, isReady: false, eligible: true, forceRetry: true)
+    if case .started(_) = dA {} else { expect(false, "E13U", "A 自动准备应启动") }
+    let oldA = c.gate.attempt
+    c.invalidate()
+    let dB = c.startAuto(identity: b, isReady: false, eligible: true, forceRetry: true)
+    if case .started(_) = dB {} else { expect(false, "E13U", "B 自动准备应启动") }
+    let curB = c.gate.attempt
+    expect(KeyPrepController.queryStatusVisible(queryIdentity: a, currentIdentity: b) == false, "E13U", "B 车在途不显示 A 的结果")
+    expect(c.finish(identity: a, attempt: oldA, result: .loaded) == false, "E13U", "A 旧结果迟到不得生效")
+    expect(c.queryStatusText(isReady: false) == "查询成功，正在自动准备钥匙…", "E13U", "B 当前提示仍是 B 的进行中")
+    expect(c.finish(identity: b, attempt: curB, result: .loaded), "E13U", "B 结果生效")
+    expect(c.queryStatusText(isReady: true) == "查询成功，钥匙已载入（车辆未确认）。", "E13U", "B 完成提示已载入")
+    // 清空 VIN 后即使结果仍有效，归属比较也让旧提示不显示。
+    expect(KeyPrepController.queryStatusVisible(queryIdentity: b, currentIdentity: cleared) == false, "E13U", "清空 VIN 后 B 提示不显示")
+}
+
 let eventTotal = vectors.cases.reduce(0) { $0 + $1.events.count }
 print("------------------------------------------------------------")
 print("OFFLINE CASES: \(passCount)/\(vectors.cases.count) cases passed, \(eventTotal) events, \(failures.count) failures")

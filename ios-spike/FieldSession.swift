@@ -1331,6 +1331,12 @@ struct KeyPrepController: Equatable {
     /// E13 后续：查询钥匙入口共用的在途保护——任何下载在途时拒绝查询，避免清掉在途标记后又触发第二次准备。
     func canStartQuery() -> Bool { !gate.inFlight }
 
+    /// E13 文案：查询提示仅对所属身份与当前身份（账号|VIN|编号）一致时显示，避免 A 车结果在 B 车/清空 VIN 后残留。
+    static func queryStatusVisible(queryIdentity: String?, currentIdentity: String) -> Bool {
+        guard let queryIdentity, !queryIdentity.isEmpty else { return false }
+        return queryIdentity == currentIdentity
+    }
+
     /// E13 文案（REVIEW 12:59）：查询成功后的准备提示只从实时状态派生，异步完成后不再残留“正在自动准备”，也不覆盖操作提示。
     func queryStatusText(isReady: Bool) -> String {
         if isReady { return "查询成功，钥匙已载入（车辆未确认）。" }

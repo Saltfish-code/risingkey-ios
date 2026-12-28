@@ -318,6 +318,8 @@ final class PresenceModel: ObservableObject {
             if oldValue != vin {
                 field.resetOfficialKeyState(reason: "vehicleChanged")
                 guard didFinishInit else { return }
+                // E13 文案：换车或清空 VIN 时清掉旧查询提示及其兜底文字，旧车结果不再显示。
+                clearQueryPrepStatus()
                 invalidateKeyPrepForIdentityChange()
                 triggerAutoPrepareKey(forceRetry: true)
             }
@@ -383,8 +385,8 @@ final class PresenceModel: ObservableObject {
     @Published private(set) var keyPrepBlocked = false
     @Published private(set) var keyPrepOffline = false
     private var keyPrepController = KeyPrepController()
-    /// E13 文案：查询成功触发准备后只置位，不把瞬态提示写进 codeStatus；显示由实时准备状态派生。
-    @Published private(set) var queryPrepActive = false
+    /// E13 文案：查询成功时记录所属身份（账号|VIN|编号）；仅当仍与当前身份匹配才显示派生提示，换车/清空/换编号/退出自动失效或显式清空。
+    @Published private(set) var queryPrepIdentity: String?
     private var didFinishInit = false
     @Published private(set) var authDone = false
     @Published private(set) var linkUp = false
@@ -418,9 +420,10 @@ final class PresenceModel: ObservableObject {
         if keyPrepOffline { return "缺网络：联网回到前台后自动准备" }
         return "尚未准备钥匙（可使用高级页下载或回前台自动准备）"
     }
-    /// E13 文案：查询后的提示由实时准备状态派生（与首页 keyPrepStatusText 同源）；完成/离线/暂停/就绪后不再显示“正在自动准备”。
+    /// E13 文案：查询后的提示由实时准备状态派生（与首页 keyPrepStatusText 同源）；仅对当前仍匹配的车辆/编号显示，完成/离线/暂停/就绪后不再显示“正在自动准备”。
     var queryPrepStatusText: String? {
-        queryPrepActive ? keyPrepController.queryStatusText(isReady: currentKeyReady) : nil
+        guard KeyPrepController.queryStatusVisible(queryIdentity: queryPrepIdentity, currentIdentity: keyPrepIdentity) else { return nil }
+        return keyPrepController.queryStatusText(isReady: currentKeyReady)
     }
     var displayStatusText: String { queryPrepStatusText ?? codeStatus }
     var canConnectIccd: Bool {
@@ -805,6 +808,12 @@ final class PresenceModel: ObservableObject {
         authFailed = false
     }
 
+    /// E13 文案：清掉查询成功留下的派生提示与兜底文字（换车/清空 VIN/开始新操作时），不覆盖其他操作提示。
+    private func clearQueryPrepStatus() {
+        if queryPrepIdentity != nil { queryPrepIdentity = nil }
+        if codeStatus == "查询成功，尚未下载钥匙。" { codeStatus = "" }
+    }
+
     private func invalidateKeyPrepForIdentityChange() {
         keyPrepController.invalidate()
         syncKeyPrepPublished()
@@ -899,10 +908,7 @@ final class PresenceModel: ObservableObject {
         guard session === api else { return }
         busy = true
         // E13 文案：新操作开始时结束上一次查询的派生提示；同时清掉它留下的兜底文字，避免盖住后续操作提示。
-        if queryPrepActive {
-            queryPrepActive = false
-            if codeStatus == "查询成功，尚未下载钥匙。" { codeStatus = "" }
-        }
+        clearQueryPrepStatus()
         Task {
             defer {
                 // E13：手动下载结束不再强制触发自动下载（成功已就绪；拒绝/断网由协调器记录，回前台再按一次规则重试）。
@@ -911,8 +917,8 @@ final class PresenceModel: ObservableObject {
                 activeStep = nil
                 busy = false
                 triggerAutoPrepareKey(forceRetry: resetAuto)
-                // E13 文案：查询成功仅置位，提示由 queryPrepStatusText 从实时准备状态派生；异步完成/离线/拒绝后自动更新，不改写 codeStatus。
-                if wasQuery && hasKeyID { queryPrepActive = true }
+                // E13 文案：查询成功仅记录所属身份，提示由 queryPrepStatusText 从实时准备状态派生；异步完成/离线/拒绝后自动更新，不改写 codeStatus。
+                if wasQuery && hasKeyID { queryPrepIdentity = keyPrepIdentity }
             }
             do {
                 try await work()
@@ -962,7 +968,7 @@ final class PresenceModel: ObservableObject {
         clearKey()
         keyPrepController.invalidate()
         syncKeyPrepPublished()
-        queryPrepActive = false
+        queryPrepIdentity = nil
         stage = .idle
         vcode = ""
         vehicleChoices = []
@@ -1231,6 +1237,7 @@ final class PresenceModel: ObservableObject {
         }
         vin = normalizedVIN
         guard vin.count == 17 else { return append("请输入 17 位 VIN") }
+        let startVin = vin
         clearKey()
         api.session.vin = vin
         codeStatus = "正在查询钥匙…"
@@ -1238,6 +1245,11 @@ final class PresenceModel: ObservableObject {
         let session = api
         let r = try await api.queryKey(vin: vin)
         guard session === api else { return }
+        // E13 文案：查询返回时车辆/身份已变则丢弃旧响应，不写编号、不改当前提示。
+        guard normalizedVIN == startVin else {
+            append("车辆已变更，已丢弃旧查询结果")
+            return
+        }
         guard acceptsSession(r) else { return }
         append("queryKey HTTP \(r.status)")
         recordLogin("查询钥匙 HTTP \(r.status)")
