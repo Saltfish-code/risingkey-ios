@@ -242,7 +242,8 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         guard !services.isEmpty else {
             return fail("未发现目标服务或服务发现失败", phase: "发现服务")
         }
-        pendingServices = services.count
+        readiness.servicesDiscovered(count: services.count)
+        pendingServices = readiness.pendingServices
         onProgress?("服务发现完成", "等待特征发现")
         // Official DigitalKeyService scans every service: write=FFFD, notify=FFE1, read=FFFE.
         for s in services { peripheral.discoverCharacteristics(nil, for: s) }
@@ -256,7 +257,9 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
                          notifyReady: notifyChars.filter { $0.isNotifying }.count)
         switch readiness.evaluate() {
         case .none:
-            break
+            if readiness.state == .waitingNotify {
+                onProgress?("特征发现完成", "等待通知订阅结果")
+            }
         case .rediscover:
             onProgress?("通知已订阅（写特征缺失）", "等待写特征/重新发现服务")
             onLog("通知已订阅，写特征缺失；重新发现服务")
@@ -300,7 +303,6 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
                 peripheral.setNotifyValue(true, for: c)
             }
         }
-        if pendingServices == 0 { onProgress?("特征发现完成", "等待通知订阅结果") }
         evaluateReadiness(peripheral)
     }
 
@@ -314,9 +316,6 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         }
         guard characteristic.isNotifying else {
             return fail("通知订阅失败或中断", phase: "订阅")
-        }
-        if notifyChars.allSatisfy({ $0.isNotifying }) {
-            onProgress?("通知已订阅", nil)
         }
         evaluateReadiness(peripheral)
     }

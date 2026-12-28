@@ -98,6 +98,7 @@ struct FieldRoundReport: Codable, Equatable {
     var ignoredForeignEvents: Int
     var lastMilestone: String?
     var waitingStep: String?
+    var pairingObservation: String?
 }
 
 struct FieldSnapshot: Equatable {
@@ -122,6 +123,7 @@ struct FieldSnapshot: Equatable {
     var lastPersistedSeq: Int
     var recoveryNotice: String?
     var officialKeyState: String
+    var pairingObservation: String?
     var ended: Bool
     var hasReport: Bool
 
@@ -130,7 +132,8 @@ struct FieldSnapshot: Equatable {
         targetFresh: false, targetSeen: false, conflict: false, linkUp: false, connecting: false,
         localResponseSent: false, authFailed: false, vehicleConfirmed: false, canConnect: false,
         canCancelConnect: false, canSendRKE: false, saveFailed: false, saveNotice: nil,
-        lastPersistedSeq: 0, recoveryNotice: nil, officialKeyState: "未知（未核对）", ended: false, hasReport: false)
+        lastPersistedSeq: 0, recoveryNotice: nil, officialKeyState: "未知（未核对）", pairingObservation: nil,
+        ended: false, hasReport: false)
 }
 
 /// 现场单次实测的状态机与脱敏摘要。纯 Foundation，App 与离线用例共用同一份逻辑。
@@ -245,6 +248,8 @@ final class FieldSession {
             archived.linkState = "未连接"
             archived.saveSeq += 1
             archived.saveSeqPersisted = archived.saveSeq
+            archived.saveFailed = false
+            archived.saveNotice = nil
             _ = store.save(archived)
         }
         let index = store.maxRoundIndex() + 1
@@ -265,7 +270,7 @@ final class FieldSession {
         if let token = stagedOfficialToken,
            let entry = FieldSession.officialKeyStates.first(where: { $0.token == token }) {
             r.officialKeyState = entry.label
-            r.officialKeySource = "用户目视官方App页面"
+            r.officialKeySource = token == "notTested" ? nil : "用户目视官方App页面"
         } else {
             r.officialKeyState = "未知（未核对）"
             r.officialKeySource = nil
@@ -738,7 +743,17 @@ final class FieldSession {
         ("notConnectedUnknown", "未连接（激活未知）"),
         ("activatedNotConnected", "已激活，当前未连接/已关闭"),
         ("connected", "已连接（官方页面显示已连接）"),
-        ("replacePrompt", "官方提示替换/解绑/覆盖（已停止，未操作）")
+        ("replacePrompt", "官方提示替换/解绑/覆盖（已停止，未操作）"),
+        ("notTested", "本次未测（可跳过，不影响步骤）")
+    ]
+
+    static let pairingObservations: [(token: String, label: String)] = [
+        ("noneSeen", "未见弹窗"),
+        ("directConfirm", "系统直接确认"),
+        ("numberMatched", "核对数字一致"),
+        ("codeRequired", "要求输入配对码"),
+        ("replacePrompt", "提示替换/解绑"),
+        ("unsure", "不确定/其他")
     ]
 
     private var stagedOfficialLabel: String {
@@ -758,10 +773,19 @@ final class FieldSession {
         if let r = report, r.roundIndex > 0, !isTerminal(r), r.phase != "恢复受限" {
             recordEvent("officialKeyStateMarked", detail: "state=\(token)") { rr, _, _ in
                 rr.officialKeyState = entry.label
-                rr.officialKeySource = token == "unknown" ? nil : "用户目视官方App页面"
+                rr.officialKeySource = (token == "unknown" || token == "notTested") ? nil : "用户目视官方App页面"
             }
         } else {
             publish()
+        }
+    }
+
+    /// E12：本轮结束后补选系统配对弹窗目视选项；只记固定枚举与来源，不接收配对码，不改首因/状态。
+    func notePairingObservation(token: String) {
+        guard let entry = FieldSession.pairingObservations.first(where: { $0.token == token }) else { return }
+        guard let r = report, r.roundIndex > 0, r.phase != "恢复受限" else { return }
+        recordEvent("pairingObservationMarked", detail: "state=\(token)") { rr, _, _ in
+            rr.pairingObservation = entry.label
         }
     }
 
@@ -929,6 +953,9 @@ final class FieldSession {
         let keySource = r.officialKeySource ?? "无（未核对）"
         lines.append("官方副卡状态: \(keyState) · 来源 \(keySource)")
         if let p = r.pairingPrompt { lines.append("系统弹窗: \(p) · 已接受 \(r.pairingAccepted ? "是" : "否")") }
+        if let po = r.pairingObservation {
+            lines.append("弹窗目视补充: \(po) · 来源 用户本轮补充（不收配对码）")
+        }
         let events = r.events.map { "\($0.seq)@\($0.atMs)ms \($0.name)\($0.detail.isEmpty ? "" : "(\($0.detail))")" }.joined(separator: " | ")
         lines.append("事件: \(events)")
         return FieldPrivacy.scrub(lines.joined(separator: "\n"))
@@ -1026,6 +1053,7 @@ final class FieldSession {
             lastPersistedSeq: r.saveSeqPersisted,
             recoveryNotice: r.recoveryNotice,
             officialKeyState: shownOfficial,
+            pairingObservation: r.pairingObservation,
             ended: r.ended,
             hasReport: r.roundIndex > 0)
         s.vehicleConfirmed = false
@@ -1072,7 +1100,7 @@ final class FieldSession {
             keyMaterialReady: false, officialStatus: nil, officialKeyState: nil, officialKeySource: nil,
             pairingPrompt: nil, pairingAccepted: false,
             permissionsRequested: 0, saveFailed: false, saveNotice: nil, recoveryNotice: nil,
-            uiFlags: [], ignoredForeignEvents: 0, lastMilestone: nil, waitingStep: nil)
+            uiFlags: [], ignoredForeignEvents: 0, lastMilestone: nil, waitingStep: nil, pairingObservation: nil)
     }
 
     private static func makeRoundId() -> String {

@@ -40,8 +40,26 @@ struct FieldDiagnosticsView: View {
                     Button("已连接") { model.noteOfficialKeyState("connected") }
                     Button("提示替换/解绑（已停止）") { model.noteOfficialKeyState("replacePrompt") }
                 }
+                Button("本次未测（跳过，不影响步骤）") { model.noteOfficialKeyState("notTested") }
                 Text("官方显示已连接不代表自研 App 车辆确认或可执行 RKE。").font(.caption2).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.vertical, 4)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("本轮弹窗目视补充（仅记选项，不收配对码）").font(.subheadline)
+                Text("当前：\(model.fieldSnap.pairingObservation ?? "未补充")").font(.caption).foregroundStyle(.secondary)
+                Text("若 iOS 意外弹出配对、要求输入码或提示替换：先取消并停止；本轮结束后在此补选。不猜码、不输入、不截图，也不改变首因或认证结论。")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Button("未见弹窗") { model.notePairingObservation("noneSeen") }
+                    Button("直接确认") { model.notePairingObservation("directConfirm") }
+                    Button("核对数字一致") { model.notePairingObservation("numberMatched") }
+                }
+                HStack {
+                    Button("要求输入配对码") { model.notePairingObservation("codeRequired") }
+                    Button("提示替换/解绑") { model.notePairingObservation("replacePrompt") }
+                    Button("不确定") { model.notePairingObservation("unsure") }
+                }
             }
             .padding(.vertical, 4)
             ShareLink(item: model.fieldSummaryText) {

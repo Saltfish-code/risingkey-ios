@@ -820,13 +820,15 @@ do {
     expect(s.report?.saveFailed == false && s.report?.saveNotice == nil, "E09", "恢复后内存应清除失败标记")
     expect(s.report?.saveSeqPersisted == 2, "E09", "恢复后内存已保存序号应为 2")
     let disk2 = decodeReports(fs)
-    expect(disk2.count == 1 && disk2[0].saveFailed == false && disk2[0].saveNotice == nil, "E09", "恢复后磁盘不得残留旧失败标记")
-    expect(disk2[0].saveSeqPersisted == 2 && disk2[0].saveSeqPersisted == disk2[0].saveSeq, "E09", "磁盘已保存序号不得滞后")
-    expect(disk2[0].status == "用户已停止", "E09", "磁盘应保存真实最终结果")
-    expect(s.exportSummary().contains("结果 用户已停止") && s.exportSummary().contains("写盘失败 否"), "E09", "恢复后摘要应显示真实结果且无失败")
     if let d = disk2.first {
+        expect(disk2.count == 1 && d.saveFailed == false && d.saveNotice == nil, "E09", "恢复后磁盘不得残留旧失败标记")
+        expect(d.saveSeqPersisted == 2 && d.saveSeqPersisted == d.saveSeq, "E09", "磁盘已保存序号不得滞后")
+        expect(d.status == "用户已停止", "E09", "磁盘应保存真实最终结果")
         expect(FieldSession.summary(for: d, info: info) == s.exportSummary(), "E09", "磁盘读回摘要应与内存摘要一致")
+    } else {
+        expect(false, "E09", "恢复后磁盘应可读回 1 份报告")
     }
+    expect(s.exportSummary().contains("结果 用户已停止") && s.exportSummary().contains("写盘失败 否"), "E09", "恢复后摘要应显示真实结果且无失败")
     let reread = FieldReportStore(directory: "/offline/e09", fs: fs)
     if case .loaded(let r) = reread.loadLatest() {
         expect(r.status == "用户已停止" && r.saveFailed == false && r.saveSeqPersisted == r.saveSeq, "E09", "重启读回结果与保存状态一致")
@@ -915,6 +917,18 @@ do {
     r4.update(pending: 0, hasWrite: true, notifyTotal: 2, notifyReady: 2)
     expect(r4.evaluate() == .publishReady && r4.readyPublished, "E11", "正常一次就绪")
     expect(r4.evaluate() == .none, "E11", "正常就绪不重复")
+    // 单服务二次发现（与生产 didDiscoverServices 调用同一 servicesDiscovered 状态更新）：原通知仍有效、无新订阅回调、写特征仍缺失
+    var r5 = LinkReadiness()
+    r5.beginConnect(); r5.connected(); r5.servicesDiscovered(count: 1)
+    r5.update(pending: 0, hasWrite: false, notifyTotal: 2, notifyReady: 2)
+    expect(r5.evaluate() == .rediscover && r5.rediscoveries == 1 && !r5.readyPublished, "E11", "单服务首次缺失重新发现")
+    r5.servicesDiscovered(count: 1)
+    r5.update(pending: 0, hasWrite: false, notifyTotal: 2, notifyReady: 2)
+    expect(r5.evaluate() == .missingBounded && r5.state == .missingWrite && !r5.readyPublished && r5.rediscoveries == 1, "E11", "单服务二次发现无新订阅回调不得误报等待订阅")
+    expect(r5.evaluate() == .none && !r5.readyPublished, "E11", "缺失后不重复重发现")
+    r5.update(pending: 0, hasWrite: true, notifyTotal: 2, notifyReady: 2)
+    expect(r5.evaluate() == .publishReady && r5.readyPublished, "E11", "补齐后一次完整就绪")
+    expect(r5.evaluate() == .none, "E11", "补齐后不重复就绪")
     let fs = MemoryFieldFileSystem()
     let store = FieldReportStore(directory: "/offline/e11", fs: fs)
     var clock: Int64 = 0
@@ -934,6 +948,54 @@ do {
     expect(diskEnd.contains("最后成功 通知已订阅（写特征缺失）") && diskEnd.contains("失败时等待 等待写特征/重新发现服务"), "E11", "离线读回缺失/超时状态一致")
     s.noteProgress(milestone: "GATT完整就绪", waiting: "等待认证帧")
     expect(!s.exportSummary().contains("最后成功 GATT完整就绪"), "E11", "终态后迟到进度不得改写")
+}
+
+// E12 仅自研单次观察：官方状态可跳过/本次未测不阻挡流程；本轮结束后补选弹窗目视选项不改首因/结论；不收码。
+do {
+    let fs = MemoryFieldFileSystem()
+    let store = FieldReportStore(directory: "/offline/e12", fs: fs)
+    var clock: Int64 = 0
+    let s = FieldSession(info: info, store: store, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
+    clock = 10
+    s.startRound(keyMaterialReady: true)
+    expect(s.report?.officialKeyState == "未知（未核对）" && s.snapshot.officialKeyState == "未知（未核对）", "E12", "未测官方状态不阻挡自研观察")
+    s.noteOfficialKeyState(token: "notTested")
+    expect(s.snapshot.officialKeyState.hasPrefix("本次未测") && s.report?.officialKeySource == nil, "E12", "本次未测应可跳过且不标外部来源")
+    s.noteOfficialKeyState(token: "unknown")
+    clock = 20; s.markTargetSeen()
+    clock = 30; expect(s.requestConnect(), "E12", "官方未测也应能请求连接")
+    clock = 40; s.linkReady()
+    clock = 50; s.disconnect(domain: "CB", code: 7)
+    let firstBefore = s.report?.firstCause
+    let statusBefore = s.snapshot.status
+    s.notePairingObservation(token: "codeRequired")
+    expect(s.report?.pairingObservation == "要求输入配对码" && s.snapshot.pairingObservation == "要求输入配对码", "E12", "弹窗补选应关联本轮")
+    expect(s.report?.firstCause == firstBefore && s.snapshot.status == statusBefore, "E12", "弹窗补选不得改首因或状态")
+    expect(s.exportSummary().contains("弹窗目视补充: 要求输入配对码 · 来源 用户本轮补充（不收配对码）"), "E12", "摘要应含弹窗目视补充与来源")
+    expect(!s.exportSummary().contains("本次未测") && s.exportSummary().contains("官方副卡状态: 未知（未核对）"), "E12", "官方状态记录保持原值")
+    let beforeInvalid = s.report?.pairingObservation
+    s.notePairingObservation(token: "raw_code_123456")
+    expect(s.report?.pairingObservation == beforeInvalid, "E12", "非法 token 应忽略且不保存任何码")
+    expect(!s.exportSummary().contains("123456"), "E12", "摘要不得含配对码")
+    let disk = decodeReports(fs).first.map { FieldSession.summary(for: $0, info: info) } ?? ""
+    expect(disk.contains("弹窗目视补充: 要求输入配对码"), "E12", "离线读回应含弹窗补选")
+    expect(disk.contains("首因") && disk.contains("CB") && disk.contains("码 7"), "E12", "离线读回首因不变")
+    s.notePairingObservation(token: "noneSeen")
+    expect(s.report?.pairingObservation == "未见弹窗" && s.snapshot.vehicleConfirmed == false && s.snapshot.canSendRKE == false, "E12", "未见弹窗不等于激活或车辆确认")
+    for (path, data) in fs.files {
+        if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            var dict = obj
+            for k in ["pairingObservation", "lastMilestone", "waitingStep"] { dict.removeValue(forKey: k) }
+            if let nd = try? JSONSerialization.data(withJSONObject: dict) { fs.files[path] = nd }
+        }
+    }
+    let legacy = FieldSession(info: info, store: store, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
+    let legacyResult = legacy.recoverOnLaunch()
+    if case .loaded = legacyResult {
+        expect(legacy.snapshot.pairingObservation == nil && legacy.snapshot.vehicleConfirmed == false, "E12", "旧报告缺选填字段仍可读")
+    } else {
+        expect(false, "E12", "旧报告缺新字段时应仍可读取")
+    }
 }
 
 let eventTotal = vectors.cases.reduce(0) { $0 + $1.events.count }

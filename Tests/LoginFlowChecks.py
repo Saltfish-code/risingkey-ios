@@ -322,6 +322,31 @@ class LoginFlowChecks(unittest.TestCase):
         self.assertLess(body.index("case .publishReady:"), body.index("ready = true"))
         self.assertNotIn("ready = true", body.split("case .publishReady:")[0])
 
+    def test_review_e11_wiring_e12(self):
+        ble = (Path(__file__).resolve().parents[1] / "ios-spike/IccdBleClient.swift").read_text()
+        session = (Path(__file__).resolve().parents[1] / "ios-spike/FieldSession.swift").read_text()
+        diag = (Path(__file__).resolve().parents[1] / "ios-spike/FieldDiagnosticsView.swift").read_text()
+        # E11 wiring: production service discovery uses LinkReadiness.servicesDiscovered; missing-write restored after 2nd discovery.
+        self.assertIn("readiness.servicesDiscovered(count: services.count)", ble)
+        self.assertIn("pendingServices = readiness.pendingServices", ble)
+        self.assertIn("if readiness.state == .waitingNotify {", ble)
+        self.assertNotIn('if pendingServices == 0 { onProgress?("特征发现完成", "等待通知订阅结果") }', ble)
+        self.assertNotIn('onProgress?("通知已订阅", nil)', ble)
+        # E12: official status optional (notTested), popup observation after round, no codes, link to current round.
+        self.assertIn('("notTested", "本次未测（可跳过，不影响步骤）")', session)
+        self.assertIn("static let pairingObservations", session)
+        self.assertIn("func notePairingObservation(token: String)", session)
+        self.assertIn("var pairingObservation: String?", session)
+        self.assertIn("弹窗目视补充:", session)
+        self.assertIn("func notePairingObservation(_ token: String)", SOURCE)
+        for token in ("noneSeen", "directConfirm", "numberMatched", "codeRequired", "replacePrompt", "unsure"):
+            self.assertIn('model.notePairingObservation("%s")' % token, diag)
+        self.assertIn('model.noteOfficialKeyState("notTested")', diag)
+        self.assertIn("本次未测（跳过，不影响步骤）", diag)
+        self.assertIn("官方 App 状态可跳过（本次未测）", SOURCE)
+        self.assertIn("不猜码、不输入、不截图", diag)
+        self.assertIn("不收配对码", session + diag)
+
     def test_cleanup(self):
         self.ordered("clearLogin", "countdown?.cancel()", "countdown = nil", "secondsLeft = 0",
                      "clearKey()", "stage = .idle", 'vcode = ""', "api = RisingKeyAPI(")

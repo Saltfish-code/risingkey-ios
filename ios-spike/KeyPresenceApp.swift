@@ -724,6 +724,10 @@ final class PresenceModel: ObservableObject {
     func noteOfficialKeyState(_ token: String) {
         field.noteOfficialKeyState(token: token)
     }
+
+    func notePairingObservation(_ token: String) {
+        field.notePairingObservation(token: token)
+    }
     private let whitebox = PlaceholderWhitebox()
     private let keySession = KeySession()
     private var scanner: BlePresenceScanner?
@@ -1542,6 +1546,8 @@ struct UnlockGuideView: View {
                     if let notice = model.fieldSnap.recoveryNotice {
                         Text(notice).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                     }
+                    Text("官方 App 状态可跳过（本次未测），不影响本页步骤；若出现系统配对弹窗/输入码/替换提示：先取消并停止，不猜码不输入，本轮结束后在下方「弹窗目视补充」里选一项。")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     if model.fieldSnap.saveFailed {
                         Text("写盘失败：本机历史可能未更新，请用下方「复制安全摘要」保留。")
                             .font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
