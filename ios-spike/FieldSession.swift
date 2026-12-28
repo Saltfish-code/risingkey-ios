@@ -445,9 +445,10 @@ final class FieldSession {
         let hasSystemError = dom != "无"
         let wasTerminal = isTerminal(r)
         recordEvent("disconnect", detail: "domain=\(dom) code=\(FieldPrivacy.codeText(code))", ended: true) { rr, seq, t in
+            // E15：终态之后的系统断开为迟到事件（isLate=true）；不改写终态已有的“本地响应已发”事实。
             let err = FieldErrorRecord(domain: dom, code: code, hasSystemError: hasSystemError,
                                        phase: rr.lastReliablePhase, atMs: t, seq: seq, isTimeout: false,
-                                       isLate: false, afterStop: rr.userStopRequested, attribution: "未知",
+                                       isLate: wasTerminal, afterStop: rr.userStopRequested, attribution: "未知",
                                        source: source ?? "系统断开", waiting: waiting ?? rr.waitingStep)
             if rr.userStopRequested {
                 rr.disconnectAfterStop = true
@@ -460,7 +461,6 @@ final class FieldSession {
             if wasTerminal {
                 self.appendLaterError(&rr, err)
                 rr.linkState = "未连接"
-                rr.localResponseSent = false
                 return
             }
             if rr.firstCause == nil { rr.firstCause = err } else { self.appendLaterError(&rr, err) }
@@ -990,7 +990,7 @@ final class FieldSession {
             lines.append("首因: 无")
         }
         for (index, e) in r.laterErrors.enumerated() {
-            lines.append("后续错误\(index + 1): 阶段 \(e.phase) · 错误域 \(e.domain) · 码 \(FieldPrivacy.codeText(e.code)) · 系统错误 \(e.hasSystemError ? "有" : "无") · 超时 \(e.isTimeout ? "是" : "否") · 停止后 \(e.afterStop ? "是" : "否") · 归因 \(e.attribution) · 来源 \(e.source ?? "未知") · 等待 \(e.waiting ?? "未知") · t=\(e.atMs)ms seq=\(e.seq)")
+            lines.append("后续错误\(index + 1): 阶段 \(e.phase) · 错误域 \(e.domain) · 码 \(FieldPrivacy.codeText(e.code)) · 系统错误 \(e.hasSystemError ? "有" : "无") · 超时 \(e.isTimeout ? "是" : "否") · 停止后 \(e.afterStop ? "是" : "否") · 迟到 \(e.isLate ? "是" : "否") · 归因 \(e.attribution) · 来源 \(e.source ?? "未知") · 等待 \(e.waiting ?? "未知") · t=\(e.atMs)ms seq=\(e.seq)")
         }
         lines.append("最后可靠阶段 \(r.lastReliablePhase) · 链路 \(r.linkState) · 本地响应已发 \(r.localResponseSent ? "是" : "否") · 车辆确认 否（未知）")
         lines.append("进度: 最后成功 \(r.lastMilestone ?? "无") · 当前等待 \(r.waitingStep ?? "无")")
@@ -1370,6 +1370,12 @@ struct KeyPrepController: Equatable {
 }
 
 extension FieldSession {
+    /// E15：钥匙准备网络类错误（断网/DNS 失败/超时/不允许数据等）归为可回前台重试的离线状态，不误判为授权被拒（blocked）。
+    static func isOfflineNetworkCode(_ code: URLError.Code) -> Bool {
+        [.notConnectedToInternet, .networkConnectionLost, .timedOut, .cannotConnectToHost,
+         .cannotFindHost, .dnsLookupFailed, .dataNotAllowed, .internationalRoamingOff].contains(code)
+    }
+
     /// E13：连接按钮（canConnectIccd）与实际请求入口共用的纯门控；本机钥匙未就绪一律不允许发起。
     static func canConnect(running: Bool, linkUp: Bool, connecting: Bool, conflict: Bool,
                            targetFresh: Bool, armed: Bool, probing: Bool, hasTarget: Bool,

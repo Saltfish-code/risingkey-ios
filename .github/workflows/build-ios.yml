@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Check offline vehicle data and home bindings (Linux Swift, read-only)
         run: |
-          docker run --rm -v "$PWD":/src -w /src swift:6.0 \
+          docker run --rm -v "$PWD":/src:ro -w /src swift:6.0 \
             sh -c 'cat ios-spike/VehicleSnapshot.swift ios-spike/GarageData.swift ios-spike/HomeStatus.swift Tests/VehicleDataChecks.swift Tests/HomeStatusChecks.swift > /tmp/vehicle-main.swift && swift /tmp/vehicle-main.swift'
 
   build:

@@ -796,7 +796,7 @@ final class PresenceModel: ObservableObject {
 
     private func isOfflineKeyError(_ error: Error) -> Bool {
         guard let urlError = error as? URLError else { return false }
-        return [.notConnectedToInternet, .networkConnectionLost, .timedOut, .cannotConnectToHost].contains(urlError.code)
+        return FieldSession.isOfflineNetworkCode(urlError.code)
     }
 
     private func rememberLoadedKey(_ key: IccdHandshake, keyId: String, vin: String) {

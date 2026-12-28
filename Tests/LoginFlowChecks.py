@@ -458,6 +458,28 @@ class LoginFlowChecks(unittest.TestCase):
         self.assertIn("弹窗细节:", session)
         self.assertIn("弹窗细节补记（仅选固定类别，不收配对码）", diag)
 
+    def test_review_e15_offline_and_late(self):
+        session = (Path(__file__).resolve().parents[1] / "ios-spike/FieldSession.swift").read_text()
+        workflows = [(Path(__file__).resolve().parents[1] / ".github/workflows" / name).read_text() for name in ("build-ios.yml", "offline-cases.yml")]
+        # E15 cold-start offline: shared offline code list; DNS/host failures count as offline retry, not blocked.
+        self.assertIn("static func isOfflineNetworkCode(_ code: URLError.Code) -> Bool", session)
+        for code in (".notConnectedToInternet", ".networkConnectionLost", ".timedOut", ".cannotConnectToHost",
+                     ".cannotFindHost", ".dnsLookupFailed", ".dataNotAllowed", ".internationalRoamingOff"):
+            self.assertIn(code, session)
+        self.assertIn("return FieldSession.isOfflineNetworkCode(urlError.code)", SOURCE)
+        self.assertNotIn("return [.notConnectedToInternet, .networkConnectionLost, .timedOut, .cannotConnectToHost].contains(urlError.code)", SOURCE)
+        # E15 late disconnect: isLate reflects terminal state; terminal branch keeps localResponseSent; summary shows late flag.
+        self.assertIn("isLate: wasTerminal", session)
+        self.assertIn('迟到 \\(e.isLate ? "是" : "否")', session)
+        start = session.index("if wasTerminal {")
+        end = session.index("if rr.firstCause == nil { rr.firstCause = err } else", start)
+        terminal_branch = session[start:end]
+        self.assertNotIn("localResponseSent = false", terminal_branch)
+        self.assertIn('rr.linkState = "未连接"', terminal_branch)
+        # workflows mount source read-only per REVIEW 21:52
+        for wf in workflows:
+            self.assertIn('-v "$PWD":/src:ro -w /src', wf)
+
     def test_cleanup(self):
         self.ordered("clearLogin", "countdown?.cancel()", "countdown = nil", "secondsLeft = 0",
                      "clearKey()", "stage = .idle", 'vcode = ""', "api = RisingKeyAPI(")

@@ -1314,6 +1314,69 @@ do {
     expect(KeyPrepController.queryStatusVisible(queryIdentity: b, currentIdentity: cleared) == false, "E13U", "清空 VIN 后 B 提示不显示")
 }
 
+// E13N 冷启动断网分类：离线/DNS类 URLError 归 .offline（缺网络、回前台重试一次），不误判 .blocked；明确拒绝的暂停不因离线解除。
+do {
+    let id = "user1|VIN1|KEY1"
+    let offlineCodes: [URLError.Code] = [.notConnectedToInternet, .networkConnectionLost, .timedOut, .cannotConnectToHost,
+                                         .cannotFindHost, .dnsLookupFailed, .dataNotAllowed, .internationalRoamingOff]
+    for code in offlineCodes {
+        expect(FieldSession.isOfflineNetworkCode(code), "E13N", "离线类错误应归为可重试离线：\(code.rawValue)")
+    }
+    let otherCodes: [URLError.Code] = [.badServerResponse, .userAuthenticationRequired, .secureConnectionFailed, .cancelled, .unsupportedURL]
+    for code in otherCodes {
+        expect(FieldSession.isOfflineNetworkCode(code) == false, "E13N", "非离线错误不得误归离线：\(code.rawValue)")
+    }
+    var c = KeyPrepController()
+    let d1 = c.startAuto(identity: id, isReady: false, eligible: true, forceRetry: false)
+    if case .started(_) = d1 {} else { expect(false, "E13N", "冷启动自动准备应启动") }
+    let a1 = c.gate.attempt
+    expect(c.finish(identity: id, attempt: a1, result: .offline), "E13N", "断网结果应被接受")
+    expect(c.offline && !c.blocked && !c.inFlight, "E13N", "冷启动断网应为离线可重试，不得误判暂停")
+    if case .refusedAttempted = c.startAuto(identity: id, isReady: false, eligible: true, forceRetry: false) {} else { expect(false, "E13N", "同一触发不得立即重发") }
+    let d2 = c.startAuto(identity: id, isReady: false, eligible: true, forceRetry: true)
+    if case .started(_) = d2 {} else { expect(false, "E13N", "联网回前台应重试一次") }
+    expect(c.inFlight && !c.offline, "E13N", "回前台重试清除离线标记")
+    _ = c.finish(identity: id, attempt: c.gate.attempt, result: .loaded)
+    // 明确拒绝后的手动重试遇断网：保留 blocked，不因 .offline 解除暂停。
+    var c2 = KeyPrepController()
+    let m1 = c2.startManual(identity: id, eligible: true)
+    if case .started(_) = m1 {} else { expect(false, "E13N", "手动入口应启动") }
+    _ = c2.finish(identity: id, attempt: c2.gate.attempt, result: .blocked)
+    let m2 = c2.startManual(identity: id, eligible: true)
+    if case .started(_) = m2 {} else { expect(false, "E13N", "暂停后手动重试仍可启动") }
+    _ = c2.finish(identity: id, attempt: c2.gate.attempt, result: .offline)
+    expect(c2.blocked && c2.offline, "E13N", "明确拒绝后的手动重试遇断网应保留暂停标记")
+    if case .refusedIneligible = c2.startAuto(identity: id, isReady: false, eligible: true, forceRetry: true) {} else { expect(false, "E13N", "暂停后回前台不得自动恢复") }
+}
+
+// E15 短时断开/迟到断开一致性：等待外部确认超时（未确认）后迟到 CB/7 只记后续错误，不改首因，也不抹掉“本地响应已发”事实。
+do {
+    let fs = MemoryFieldFileSystem()
+    let store = FieldReportStore(directory: "/offline/e15", fs: fs)
+    var clock: Int64 = 0
+    let s = FieldSession(info: info, store: store, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
+    clock = 10; s.startRound(keyMaterialReady: true)
+    clock = 20; s.markTargetSeen()
+    clock = 30; expect(s.requestConnect(), "E15", "连接请求应受理")
+    clock = 40; s.linkReady()
+    clock = 50; s.localResponseReturned()
+    expect(s.report?.localResponseSent == true, "E15", "本地响应已发送")
+    clock = 60; s.deadline()
+    expect(s.report?.status == "未确认" && s.report?.localResponseSent == true, "E15", "等待确认超时应为未确认且保留本地响应已发")
+    clock = 70
+    s.iccdFailure(phase: "断开", domain: "CB", code: 7)
+    let r = s.report
+    expect(r?.status == "未确认", "E15", "迟到断开不得改写终态状态")
+    expect(r?.firstCause?.isTimeout == true && r?.firstCause?.domain == "无", "E15", "首因仍为超时首因")
+    expect(r?.laterErrors.last?.domain == "CB" && r?.laterErrors.last?.code == 7 && r?.laterErrors.last?.isLate == true, "E15", "迟到断开应记为 isLate=true 的后续错误")
+    expect(r?.localResponseSent == true, "E15", "迟到断开不得抹掉本地响应已发事实")
+    expect(s.snapshot.localResponseSent == true && s.snapshot.linkUp == false, "E15", "快照保留本地响应已发且链路未连接")
+    let mem = s.exportSummary()
+    expect(mem.contains("本地响应已发 是") && mem.contains("迟到 是") && mem.contains("错误域 CB") && mem.contains("码 7"), "E15", "摘要应保留事实并标出迟到")
+    let disk = decodeReports(fs).first.map { FieldSession.summary(for: $0, info: info) } ?? ""
+    expect(disk == mem, "E15", "离线读回摘要应与内存摘要一致")
+}
+
 let eventTotal = vectors.cases.reduce(0) { $0 + $1.events.count }
 print("------------------------------------------------------------")
 print("OFFLINE CASES: \(passCount)/\(vectors.cases.count) cases passed, \(eventTotal) events, \(failures.count) failures")
