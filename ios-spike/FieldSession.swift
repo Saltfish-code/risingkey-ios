@@ -441,6 +441,7 @@ final class FieldSession {
 
     /// 系统断开或异步写入/订阅失败；error 为 nil 时错误域记“无”，不伪造 0 或 -1。
     /// E10：source 为失败回调来源，waiting 为失败时正在等待的步骤；phase 仍保留最后可靠阶段。
+    /// E15B：普通断开保留已发生的本地响应历史事实（实时权限由 publish 终态清零）；真正异步写入失败仍在 asyncFailure 撤回。
     func disconnect(domain: String?, code: Int?, source: String? = nil, waiting: String? = nil) {
         guard let r = report, r.roundIndex > 0 else { return }
         let dom = FieldPrivacy.domain(domain)
@@ -467,7 +468,7 @@ final class FieldSession {
             }
             if rr.firstCause == nil { rr.firstCause = err } else { self.appendLaterError(&rr, err) }
             rr.linkState = "未连接"
-            rr.localResponseSent = false
+            // E15B：普通断开保留已发生的本地响应历史事实（实时权限由 publish 终态清零）；真正异步写入失败仍在 asyncFailure 撤回。
             rr.authFailed = false
             rr.targetFresh = false
             rr.status = "断开"

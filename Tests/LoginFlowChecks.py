@@ -476,6 +476,14 @@ class LoginFlowChecks(unittest.TestCase):
         terminal_branch = session[start:end]
         self.assertNotIn("localResponseSent = false", terminal_branch)
         self.assertIn('rr.linkState = "未连接"', terminal_branch)
+        # E15B: ordinary (non-terminal) disconnect keeps historical localResponseSent too; real async write failure still revokes it.
+        first_disc = session.index("if rr.firstCause == nil { rr.firstCause = err } else", start)
+        first_disc_end = session.index("rr.authFailed = false", first_disc)
+        first_branch = session[first_disc:first_disc_end]
+        self.assertNotIn("localResponseSent = false", first_branch)
+        self.assertIn("E15B", first_branch)
+        async_part = session[session.index("func asyncFailure"):session.index("func deadline()")]
+        self.assertIn("rr.localResponseSent = false", async_part)
         # E15A recovery: ended report keeps historical localResponseSent; snapshot live fields are zeroed for terminal rounds.
         loaded = session[session.index("case .loaded(var r):"):session.index("case .restricted(let previous):")]
         ended_part = loaded.split("} else {", 1)[1]

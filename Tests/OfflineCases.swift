@@ -1350,6 +1350,7 @@ do {
 }
 
 // E15 短时断开/迟到断开一致性：等待外部确认超时（未确认）后迟到 CB/7 只记后续错误，不改首因，也不抹掉“本地响应已发”事实。
+// 注：此处直接调用 deadline() 是引擎级模拟；生产可见超时来自 IccdBleClient 的连接/订阅计时器（就绪时已撤销），未发现本地已发后的专用确认计时入口，不代表实机会自动进入该状态。
 do {
     let fs = MemoryFieldFileSystem()
     let store = FieldReportStore(directory: "/offline/e15", fs: fs)
@@ -1402,7 +1403,7 @@ do {
     expect(live.contains("当前内存 未载入"), "E15A", "恢复后当前内存钥匙为未载入")
 }
 
-// E15B 对照：本地响应已发后先收到系统断开（未到确认超时）→ 首因为系统断开 CB/7（非迟到），状态断开，本地响应已发撤回为否；重启一致。
+// E15B 对照（REVIEW 00:49 修订）：本地响应已发后先收到系统断开（未到确认超时）→ 首因系统断开 CB/7 非迟到，历史「本地响应已发」保留为是，实时权限清零；重启一致。
 do {
     let fs = MemoryFieldFileSystem()
     let store = FieldReportStore(directory: "/offline/e15b", fs: fs)
@@ -1416,10 +1417,11 @@ do {
     clock = 60; s.iccdFailure(phase: "断开", domain: "CB", code: 7)
     let r = s.report
     expect(r?.status == "断开" && r?.firstCause?.domain == "CB" && r?.firstCause?.code == 7 && r?.firstCause?.isLate == false, "E15B", "先断开应记系统断开首因且非迟到")
-    expect(r?.firstCause?.source == "系统断开" && r?.firstCause?.phase == "本地已发送", "E15B", "先断开来源系统断开、阶段本地已发送")
+    expect(r?.firstCause?.source == "系统断开" && r?.firstCause?.phase == "本地已发送" && r?.firstCause?.isTimeout == false, "E15B", "先断开来源系统断开、阶段本地已发送、非超时")
     expect(r?.laterErrors.isEmpty == true, "E15B", "先断开不应写入后续错误")
-    expect(r?.localResponseSent == false, "E15B", "先断开（未到确认超时）撤回本地已发送")
-    expect(s.snapshot.localResponseSent == false && s.snapshot.linkUp == false && s.snapshot.canSendRKE == false, "E15B", "先断开实时状态清零")
+    expect(r?.localResponseSent == true, "E15B", "先断开保留已发生的本地响应已发历史事实")
+    expect(s.snapshot.localResponseSent == false && s.snapshot.linkUp == false && s.snapshot.canSendRKE == false, "E15B", "先断开实时状态与操作权限清零")
+    expect(s.exportSummary().contains("本地响应已发 是") && s.exportSummary().contains("链路 未连接"), "E15B", "先断开摘要同时显示已发是且链路未连接，不矛盾")
     let restored = FieldSession(info: info, store: store, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
     let loadResult = restored.recoverOnLaunch()
     if case .loaded = loadResult {} else { expect(false, "E15B", "重启应读取到已结束报告") }
@@ -1430,9 +1432,33 @@ do {
     }
     let first = pick(live, "首因:") ?? ""
     expect(first.contains("阶段 本地已发送") && first.contains("错误域 CB") && first.contains("码 7") && first.contains("超时 否"), "E15B", "先断开重启后首因仍为 CB/7 且非超时")
-    expect(live.contains("本地响应已发 否") && stored.contains("本地响应已发 否"), "E15B", "先断开重启后两份摘要都是未发")
+    expect(live.contains("本地响应已发 是") && stored.contains("本地响应已发 是"), "E15B", "先断开重启后两份摘要都保留已发是")
     expect(live.contains("迟到 是") == false && stored.contains("迟到 是") == false, "E15B", "先断开无迟到后续错误")
-    expect(restored.snapshot.localResponseSent == false && restored.snapshot.linkUp == false && restored.snapshot.canSendRKE == false, "E15B", "先断开重启后实时状态清零")
+    expect(restored.snapshot.localResponseSent == false && restored.snapshot.linkUp == false && restored.snapshot.canSendRKE == false, "E15B", "先断开重启后实时状态与操作权限清零")
+    for key in ["版本 ", "轮次 ", "首因:", "最后可靠阶段"] {
+        expect(pick(live, key) != nil && pick(live, key) == pick(stored, key), "E15B", "先断开重启后 \(key) 行实时与磁盘一致")
+    }
+}
+
+// E15C 对照：本地响应尚未回发（发送前）就先断开 → 首因 CB/7，本地响应已发为否，实时状态清零；重启一致。
+do {
+    let fs = MemoryFieldFileSystem()
+    let store = FieldReportStore(directory: "/offline/e15c", fs: fs)
+    var clock: Int64 = 0
+    let s = FieldSession(info: info, store: store, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
+    clock = 10; s.startRound(keyMaterialReady: true)
+    clock = 20; s.markTargetSeen()
+    clock = 30; expect(s.requestConnect(), "E15C", "连接请求应受理")
+    clock = 40; s.linkReady()
+    clock = 50; s.iccdFailure(phase: "断开", domain: "CB", code: 7)
+    let r = s.report
+    expect(r?.status == "断开" && r?.firstCause?.domain == "CB" && r?.firstCause?.code == 7 && r?.firstCause?.isLate == false, "E15C", "发送前断开应记 CB/7 首因且非迟到")
+    expect(r?.localResponseSent == false, "E15C", "发送前断开本地响应已发应为否")
+    expect(s.exportSummary().contains("本地响应已发 否"), "E15C", "发送前断开摘要为未发")
+    let restored = FieldSession(info: info, store: store, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
+    _ = restored.recoverOnLaunch()
+    expect(restored.exportSummary().contains("本地响应已发 否") && restored.latestStoredSummary().contains("本地响应已发 否"), "E15C", "发送前断开重启后两份摘要都为未发")
+    expect(restored.snapshot.localResponseSent == false && restored.snapshot.linkUp == false && restored.snapshot.canSendRKE == false, "E15C", "发送前断开重启后实时状态与操作权限清零")
 }
 
 let eventTotal = vectors.cases.reduce(0) { $0 + $1.events.count }
