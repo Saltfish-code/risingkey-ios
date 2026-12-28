@@ -10,20 +10,22 @@ permissions:
   issues: write
 
 jobs:
+  # 只读车辆数据/首页检查改在与 Offline field cases 相同的 Linux Swift 6.0 容器（只读权限，不接触 secrets 或 issues 写权限，也不占 macOS 排队名额）。
+  # 本 workflow 只保留 build 一个 macOS 任务；vehicle-checks 失败或取消时 needs 阻止 build 打包上传。
   vehicle-checks:
-    runs-on: macos-26
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@v4
-      - name: Check offline vehicle data and home bindings
+      - name: Check offline vehicle data and home bindings (Linux Swift, read-only)
         run: |
-          cat ios-spike/{VehicleSnapshot,GarageData,HomeStatus}.swift Tests/{VehicleDataChecks,HomeStatusChecks}.swift > "$RUNNER_TEMP/main.swift"
-          swift "$RUNNER_TEMP/main.swift"
+          docker run --rm -v "$PWD":/src -w /src swift:6.0 \
+            sh -c 'cat ios-spike/VehicleSnapshot.swift ios-spike/GarageData.swift ios-spike/HomeStatus.swift Tests/VehicleDataChecks.swift Tests/HomeStatusChecks.swift > /tmp/vehicle-main.swift && swift /tmp/vehicle-main.swift'
 
   build:
-    # 两次 macOS 排队任务（057 vehicle-checks / 059 build）均在创建后 15 分钟未获 runner 被自动取消。
-    # 让 build 等 vehicle-checks 完成后再单独排队，避免两个 macos-26 任务同时争抢排队窗口；两者仍都必跑。
+    # 057/059/062 的 macOS 任务均在创建后约 15 分钟未获 runner 被取消；Linux 检查完成后只剩这一个 macOS 任务排队。
     needs: vehicle-checks
     if: github.repository == 'Saltfish-code/risingkey-ios' && github.ref == 'refs/heads/main'
     runs-on: macos-26
