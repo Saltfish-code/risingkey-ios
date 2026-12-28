@@ -14,6 +14,8 @@ struct FieldDiagnosticsView: View {
             Text("现场安全摘要").font(.headline)
             Text(summaryLine).font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            Text("钥匙准备：\(model.keyPrepStatusText)").font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             if model.fieldSnap.saveFailed {
                 Label("写盘失败，本机历史可能未更新；请用「复制安全摘要」保留", systemImage: "exclamationmark.triangle")
                     .font(.caption).foregroundStyle(.red)
@@ -59,6 +61,39 @@ struct FieldDiagnosticsView: View {
                     Button("要求输入配对码") { model.notePairingObservation("codeRequired") }
                     Button("提示替换/解绑") { model.notePairingObservation("replacePrompt") }
                     Button("不确定") { model.notePairingObservation("unsure") }
+                }
+            }
+            .padding(.vertical, 4)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("弹窗细节补记（仅选固定类别，不收配对码）").font(.subheadline)
+                Text("当前：\(model.fieldSnap.pairingDetailSummary.isEmpty ? "未补记" : model.fieldSnap.pairingDetailSummary)").font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("本机未收到可显示的配对码，请查看车机或系统提示；不显示、不复制、不保存任何真实配对码。").font(.caption2).foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("提示来源").font(.caption2).foregroundStyle(.secondary)
+                HStack {
+                    Button("iOS 系统") { model.notePairingDetail(kind: "source", token: "ios") }
+                    Button("车机") { model.notePairingDetail(kind: "source", token: "car") }
+                    Button("不明") { model.notePairingDetail(kind: "source", token: "unknown") }
+                }
+                Text("本次码显示位置").font(.caption2).foregroundStyle(.secondary)
+                HStack {
+                    Button("车机") { model.notePairingDetail(kind: "codeLocation", token: "carScreen") }
+                    Button("iOS 系统") { model.notePairingDetail(kind: "codeLocation", token: "iosSystem") }
+                    Button("App(未验证)") { model.notePairingDetail(kind: "codeLocation", token: "appUnverified") }
+                    Button("未见码") { model.notePairingDetail(kind: "codeLocation", token: "notSeen") }
+                }
+                Text("要求哪端输入").font(.caption2).foregroundStyle(.secondary)
+                HStack {
+                    Button("手机") { model.notePairingDetail(kind: "inputSide", token: "ios") }
+                    Button("车机") { model.notePairingDetail(kind: "inputSide", token: "car") }
+                    Button("不确定") { model.notePairingDetail(kind: "inputSide", token: "unsure") }
+                }
+                Text("本轮处理").font(.caption2).foregroundStyle(.secondary)
+                HStack {
+                    Button("取消未输入") { model.notePairingDetail(kind: "outcome", token: "cancelled") }
+                    Button("码已失效") { model.notePairingDetail(kind: "outcome", token: "expired") }
+                    Button("结果未知") { model.notePairingDetail(kind: "outcome", token: "unknown") }
                 }
             }
             .padding(.vertical, 4)

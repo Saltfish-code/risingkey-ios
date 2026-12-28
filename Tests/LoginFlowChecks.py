@@ -61,7 +61,8 @@ class LoginFlowChecks(unittest.TestCase):
                      "stage = .awaitingExchange", "try await exchange()")
 
     def test_timeout_retry(self):
-        self.ordered("run", "defer { busy = false }", "try await work()",
+        self.ordered("run", "defer {", "busy = false", "triggerAutoPrepareKey(forceRetry: resetAuto)",
+                     "try await work()",
                      "stage.requestFailure(timedOut: (error as? URLError)?.code == .timedOut)")
         for name in ["run", "login", "exchange"]:
             self.assertFalse("clearLogin()" in method(name))
@@ -101,8 +102,11 @@ class LoginFlowChecks(unittest.TestCase):
                            ("queryKey", "queryKey"), ("downloadKey", "downloadKey")]:
             self.ordered(name, "activeStep = ." + step, "try await api.", "guard session === api",
                          "LoginStep." + step + ".guidance")
-        self.ordered("downloadKey", "clearHandshake()", "try await api.downloadKey", "guard let key",
+        self.ordered("downloadKey", "guard hasKeyID", "try await api.downloadKey", "guard let key",
                      "api.session.keyId = id", "handshake = IccdHandshake")
+        # E13: download no longer clears an existing matching key before success; stale/other-VIN result is dropped.
+        self.assertNotIn("clearHandshake()", method("downloadKey"))
+        self.assertIn("guard session === api, stage == .ready, normalizedVIN == startVin", method("downloadKey"))
 
     def test_diagnostic_isolation(self):
         view = (Path(__file__).resolve().parents[1] / "ios-spike/CaptchaView.swift").read_text()
@@ -170,7 +174,8 @@ class LoginFlowChecks(unittest.TestCase):
         connect = method("connectIccd")
         self.assertIn("guard canConnectIccd", connect)
         self.assertIn("guard let client = iccd, !connecting, !linkUp, !fieldSnap.ended", connect)
-        self.assertIn("guard field.requestConnect() else", connect)
+        self.assertIn("guard field.requestConnect(keyReady: currentKeyReady) else", connect)
+        self.assertIn("currentKeyReady", connect)
         self.assertIn(".disabled(!model.canConnectIccd)", SOURCE)
         self.assertIn('Button(model.connecting ? "取消连接" : "断开连接") { model.disconnect() }', SOURCE)
         self.assertNotIn('step(3, "连接并完成蓝牙认证", ok: model.linkUp && model.authDone', SOURCE)
@@ -180,7 +185,7 @@ class LoginFlowChecks(unittest.TestCase):
         self.assertIn('Button("停止并保存后关闭"', SOURCE)
         self.assertIn('Button("继续运行并关闭")', SOURCE)
         # E01/E02: engine calls exist for target, failures, stop, background and escalation.
-        for call in ("field.startRound(keyMaterialReady: handshakeLoaded)", "field.userStop()",
+        for call in ("field.startRound(keyMaterialReady: currentKeyReady)", "field.userStop()",
                      "field.markTargetSeen()", "field.markTargetStale()", "field.markTargetAmbiguous()",
                      "field.linkReady()", "field.userCancelledConnection()", "field.appBackground()",
                      "field.appForeground()", "field.logout()", "field.noteGuideDismissed()"):
@@ -346,6 +351,57 @@ class LoginFlowChecks(unittest.TestCase):
         self.assertIn("官方 App 状态可跳过（本次未测）", SOURCE)
         self.assertIn("不猜码、不输入、不截图", diag)
         self.assertIn("不收配对码", session + diag)
+
+    def test_review_e13_key_prep_e12_followup(self):
+        ble = (Path(__file__).resolve().parents[1] / "ios-spike/IccdBleClient.swift").read_text()
+        session = (Path(__file__).resolve().parents[1] / "ios-spike/FieldSession.swift").read_text()
+        diag = (Path(__file__).resolve().parents[1] / "ios-spike/FieldDiagnosticsView.swift").read_text()
+        panel = (Path(__file__).resolve().parents[1] / "ios-spike/SnapshotPanel.swift").read_text()
+        # E13: single shared gate for button and actual request; key identity bound to current account/VIN.
+        self.assertIn("static func canConnect(running: Bool, linkUp: Bool, connecting: Bool, conflict: Bool", session)
+        self.assertIn("FieldSession.canConnect(running: running, linkUp: linkUp, connecting: connecting, conflict: conflict", SOURCE)
+        self.assertIn("keyReady: currentKeyReady)", SOURCE)
+        self.assertIn("struct KeyPrepGate", session)
+        self.assertIn("func requestConnect(keyReady: Bool = true) -> Bool", session)
+        self.assertIn("guard keyReady else {", session)
+        self.assertIn("rr.keyReadyAtConnect = false", session)
+        self.assertIn("func noteKeyMaterialReady(_ ready: Bool)", session)
+        self.assertIn("var keyReadyAtConnect: Bool?", session)
+        self.assertIn('var loadedKeyId = ""', SOURCE)
+        self.assertIn('var loadedKeyVin = ""', SOURCE)
+        self.assertIn("loadedKeyId == api.session.keyId && loadedKeyVin == normalizedVIN", SOURCE)
+        self.assertIn("func triggerAutoPrepareKey(forceRetry: Bool = false)", SOURCE)
+        self.assertIn("guard keyPrepGate.canStart(identity: identity, isReady: currentKeyReady, isEligible: eligible)", SOURCE)
+        self.assertIn("self.keyPrepGate.isCurrent(identity: identity, attempt: attempt)", SOURCE)
+        self.assertIn("invalidateKeyPrepForIdentityChange()", SOURCE)
+        self.assertIn("keyPrepGate.invalidate()", SOURCE)
+        connect = method("connectIccd")
+        self.assertIn("guard let client = iccd, !connecting, !linkUp, !fieldSnap.ended, currentKeyReady else", connect)
+        self.assertIn("guard field.requestConnect(keyReady: currentKeyReady) else", connect)
+        self.assertIn(".task { model.triggerAutoPrepareKey() }", panel)
+        self.assertIn("model.recordPhase(value)", panel)
+        self.assertIn(".onAppear { model.triggerAutoPrepareKey() }", SOURCE)
+        self.assertIn("var keyPrepStatusText: String", SOURCE)
+        for text in ("正在准备钥匙…", "需要登录、查询钥匙或选择车辆", "需确认绑定或授权（已停止自动准备）",
+                     "缺网络：联网回到前台后自动准备", "本机钥匙已载入（车辆未确认）"):
+            self.assertIn(text, SOURCE)
+        # E12 follow-up: pairing preflight/capability list before connect, no fabricated code, detail enums without codes.
+        self.assertIn("本机未收到可显示的配对码，请查看车机或系统提示", SOURCE)
+        self.assertIn("出发前能力清单", SOURCE)
+        self.assertIn("不读取、不代填、不主动调出 iOS 配对框", SOURCE)
+        self.assertIn("static let pairingDetails", session)
+        self.assertIn("func notePairingDetail(kind: String, token: String)", session)
+        self.assertIn("var pairingDetailSummary: String", session)
+        self.assertIn("本机未收到可显示的配对码，请查看车机或系统提示", diag)
+        for kind, token in (("source", "ios"), ("source", "car"), ("source", "unknown"),
+                            ("codeLocation", "carScreen"), ("codeLocation", "iosSystem"),
+                            ("codeLocation", "appUnverified"), ("codeLocation", "notSeen"),
+                            ("inputSide", "ios"), ("inputSide", "car"), ("inputSide", "unsure"),
+                            ("outcome", "cancelled"), ("outcome", "expired"), ("outcome", "unknown")):
+            self.assertIn('model.notePairingDetail(kind: "%s", token: "%s")' % (kind, token), diag)
+        self.assertIn("func notePairingDetail(kind: String, token: String)", SOURCE)
+        self.assertIn("弹窗细节:", session)
+        self.assertIn("弹窗细节补记（仅选固定类别，不收配对码）", diag)
 
     def test_cleanup(self):
         self.ordered("clearLogin", "countdown?.cancel()", "countdown = nil", "secondsLeft = 0",

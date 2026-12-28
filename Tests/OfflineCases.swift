@@ -998,6 +998,77 @@ do {
     }
 }
 
+// E13 钥匙准备门控：未就绪拒绝且不消耗连接次数；准备完成无需重开整轮；重启不继承历史就绪；并发/换车/已就绪门控。
+do {
+    let fs = MemoryFieldFileSystem()
+    let store = FieldReportStore(directory: "/offline/e13", fs: fs)
+    var clock: Int64 = 0
+    let s = FieldSession(info: info, store: store, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
+    clock = 10
+    s.startRound(keyMaterialReady: false)
+    clock = 20; s.markTargetSeen()
+    clock = 30
+    expect(s.requestConnect(keyReady: false) == false, "E13", "钥匙未就绪必须拒绝连接请求")
+    expect(s.report?.logicalAttempts == 0 && s.report?.connectRequests == 0, "E13", "未就绪拒绝不得消耗逻辑尝试或连接次数")
+    expect(s.report?.status == "本轮已看到" && s.report?.linkState == "未连接", "E13", "拒绝后状态应保持本轮已看到/未连接")
+    expect(s.report?.keyReadyAtConnect == false, "E13", "应记录连接尝试时钥匙未就绪")
+    expect(s.exportSummary().contains("连接请求 0") && s.exportSummary().contains("钥匙准备: 连接时 未就绪 · 当前内存 未载入"), "E13", "摘要应显示未消耗请求且连接时未就绪")
+    // 扫描中准备完成：无需重开整轮即可连接，且记录连接时已载入
+    s.noteKeyMaterialReady(true)
+    expect(s.report?.keyMaterialReady == true && s.report?.roundIndex == 1, "E13", "准备完成应同步活动轮且不换轮")
+    clock = 40
+    expect(s.requestConnect(keyReady: true) == true, "E13", "准备完成后同一轮应允许连接")
+    expect(s.report?.connectRequests == 1 && s.report?.keyReadyAtConnect == true, "E13", "连接时应记录钥匙已载入")
+    expect(s.exportSummary().contains("钥匙准备: 连接时 已载入 · 当前内存 已载入"), "E13", "摘要应显示连接时钥匙已载入")
+    // 重启后不把历史内存就绪当当前就绪
+    clock = 50; s.disconnect(domain: "CB", code: 7)
+    let restored = FieldSession(info: info, store: store, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
+    _ = restored.recoverOnLaunch()
+    expect(restored.report?.keyMaterialReady == false && restored.report?.keyReadyAtConnect == true, "E13", "重启后当前内存钥匙未载入但保留连接时记录")
+    // KeyPrepGate：冷启动无网一次/前台重试、并发、准备中切车、已就绪不重复
+    var gate = KeyPrepGate()
+    let id1 = "user1|VIN1|key1"
+    expect(gate.canStart(identity: id1, isReady: false, isEligible: true), "E13", "冷启动缺失可自动准备")
+    expect(gate.canStart(identity: id1, isReady: true, isEligible: true) == false, "E13", "已就绪不得重复领取")
+    expect(gate.canStart(identity: id1, isReady: false, isEligible: false) == false, "E13", "未登录/未选车/缺 keyId 不得自动准备")
+    gate.begin(identity: id1)
+    let a1 = gate.attempt
+    expect(gate.inFlight && gate.isCurrent(identity: id1, attempt: a1), "E13", "发起后在途")
+    expect(gate.canStart(identity: id1, isReady: false, isEligible: true) == false, "E13", "并发触发只执行一次")
+    expect(gate.canStart(identity: "user1|VIN2|key2", isReady: false, isEligible: true) == false, "E13", "在途期间任何新触发不并发")
+    expect(gate.finish(identity: id1, attempt: a1), "E13", "完成后结束在途")
+    expect(gate.canStart(identity: id1, isReady: false, isEligible: true) == false, "E13", "同一身份一次触发失败后不自动重复")
+    gate.allowRetry()
+    expect(gate.canStart(identity: id1, isReady: false, isEligible: true), "E13", "回前台允许重试一次")
+    gate.begin(identity: id1)
+    let a2 = gate.attempt
+    gate.invalidate()
+    expect(gate.isCurrent(identity: id1, attempt: a2) == false && !gate.inFlight, "E13", "准备中切车/退出使旧任务失效")
+    expect(gate.finish(identity: id1, attempt: a2) == false, "E13", "旧任务完成不得清除新状态")
+    let id2 = "user1|VIN2|key2"
+    expect(gate.canStart(identity: id2, isReady: false, isEligible: true), "E13", "切车后新身份可自动准备")
+    gate.begin(identity: id2)
+    let a3 = gate.attempt
+    expect(gate.isCurrent(identity: id2, attempt: a3) && a3 > a2, "E13", "新身份轮次递增")
+    // 连接入口共用门控：canConnectIccd 与实际请求入口使用同一 FieldSession.canConnect，四种场景经入口断言。
+    let entry: (Bool) -> Bool = { keyReady in
+        FieldSession.canConnect(running: true, linkUp: false, connecting: false, conflict: false,
+                                targetFresh: true, armed: false, probing: false, hasTarget: true,
+                                ended: false, keyReady: keyReady)
+    }
+    expect(entry(false) == false, "E13", "冷启动无网无钥匙：连接入口拒绝，不消耗请求次数")
+    expect(entry(true), "E13", "扫描中准备完成：连接入口允许")
+    expect(FieldSession.canConnect(running: true, linkUp: false, connecting: false, conflict: false,
+                                   targetFresh: true, armed: false, probing: false, hasTarget: true,
+                                   ended: false, keyReady: true), "E13", "钥匙已就绪：连接入口允许")
+    expect(FieldSession.canConnect(running: true, linkUp: false, connecting: true, conflict: false,
+                                   targetFresh: true, armed: false, probing: false, hasTarget: true,
+                                   ended: false, keyReady: false) == false, "E13", "准备中切车（旧身份未就绪）：连接入口拒绝")
+    expect(FieldSession.canConnect(running: true, linkUp: false, connecting: false, conflict: false,
+                                   targetFresh: true, armed: false, probing: false, hasTarget: true,
+                                   ended: false, keyReady: false) == false, "E13", "未就绪时即便其余条件满足也拒绝")
+}
+
 let eventTotal = vectors.cases.reduce(0) { $0 + $1.events.count }
 print("------------------------------------------------------------")
 print("OFFLINE CASES: \(passCount)/\(vectors.cases.count) cases passed, \(eventTotal) events, \(failures.count) failures")

@@ -99,6 +99,11 @@ struct FieldRoundReport: Codable, Equatable {
     var lastMilestone: String?
     var waitingStep: String?
     var pairingObservation: String?
+    var keyReadyAtConnect: Bool?
+    var pairingSource: String?
+    var pairingCodeLocation: String?
+    var pairingInputSide: String?
+    var pairingOutcome: String?
 }
 
 struct FieldSnapshot: Equatable {
@@ -124,6 +129,7 @@ struct FieldSnapshot: Equatable {
     var recoveryNotice: String?
     var officialKeyState: String
     var pairingObservation: String?
+    var pairingDetailSummary: String
     var ended: Bool
     var hasReport: Bool
 
@@ -133,7 +139,7 @@ struct FieldSnapshot: Equatable {
         localResponseSent: false, authFailed: false, vehicleConfirmed: false, canConnect: false,
         canCancelConnect: false, canSendRKE: false, saveFailed: false, saveNotice: nil,
         lastPersistedSeq: 0, recoveryNotice: nil, officialKeyState: "未知（未核对）", pairingObservation: nil,
-        ended: false, hasReport: false)
+        pairingDetailSummary: "", ended: false, hasReport: false)
 }
 
 /// 现场单次实测的状态机与脱敏摘要。纯 Foundation，App 与离线用例共用同一份逻辑。
@@ -345,7 +351,7 @@ final class FieldSession {
     // MARK: - 链路事件
 
     @discardableResult
-    func requestConnect() -> Bool {
+    func requestConnect(keyReady: Bool = true) -> Bool {
         guard let r = report, !isTerminal(r) else { return false }
         if r.linkState == "连接中" || r.linkState == "已就绪" || r.linkState == "本地已发送" {
             recordEvent("connectTapIgnored", detail: "inProgress", persist: false) { rr, _, _ in
@@ -359,6 +365,13 @@ final class FieldSession {
             }
             return false
         }
+        // E13：本机钥匙未就绪时先拒绝发起，不消耗逻辑尝试/连接请求次数（优先于目标新鲜度判断）。
+        guard keyReady else {
+            recordEvent("connectRejected", detail: "keyNotReady", persist: true) { rr, _, _ in
+                rr.keyReadyAtConnect = false
+            }
+            return false
+        }
         guard r.targetFresh, !r.conflict else {
             recordEvent("connectRejected", detail: "noFreshTarget", persist: false) { rr, _, _ in
                 rr.logicalAttempts += 1
@@ -368,6 +381,8 @@ final class FieldSession {
         recordEvent("connecting", detail: "request=1") { rr, _, _ in
             rr.logicalAttempts += 1
             rr.connectRequests += 1
+            rr.keyReadyAtConnect = keyReady
+            rr.keyMaterialReady = keyReady
             rr.linkState = "连接中"
             rr.status = "连接中"
             rr.phase = "连接中"
@@ -375,6 +390,15 @@ final class FieldSession {
             rr.recheckGapMs = nil
         }
         return true
+    }
+
+    /// E13：钥匙材料在当前内存就绪状态变化（准备完成/撤销/切换车辆）时同步写入活动轮。
+    func noteKeyMaterialReady(_ ready: Bool) {
+        guard let r = report, !isTerminal(r), r.roundIndex > 0, r.phase != "恢复受限",
+              r.keyMaterialReady != ready else { return }
+        recordEvent("keyMaterialChanged", detail: "ready=\(ready)") { rr, _, _ in
+            rr.keyMaterialReady = ready
+        }
     }
 
     func userCancelledConnection() {
@@ -789,6 +813,37 @@ final class FieldSession {
         }
     }
 
+    static let pairingDetails: [(kind: String, token: String, label: String)] = [
+        ("source", "ios", "提示来自 iOS 系统"),
+        ("source", "car", "提示来自车机"),
+        ("source", "unknown", "提示来源不明"),
+        ("codeLocation", "carScreen", "本次码显示在车机"),
+        ("codeLocation", "iosSystem", "本次码显示在 iOS 系统"),
+        ("codeLocation", "appUnverified", "App 显示码（来源未验证）"),
+        ("codeLocation", "notSeen", "未看到本次码"),
+        ("inputSide", "ios", "要求手机输入"),
+        ("inputSide", "car", "要求车机输入"),
+        ("inputSide", "unsure", "要求哪端输入不确定"),
+        ("outcome", "cancelled", "已取消，未输入"),
+        ("outcome", "expired", "码已失效"),
+        ("outcome", "unknown", "结果未知")
+    ]
+
+    /// E12 细节补记：只存固定枚举标签（不收真实数字/配对码）；可补填于本轮结束后，不改首因/状态。
+    func notePairingDetail(kind: String, token: String) {
+        guard let entry = FieldSession.pairingDetails.first(where: { $0.kind == kind && $0.token == token }) else { return }
+        guard let r = report, r.roundIndex > 0, r.phase != "恢复受限" else { return }
+        recordEvent("pairingDetailMarked", detail: "kind=\(kind) state=\(token)") { rr, _, _ in
+            switch kind {
+            case "source": rr.pairingSource = entry.label
+            case "codeLocation": rr.pairingCodeLocation = entry.label
+            case "inputSide": rr.pairingInputSide = entry.label
+            case "outcome": rr.pairingOutcome = entry.label
+            default: break
+            }
+        }
+    }
+
     /// E07：切换账号/换车后不沿用官方副卡钥匙状态（清空暂存；只改活动轮次，不改写历史终态报告）。
     func resetOfficialKeyState(reason: String) {
         stagedOfficialToken = nil
@@ -956,6 +1011,10 @@ final class FieldSession {
         if let po = r.pairingObservation {
             lines.append("弹窗目视补充: \(po) · 来源 用户本轮补充（不收配对码）")
         }
+        if r.pairingSource != nil || r.pairingCodeLocation != nil || r.pairingInputSide != nil || r.pairingOutcome != nil {
+            lines.append("弹窗细节: 来源 \(r.pairingSource ?? "未记") · 码位置 \(r.pairingCodeLocation ?? "未记") · 要求 \(r.pairingInputSide ?? "未记") · 处理 \(r.pairingOutcome ?? "未记")")
+        }
+        lines.append("钥匙准备: 连接时 \(r.keyReadyAtConnect.map { $0 ? "已载入" : "未就绪" } ?? "未尝试") · 当前内存 \(r.keyMaterialReady ? "已载入" : "未载入")")
         let events = r.events.map { "\($0.seq)@\($0.atMs)ms \($0.name)\($0.detail.isEmpty ? "" : "(\($0.detail))")" }.joined(separator: " | ")
         lines.append("事件: \(events)")
         return FieldPrivacy.scrub(lines.joined(separator: "\n"))
@@ -1031,6 +1090,8 @@ final class FieldSession {
         let shown = r.saveFailed ? "保存失败" : r.status
         // 界面“当前记录”显示活动轮次的值；历史终态报告不改写，显示本次暂存（无则未知）。
         let shownOfficial = terminal ? stagedLabel : (r.officialKeyState ?? stagedLabel)
+        let pairingDetail = [r.pairingSource, r.pairingCodeLocation, r.pairingInputSide, r.pairingOutcome]
+            .compactMap { $0 }.joined(separator: " · ")
         var s = FieldSnapshot(
             roundIndex: r.roundIndex,
             roundId: r.roundId,
@@ -1054,6 +1115,7 @@ final class FieldSession {
             recoveryNotice: r.recoveryNotice,
             officialKeyState: shownOfficial,
             pairingObservation: r.pairingObservation,
+            pairingDetailSummary: pairingDetail,
             ended: r.ended,
             hasReport: r.roundIndex > 0)
         s.vehicleConfirmed = false
@@ -1100,7 +1162,8 @@ final class FieldSession {
             keyMaterialReady: false, officialStatus: nil, officialKeyState: nil, officialKeySource: nil,
             pairingPrompt: nil, pairingAccepted: false,
             permissionsRequested: 0, saveFailed: false, saveNotice: nil, recoveryNotice: nil,
-            uiFlags: [], ignoredForeignEvents: 0, lastMilestone: nil, waitingStep: nil, pairingObservation: nil)
+            uiFlags: [], ignoredForeignEvents: 0, lastMilestone: nil, waitingStep: nil, pairingObservation: nil,
+            keyReadyAtConnect: nil, pairingSource: nil, pairingCodeLocation: nil, pairingInputSide: nil, pairingOutcome: nil)
     }
 
     private static func makeRoundId() -> String {
@@ -1185,5 +1248,58 @@ struct LinkReadiness: Equatable {
             return .missingBounded
         }
         return .none
+    }
+}
+
+/// E13：钥匙自动准备的并发/身份门控（纯状态，供模型与离线回归共用）。
+/// 同一身份每次触发只尝试一次；并发只保留一个在途请求；切换车辆/退出使旧在途失效。
+struct KeyPrepGate: Equatable {
+    private(set) var inFlight = false
+    private(set) var attempt = 0
+    private(set) var inFlightIdentity = ""
+    private(set) var triedIdentity: String?
+
+    mutating func allowRetry() {
+        triedIdentity = nil
+    }
+
+    func canStart(identity: String, isReady: Bool, isEligible: Bool) -> Bool {
+        !isReady && isEligible && !inFlight && triedIdentity != identity
+    }
+
+    mutating func begin(identity: String) {
+        inFlight = true
+        attempt += 1
+        inFlightIdentity = identity
+        triedIdentity = identity
+    }
+
+    func isCurrent(identity: String, attempt token: Int) -> Bool {
+        inFlight && inFlightIdentity == identity && attempt == token
+    }
+
+    @discardableResult
+    mutating func finish(identity: String, attempt token: Int) -> Bool {
+        guard isCurrent(identity: identity, attempt: token) else { return false }
+        inFlight = false
+        inFlightIdentity = ""
+        return true
+    }
+
+    mutating func invalidate() {
+        inFlight = false
+        inFlightIdentity = ""
+        attempt += 1
+        triedIdentity = nil
+    }
+}
+
+extension FieldSession {
+    /// E13：连接按钮（canConnectIccd）与实际请求入口共用的纯门控；本机钥匙未就绪一律不允许发起。
+    static func canConnect(running: Bool, linkUp: Bool, connecting: Bool, conflict: Bool,
+                           targetFresh: Bool, armed: Bool, probing: Bool, hasTarget: Bool,
+                           ended: Bool, keyReady: Bool) -> Bool {
+        running && !linkUp && !connecting && !conflict && targetFresh && !armed && !probing
+            && hasTarget && !ended && keyReady
     }
 }

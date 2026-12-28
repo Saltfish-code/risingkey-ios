@@ -315,7 +315,12 @@ final class PresenceModel: ObservableObject {
     // Editing VIN after login must not drop the session (VIN is chosen per vehicle).
     @Published var vin = "" {
         didSet {
-            if oldValue != vin { field.resetOfficialKeyState(reason: "vehicleChanged") }
+            if oldValue != vin {
+                field.resetOfficialKeyState(reason: "vehicleChanged")
+                guard didFinishInit else { return }
+                invalidateKeyPrepForIdentityChange()
+                triggerAutoPrepareKey(forceRetry: true)
+            }
         }
     }
     private var identity: LoginIdentity {
@@ -372,6 +377,13 @@ final class PresenceModel: ObservableObject {
     @Published private(set) var probing = false
     @Published private(set) var armed = false
     @Published private(set) var handshakeLoaded = false
+    @Published private(set) var loadedKeyId = ""
+    @Published private(set) var loadedKeyVin = ""
+    @Published private(set) var keyPrepInFlight = false
+    @Published private(set) var keyPrepBlocked = false
+    @Published private(set) var keyPrepOffline = false
+    private var keyPrepGate = KeyPrepGate()
+    private var didFinishInit = false
     @Published private(set) var authDone = false
     @Published private(set) var linkUp = false
     @Published private(set) var targetFresh = false
@@ -389,9 +401,26 @@ final class PresenceModel: ObservableObject {
     private var suppressIccdFailure = false
     private var bluetoothWasUnavailable = false
 
+    /// E13：本机内存钥匙必须属于当前账号/当前 VIN 且已载入，才允许消耗本轮连接请求。
+    var currentKeyReady: Bool {
+        stage == .ready && handshakeLoaded && handshake != nil && !loadedKeyId.isEmpty
+            && loadedKeyId == api.session.keyId && loadedKeyVin == normalizedVIN && normalizedVIN.count == 17
+    }
+    var keyPrepStatusText: String {
+        if currentKeyReady { return "本机钥匙已载入（车辆未确认）" }
+        if keyPrepInFlight { return "正在准备钥匙…" }
+        if stage != .ready || normalizedVIN.count != 17 || api.session.keyId.isEmpty {
+            return "需要登录、查询钥匙或选择车辆"
+        }
+        if keyPrepBlocked { return "需确认绑定或授权（已停止自动准备）" }
+        if keyPrepOffline { return "缺网络：联网回到前台后自动准备" }
+        return "尚未准备钥匙（可使用高级页下载或回前台自动准备）"
+    }
     var canConnectIccd: Bool {
-        running && !linkUp && !connecting && !conflict && targetFresh && !armed && !probing
-            && targetPeripheral != nil && !fieldSnap.ended
+        FieldSession.canConnect(running: running, linkUp: linkUp, connecting: connecting, conflict: conflict,
+                                targetFresh: targetFresh, armed: armed, probing: probing,
+                                hasTarget: targetPeripheral != nil, ended: fieldSnap.ended,
+                                keyReady: currentKeyReady)
     }
     var canRKE: Bool { linkUp && authDone && !authFailed && !connecting && !fieldSnap.ended }
     var fieldSummaryText: String { field.exportSummary() }
@@ -603,6 +632,7 @@ final class PresenceModel: ObservableObject {
     }
 
     func recordPhase(_ phase: ScenePhase) {
+        if phase == .active { triggerAutoPrepareKey(forceRetry: true) }
         guard running else { return }
         if phase == .background && !inBackground {
             cancelSample()
@@ -688,6 +718,7 @@ final class PresenceModel: ObservableObject {
         }
         session.onChange = { [weak self] snap in self?.applyField(snap) }
         _ = session.recoverOnLaunch()
+        didFinishInit = true
     }
 
     private func applyField(_ snap: FieldSnapshot) {
@@ -728,6 +759,86 @@ final class PresenceModel: ObservableObject {
     func notePairingObservation(_ token: String) {
         field.notePairingObservation(token: token)
     }
+
+    func notePairingDetail(kind: String, token: String) {
+        field.notePairingDetail(kind: kind, token: token)
+    }
+
+    // MARK: - E13 钥匙自动准备
+
+    private func invalidateKeyPrepForIdentityChange() {
+        keyPrepGate.invalidate()
+        keyPrepInFlight = false
+        keyPrepBlocked = false
+        keyPrepOffline = false
+        clearHandshake()
+    }
+
+    /// 冷启动/登录或查询钥匙后/回前台统一调用：已有匹配内存状态直接复用；缺失且授权有效时每次触发只自动准备一次。
+    func triggerAutoPrepareKey(forceRetry: Bool = false) {
+        if forceRetry { keyPrepGate.allowRetry() }
+        let identity = "\(api.session.userId ?? "anon")|\(normalizedVIN)|\(api.session.keyId)"
+        let eligible = stage == .ready && normalizedVIN.count == 17 && hasKeyID && !busy && !keyPrepBlocked
+        guard keyPrepGate.canStart(identity: identity, isReady: currentKeyReady, isEligible: eligible) else { return }
+        keyPrepGate.begin(identity: identity)
+        let attempt = keyPrepGate.attempt
+        keyPrepInFlight = true
+        keyPrepOffline = false
+        let session = api
+        let vin = normalizedVIN
+        let keyId = api.session.keyId
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.keyPrepGate.isCurrent(identity: identity, attempt: attempt) {
+                    self.keyPrepGate.finish(identity: identity, attempt: attempt)
+                    self.keyPrepInFlight = self.keyPrepGate.inFlight
+                }
+            }
+            do {
+                let r = try await session.downloadKey(keyId: keyId)
+                guard self.keyPrepGate.isCurrent(identity: identity, attempt: attempt),
+                      self.api === session, self.stage == .ready, self.normalizedVIN == vin,
+                      self.api.session.keyId == keyId else { return }
+                if self.stage.sessionExpired(status: r.status) {
+                    self.clearLogin()
+                    self.codeStatus = "自动准备钥匙失败：登录已失效，请重新登录。"
+                    return
+                }
+                if r.status == 403 {
+                    self.keyPrepBlocked = true
+                    self.append("自动准备钥匙被拒绝，已停止自动重试")
+                    return
+                }
+                guard r.status == 200, let key = r.reply?.keyMaterial(id: keyId, vin: vin) else {
+                    self.keyPrepBlocked = true
+                    self.append("自动准备钥匙未返回可用钥匙材料，已停止自动重试")
+                    return
+                }
+                self.handshake = IccdHandshake(ksHex: key.ks, keyId: keyId, krHex: key.krHex)
+                self.handshakeLoaded = true
+                self.loadedKeyId = keyId
+                self.loadedKeyVin = vin
+                self.keyPrepBlocked = false
+                self.keyPrepOffline = false
+                self.authDone = false
+                self.authFailed = false
+                self.append("已自动准备钥匙（车辆未确认）")
+                self.field.noteKeyMaterialReady(true)
+            } catch {
+                guard self.keyPrepGate.isCurrent(identity: identity, attempt: attempt),
+                      self.api === session, self.normalizedVIN == vin else { return }
+                if let urlError = error as? URLError,
+                   [.notConnectedToInternet, .networkConnectionLost, .timedOut, .cannotConnectToHost].contains(urlError.code) {
+                    self.keyPrepOffline = true
+                    self.append("自动准备钥匙：缺网络，稍后回前台重试")
+                } else {
+                    self.keyPrepBlocked = true
+                    self.append("自动准备钥匙失败，已停止自动重试")
+                }
+            }
+        }
+    }
     private let whitebox = PlaceholderWhitebox()
     private let keySession = KeySession()
     private var scanner: BlePresenceScanner?
@@ -751,8 +862,13 @@ final class PresenceModel: ObservableObject {
         guard session === api else { return }
         busy = true
         Task {
-            defer { activeStep = nil }
-            defer { busy = false }
+            defer {
+                let resetAuto = activeStep == .login || activeStep == .swap
+                    || activeStep == .queryKey || activeStep == .downloadKey
+                activeStep = nil
+                busy = false
+                triggerAutoPrepareKey(forceRetry: resetAuto)
+            }
             do {
                 try await work()
             } catch let error as IccdError {
@@ -774,11 +890,14 @@ final class PresenceModel: ObservableObject {
     private func clearHandshake() {
         handshake = nil
         handshakeLoaded = false
+        loadedKeyId = ""
+        loadedKeyVin = ""
         authDone = false
         authFailed = false
         connecting = false
         keySession.k2 = nil
         keySession.iv = nil
+        field.noteKeyMaterialReady(false)
     }
 
     private func clearKey() {
@@ -796,6 +915,10 @@ final class PresenceModel: ObservableObject {
         countdown = nil
         secondsLeft = 0
         clearKey()
+        keyPrepGate.invalidate()
+        keyPrepInFlight = false
+        keyPrepBlocked = false
+        keyPrepOffline = false
         stage = .idle
         vcode = ""
         vehicleChoices = []
@@ -1085,12 +1208,14 @@ final class PresenceModel: ObservableObject {
     func downloadKey() async throws {
         guard hasKeyID else { return append("请先查询钥匙拿到 keyId") }
         let id = api.session.keyId
-        clearHandshake()
+        let startVin = normalizedVIN
         codeStatus = "正在下载钥匙…"
         activeStep = .downloadKey
         let session = api
         let r = try await api.downloadKey(keyId: id)
-        guard session === api else { return }
+        // E13：迟到/换车/退出后的下载结果丢弃，不恢复旧就绪；失败时保留原有匹配钥匙，不提前清空。
+        guard session === api, stage == .ready, normalizedVIN == startVin,
+              api.session.keyId == id else { return }
         guard acceptsSession(r) else { return }
         append("downloadKey HTTP \(r.status)")
         recordLogin("下载钥匙 HTTP \(r.status)")
@@ -1099,16 +1224,22 @@ final class PresenceModel: ObservableObject {
         if let hint = LoginReply.hint(r.body) ?? LoginReply.localSMSExplanation(r.body) {
             recordLogin("下载钥匙提示 " + hint)
         }
-        guard let key = r.reply?.keyMaterial(id: id, vin: normalizedVIN) else {
+        guard let key = r.reply?.keyMaterial(id: id, vin: startVin) else {
             codeStatus = LoginStep.downloadKey.guidance
             return
         }
         api.session.keyId = id
-        api.session.vin = normalizedVIN
+        api.session.vin = startVin
         handshake = IccdHandshake(ksHex: key.ks, keyId: id, krHex: key.krHex)
         handshakeLoaded = true
+        loadedKeyId = id
+        loadedKeyVin = startVin
+        keyPrepBlocked = false
+        keyPrepOffline = false
         authDone = false
+        authFailed = false
         append("钥匙已载入")
+        field.noteKeyMaterialReady(true)
         codeStatus = "已载入钥匙数据，尚未验证车辆连接或蓝牙认证。"
     }
 
@@ -1148,12 +1279,12 @@ final class PresenceModel: ObservableObject {
             append("先开始扫描并靠近车辆，等发现车广播后再连接")
             return
         }
-        guard let client = iccd, !connecting, !linkUp, !fieldSnap.ended else {
-            append("已有连接请求或本轮已结束")
+        guard let client = iccd, !connecting, !linkUp, !fieldSnap.ended, currentKeyReady else {
+            append("本机钥匙未就绪，或已有连接请求/本轮已结束；未消耗本轮连接次数")
             return
         }
-        guard field.requestConnect() else {
-            append("连接请求未受理")
+        guard field.requestConnect(keyReady: currentKeyReady) else {
+            append("连接请求未受理（未消耗本轮连接次数）")
             return
         }
         manual = true
@@ -1337,7 +1468,7 @@ final class PresenceModel: ObservableObject {
                     }
                 }
             }
-            field.startRound(keyMaterialReady: handshakeLoaded)
+            field.startRound(keyMaterialReady: currentKeyReady)
             running = true
             startLiveActivity()
             scanner?.start(suffix: suffix)
@@ -1548,6 +1679,12 @@ struct UnlockGuideView: View {
                     }
                     Text("官方 App 状态可跳过（本次未测），不影响本页步骤；若出现系统配对弹窗/输入码/替换提示：先取消并停止，不猜码不输入，本轮结束后在下方「弹窗目视补充」里选一项。")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("本次配对码提示：本机未收到可显示的配对码，请查看车机或系统提示。")
+                            .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                        Text("出发前能力清单：本 App 只做连接观察，不读取、不代填、不主动调出 iOS 配对框，也不保证点连接会弹窗；iOS 系统配对、BLE 连接、车辆钥匙激活各自独立，未观察到结果时一律记为未知。若出现系统配对/要求输入码/替换提示：点取消并停止，不在本 App 输入、不猜码；本轮结束后在「弹窗目视补充」记录来源与类型。车机业务激活码的来源与输入方未确认，短信验证码、VIN、钥匙下载结果都不是配对码。")
+                            .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
                     if model.fieldSnap.saveFailed {
                         Text("写盘失败：本机历史可能未更新，请用下方「复制安全摘要」保留。")
                             .font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
@@ -1558,11 +1695,11 @@ struct UnlockGuideView: View {
                     }
                 }
                 Divider()
-                step(1, "准备钥匙", ok: model.handshakeLoaded,
-                     text: model.handshakeLoaded ? "钥匙已载入本机内存；重启后不恢复钥匙，需联网重新下载。" : (model.hasKeyID ? "点下方按钮下载钥匙。" : "先完成登录并查询钥匙。"))
-                if !model.handshakeLoaded {
+                step(1, "准备钥匙", ok: model.currentKeyReady,
+                     text: model.currentKeyReady ? "本机钥匙已载入（车辆未确认）；重启后不恢复，需联网重新准备。" : "\(model.keyPrepStatusText)。尚未就绪时连接请求不会受理，也不会消耗本轮连接次数。")
+                if !model.currentKeyReady {
                     Button("下载钥匙") { model.run { try await model.downloadKey() } }
-                        .disabled(!model.hasKeyID || model.busy)
+                        .disabled(!model.hasKeyID || model.busy || model.keyPrepInFlight)
                 }
                 Divider()
                 step(2, "扫描并选中车辆", ok: model.targetFresh && !model.conflict, text: model.searchText)
@@ -1612,6 +1749,10 @@ struct UnlockGuideView: View {
                         Button(model.connecting ? "取消连接" : "断开连接") { model.disconnect() }
                     }
                 }
+                if !model.currentKeyReady {
+                    Text("本机钥匙尚未就绪：请先等第 1 步完成，或回前台自动准备；单纯浏览广播仍可用，连接请求不会被受理。")
+                        .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                }
                 if model.linkUp && model.authDone && !model.authFailed {
                     Text("注意：这里只表示本地认证响应已发送，不代表车辆认可；结果以现场与日志为准。")
                         .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
@@ -1640,6 +1781,7 @@ struct UnlockGuideView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { Button("关闭") { dismiss() } }
         .interactiveDismissDisabled(model.busy)
+        .onAppear { model.triggerAutoPrepareKey() }
         .onChange(of: model.running) { _, _ in pendingPick = nil }
         .onChange(of: model.candidateEpoch) { _, _ in pendingPick = nil }
         .onDisappear { model.noteGuideClosed() }

@@ -19,6 +19,7 @@ struct GarageRoot: View {
     @State private var showStatus = false
     @State private var tab: Tab = .controls
     @State private var advanced = false
+    @State private var fieldGuide = false
     @State private var catalog = false
     @State private var login = false
     @State private var status = HomeStatus(snapshot: nil, details: nil, example: false)
@@ -65,6 +66,20 @@ struct GarageRoot: View {
                     if !keyLink.detail.isEmpty {
                         Text(keyLink.detail).font(Design.caption).foregroundStyle(Design.secondaryText)
                     }
+                    HStack(spacing: Design.compact) {
+                        Image(systemName: model.currentKeyReady ? "key.fill" : "key.slash")
+                            .foregroundStyle(model.currentKeyReady ? Design.accent : Design.warning)
+                        Text(model.keyPrepStatusText).font(Design.caption).foregroundStyle(Design.secondaryText)
+                        Spacer()
+                    }.accessibilityElement(children: .combine)
+                    Button {
+                        fieldGuide = true
+                    } label: {
+                        Label("第一次用副卡 · 到车旁", systemImage: "key.radiowaves.forward")
+                            .frame(maxWidth: .infinity, minHeight: Design.target)
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityHint("打开自研车旁解锁引导，无需官方 App")
                     HomeOverview(status: status, sourceTitle: sourceTitle, loaded: loaded)
                     NavigationLink { journeys } label: {
                         HStack {
@@ -204,6 +219,7 @@ struct GarageRoot: View {
         .onOpenURL { url in
             shortcuts.open(url.absoluteString)
         }
+        .task { model.triggerAutoPrepareKey() }
         .onAppear { if !guided && shortcuts.pending == nil { showingGuide = true } }
         .onChange(of: shortcuts.pending, initial: true) { _, _ in followShortcut() }
         .onChange(of: showingGuide) { _, _ in followShortcut() }
@@ -221,6 +237,9 @@ struct GarageRoot: View {
             }
         }
         .fullScreenCover(isPresented: $advanced) { AdvancedView(model: model, accountOnly: false) }
+        .fullScreenCover(isPresented: $fieldGuide) {
+            NavigationStack { UnlockGuideView(model: model) }
+        }
         .sheet(isPresented: $login) { AdvancedView(model: model, accountOnly: true) }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             session.comingBack()
@@ -228,7 +247,7 @@ struct GarageRoot: View {
         .onChange(of: phase) { _, value in
             if value == .background && keyLink.state != .connected { keyLink.stop() }
             session.phase(value)
-            if advanced { model.recordPhase(value) }
+            model.recordPhase(value)
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { selection in
             do {
