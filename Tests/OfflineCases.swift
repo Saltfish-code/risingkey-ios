@@ -734,6 +734,107 @@ do {
     }
 }
 
+// E08 清除历史守卫：活动轮（搜索中/连接中/弹窗后开轮）拒绝且不改状态/文件；结束后可清并统一暂存与界面。
+do {
+    let fs = MemoryFieldFileSystem()
+    let store = FieldReportStore(directory: "/offline/e08", fs: fs)
+    var clock: Int64 = 0
+    let s = FieldSession(info: info, store: store, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
+    s.noteOfficialKeyState(token: "connected")
+    s.startRound(keyMaterialReady: true)
+    let filesSearch = fs.files
+    let roundBefore = s.report?.roundIndex
+    expect(s.hasActiveRound == true, "E08", "搜索中应为活动轮")
+    expect(s.clearHistory() == false, "E08", "搜索中必须拒绝清除")
+    expect(s.report?.roundIndex == roundBefore && s.snapshot.status == "搜索中", "E08", "拒绝清除不得改变轮号或状态")
+    expect(fs.files == filesSearch, "E08", "拒绝清除不得修改文件")
+    clock = 10
+    s.markTargetSeen()
+    clock = 20
+    expect(s.requestConnect(), "E08", "看到目标后应能请求连接")
+    let filesConn = fs.files
+    expect(s.hasActiveRound == true, "E08", "连接中应为活动轮")
+    expect(s.clearHistory() == false, "E08", "连接中必须拒绝清除")
+    expect(s.report?.phase == "连接中" && s.snapshot.linkUp == false, "E08", "拒绝清除不得改变连接状态")
+    expect(fs.files == filesConn, "E08", "连接中拒绝清除不得修改文件")
+    clock = 30
+    s.disconnect(domain: "CB", code: 7)
+    expect(s.report?.firstCause?.domain == "CB" && s.report?.firstCause?.code == 7, "E08", "注入断开后首因应保留")
+    let exported = s.exportSummary()
+    expect(exported.contains("首因") && exported.contains("CB") && exported.contains("官方副卡状态: 已连接"), "E08", "拒绝清除后后续事件与暂存官方状态仍可导出")
+    let diskHasFirstCause = decodeReports(fs).contains(where: { $0.firstCause?.domain == "CB" && $0.firstCause?.code == 7 })
+    expect(diskHasFirstCause, "E08", "活动轮记录应已落盘并含首因")
+    expect(s.hasActiveRound == false, "E08", "断开终态后无活动轮")
+    expect(s.clearHistory() == true, "E08", "结束后应允许清除")
+    expect(s.report == nil && s.snapshot.hasReport == false && s.snapshot.officialKeyState == "未知（未核对）", "E08", "清除后快照应为空且官方暂存同步为未知")
+    expect(fs.files.isEmpty, "E08", "清除后本机文件应为空")
+    clock = 40
+    s.startRound(keyMaterialReady: true)
+    expect(s.report?.officialKeyState == "未知（未核对）", "E08", "清除后新轮不得带回旧官方状态")
+    clock = 50
+    s.userStop()
+    expect(s.clearHistory() == true, "E08", "正常结束后清除应成功")
+    let restarted = FieldSession(info: info, store: store, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
+    if case .empty = restarted.recoverOnLaunch() {
+        expect(restarted.snapshot.hasReport == false && restarted.snapshot.officialKeyState == "未知（未核对）", "E08", "重启应无历史且官方状态未知")
+    } else {
+        expect(false, "E08", "清除后重启应返回空历史")
+    }
+    // 弹窗已打开后才开始新一轮：轮号已变，清除必须被拒且不修改文件
+    let fs2 = MemoryFieldFileSystem()
+    let store2 = FieldReportStore(directory: "/offline/e08-confirm", fs: fs2)
+    let s2 = FieldSession(info: info, store: store2, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
+    clock = 60
+    s2.startRound(keyMaterialReady: true)
+    clock = 70
+    s2.userStop()
+    clock = 80
+    s2.startRound(keyMaterialReady: true) // 模拟确认弹窗打开后新轮开始
+    let filesAfterNewRound = fs2.files
+    let roundNow = s2.report?.roundIndex
+    expect(s2.clearHistory() == false, "E08", "弹窗后开新轮，模型层再次检查必须拒绝清除")
+    expect(s2.report?.roundIndex == roundNow && fs2.files == filesAfterNewRound, "E08", "拒绝后轮号与文件不变")
+}
+
+// E09 写盘失败与恢复：成功快照先编码再提交内存；磁盘不滞后、不残留旧失败；失败时磁盘旧文件不变。
+do {
+    let fs = MemoryFieldFileSystem()
+    let store = FieldReportStore(directory: "/offline/e09", fs: fs)
+    var clock: Int64 = 0
+    let s = FieldSession(info: info, store: store, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
+    s.startRound(keyMaterialReady: true)
+    expect(s.report?.saveSeqPersisted == 1 && s.report?.saveFailed == false, "E09", "首次成功内存已保存序号应为 1")
+    let disk1 = decodeReports(fs)
+    expect(disk1.count == 1 && disk1[0].saveSeqPersisted == 1 && disk1[0].saveFailed == false && disk1[0].saveSeq == 1, "E09", "首次成功磁盘序号应为 1 且无失败")
+    let filesBeforeFail = fs.files
+    fs.failWrites = true
+    clock = 10
+    s.markTargetSeen()
+    expect(s.report?.saveFailed == true, "E09", "写盘失败应标记在内存")
+    expect(s.report?.saveSeqPersisted == 1, "E09", "失败时已保存序号应保持 1")
+    expect(fs.files == filesBeforeFail, "E09", "失败时磁盘旧文件不得变化")
+    expect(s.exportSummary().contains("保存失败") && s.exportSummary().contains("写盘失败"), "E09", "失败摘要应提示写盘失败")
+    fs.failWrites = false
+    clock = 20
+    s.userStop()
+    expect(s.report?.saveFailed == false && s.report?.saveNotice == nil, "E09", "恢复后内存应清除失败标记")
+    expect(s.report?.saveSeqPersisted == 2, "E09", "恢复后内存已保存序号应为 2")
+    let disk2 = decodeReports(fs)
+    expect(disk2.count == 1 && disk2[0].saveFailed == false && disk2[0].saveNotice == nil, "E09", "恢复后磁盘不得残留旧失败标记")
+    expect(disk2[0].saveSeqPersisted == 2 && disk2[0].saveSeqPersisted == disk2[0].saveSeq, "E09", "磁盘已保存序号不得滞后")
+    expect(disk2[0].status == "用户已停止", "E09", "磁盘应保存真实最终结果")
+    expect(s.exportSummary().contains("结果 用户已停止") && s.exportSummary().contains("写盘失败 否"), "E09", "恢复后摘要应显示真实结果且无失败")
+    if let d = disk2.first {
+        expect(FieldSession.summary(for: d, info: info) == s.exportSummary(), "E09", "磁盘读回摘要应与内存摘要一致")
+    }
+    let reread = FieldReportStore(directory: "/offline/e09", fs: fs)
+    if case .loaded(let r) = reread.loadLatest() {
+        expect(r.status == "用户已停止" && r.saveFailed == false && r.saveSeqPersisted == r.saveSeq, "E09", "重启读回结果与保存状态一致")
+    } else {
+        expect(false, "E09", "重启应读回有效报告")
+    }
+}
+
 let eventTotal = vectors.cases.reduce(0) { $0 + $1.events.count }
 print("------------------------------------------------------------")
 print("OFFLINE CASES: \(passCount)/\(vectors.cases.count) cases passed, \(eventTotal) events, \(failures.count) failures")

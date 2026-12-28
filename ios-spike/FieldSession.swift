@@ -827,10 +827,22 @@ final class FieldSession {
         }
     }
 
-    func clearHistory() {
+    /// E08：是否存在尚未结束的活动轮（搜索/目标/连接/认证等）。
+    var hasActiveRound: Bool {
+        guard let r = report, r.roundIndex > 0, r.phase != "恢复受限" else { return false }
+        return !isTerminal(r)
+    }
+
+    /// E08：活动轮期间拒绝清除历史（不改快照、文件或连接状态）。
+    /// 允许清除时同时清空本次观察暂存的官方副卡状态并发布空快照，避免界面与下一轮带入不一致。
+    @discardableResult
+    func clearHistory() -> Bool {
+        guard !hasActiveRound else { return false }
+        stagedOfficialToken = nil
         store.clearAll()
         report = nil
         recordReset()
+        return true
     }
 
     private func recordReset() {
@@ -903,23 +915,29 @@ final class FieldSession {
         if shouldPersist { persist() } else { publish() }
     }
 
+    /// E09：先把“本次写盘成功后的快照”（已保存序号、无旧失败标记）编入候选报告再写入；
+    /// 仅在写入成功后提交到内存。失败时保留上次已落盘序号与旧标记，避免磁盘内容滞后一轮或残留旧失败。
     private func persist() {
-        guard var r = report, r.roundIndex > 0 else { publish(); return }
-        if r.phase == "恢复受限" { publish(); return }
-        let next = r.saveSeq + 1
-        r.saveSeq = next
-        report = r
-        switch store.save(r) {
-        case .saved(let seq):
-            report?.saveSeqPersisted = seq
-            report?.saveFailed = false
-            report?.saveNotice = nil
+        guard let previous = report, previous.roundIndex > 0 else { publish(); return }
+        if previous.phase == "恢复受限" { publish(); return }
+        let next = previous.saveSeq + 1
+        var candidate = previous
+        candidate.saveSeq = next
+        candidate.saveSeqPersisted = next
+        candidate.saveFailed = false
+        candidate.saveNotice = nil
+        switch store.save(candidate) {
+        case .saved:
+            report = candidate
         case .staleRejected:
-            report?.saveSeq = max(0, next - 1)
+            report = previous
         case .failed(let code, let domain):
-            report?.saveSeq = max(0, next - 1)
-            report?.saveFailed = true
-            report?.saveNotice = "写盘失败 \(domain)/\(FieldPrivacy.codeText(code))"
+            var failed = candidate
+            failed.saveSeq = previous.saveSeq
+            failed.saveSeqPersisted = previous.saveSeqPersisted
+            failed.saveFailed = true
+            failed.saveNotice = "写盘失败 \(domain)/\(FieldPrivacy.codeText(code))"
+            report = failed
         }
         publish()
     }

@@ -7,6 +7,7 @@ struct FieldDiagnosticsView: View {
     @State private var latest = ""
     @State private var copied = false
     @State private var confirmClear = false
+    @State private var clearRejected = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -66,16 +67,29 @@ struct FieldDiagnosticsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Button("清除本机历史摘要", role: .destructive) { confirmClear = true }
+                .disabled(!model.canClearFieldHistory)
+            if !model.canClearFieldHistory || clearRejected {
+                Text(clearRejected ? "当前轮仍在进行，已拒绝清除；请先停止扫描/断开并保存后再清除。" : "当前正在扫描、连接或本轮尚未结束，不能清除历史；请先停止并保存。")
+                    .font(.caption).foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Text("摘要仅含固定枚举、错误域白名单、单调毫秒与序号；不含账号、VIN、广播名、地址或原始报文。取消分享不会删除本机原件。")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .confirmationDialog("清除本机全部现场历史摘要？", isPresented: $confirmClear, titleVisibility: .visible) {
             Button("清除历史", role: .destructive) {
-                model.clearFieldHistory()
-                latest = ""
+                if model.clearFieldHistory() {
+                    latest = ""
+                    clearRejected = false
+                } else {
+                    clearRejected = true
+                }
             }
             Button("取消", role: .cancel) {}
+        }
+        .onChange(of: model.canClearFieldHistory) { _, canClear in
+            if canClear { clearRejected = false }
         }
     }
 

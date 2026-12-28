@@ -249,6 +249,39 @@ class LoginFlowChecks(unittest.TestCase):
         self.assertIn("stagedOfficialToken = nil", session)
         self.assertIn("官方显示已连接不代表自研 App 车辆确认或可执行 RKE", diag)
 
+    def test_review_e08_e09(self):
+        session = (Path(__file__).resolve().parents[1] / "ios-spike/FieldSession.swift").read_text()
+        diag = (Path(__file__).resolve().parents[1] / "ios-spike/FieldDiagnosticsView.swift").read_text()
+        # E08: clear history rejected during active round/scan/connection; no state/file mutation on reject.
+        self.assertIn("var hasActiveRound: Bool", session)
+        self.assertIn("func clearHistory() -> Bool {", session)
+        self.assertIn("guard !hasActiveRound else { return false }", session)
+        self.assertIn("stagedOfficialToken = nil\n        store.clearAll()\n        report = nil\n        recordReset()", session)
+        self.assertIn("var canClearFieldHistory: Bool", SOURCE)
+        self.assertIn("!running && !connecting && !linkUp && !busy && !field.hasActiveRound", SOURCE)
+        self.assertIn("return field.clearHistory()", method("clearFieldHistory"))
+        self.assertNotIn("fieldSnap = .empty", method("clearFieldHistory"))
+        self.assertIn(".disabled(!model.canClearFieldHistory)", diag)
+        self.assertIn("当前轮仍在进行，已拒绝清除", diag)
+        self.assertIn("if model.clearFieldHistory() {", diag)
+        self.assertIn("clearRejected = true", diag)
+        # E09: build success snapshot before encoding; commit to memory only after store success.
+        pm = re.search(r"    private func persist\(.*?\n    \}", session, re.S)
+        self.assertIsNotNone(pm)
+        p = pm.group()
+        self.assertIn("let next = previous.saveSeq + 1", p)
+        self.assertIn("candidate.saveSeq = next", p)
+        self.assertIn("candidate.saveSeqPersisted = next", p)
+        self.assertIn("candidate.saveFailed = false", p)
+        self.assertIn("candidate.saveNotice = nil", p)
+        self.assertIn("switch store.save(candidate)", p)
+        self.assertLess(p.find("candidate.saveSeqPersisted = next"), p.find("store.save(candidate)"))
+        self.assertIn("failed.saveSeq = previous.saveSeq", p)
+        self.assertIn("failed.saveSeqPersisted = previous.saveSeqPersisted", p)
+        self.assertIn("failed.saveFailed = true", p)
+        self.assertNotIn("report?.saveSeqPersisted = seq", session)
+        self.assertNotIn("report?.saveFailed = false", session)
+
     def test_cleanup(self):
         self.ordered("clearLogin", "countdown?.cancel()", "countdown = nil", "secondsLeft = 0",
                      "clearKey()", "stage = .idle", 'vcode = ""', "api = RisingKeyAPI(")

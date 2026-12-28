@@ -709,9 +709,16 @@ final class PresenceModel: ObservableObject {
         field.latestStoredSummary()
     }
 
-    func clearFieldHistory() {
-        field.clearHistory()
-        fieldSnap = .empty
+    /// E08：仅当未在扫描/连接/忙碌且没有未结束的活动轮时允许清除历史；
+    /// 被拒时不修改快照、文件或连接状态；允许时由引擎发布新快照（不手工覆盖）。
+    var canClearFieldHistory: Bool {
+        !running && !connecting && !linkUp && !busy && !field.hasActiveRound
+    }
+
+    @discardableResult
+    func clearFieldHistory() -> Bool {
+        guard canClearFieldHistory else { return false }
+        return field.clearHistory()
     }
 
     func noteOfficialKeyState(_ token: String) {
