@@ -1015,17 +1015,14 @@ final class PresenceModel: ObservableObject {
     }
 
     private func startCalibrationFetch(vin: String, keyId: String, base: AuxiliaryInfo?, session: RisingKeyAPI) {
-        // 0.73：官方 APK 的标定请求默认用 iPhone / iPhone16,1（与官方请求头一致），优先按此请求；
-        // 若下载响应带有其它机型资料，再作为第二候选（仅用固定 token 记录，日志不含具体值）。
-        let official = (brand: "iPhone", model: "iPhone16,1", token: "official")
-        var candidates: [(brand: String, model: String, token: String)] = [official]
-        if let base, let brand = base.phoneBrandText, let model = base.phoneModelText {
-            if brand != official.brand || model != official.model {
-                candidates.append((brand: brand, model: model, token: "base"))
-            }
-        } else {
-            candidates.append((brand: "Apple", model: "iPhone17,1", token: "device"))
-        }
+        // 0.74：Apple 硬件标识中 iPhone16,1 = iPhone 15 Pro（官方 APK 默认值，落在 iPhone 13–15 支持范围顶端）；
+        // 失败时按 iPhone 15（iPhone15,4）→ iPhone 13（iPhone14,5）依次尝试，均失败则保留 downloadKey 的基础资料。
+        // 仅记录固定 token，日志不含具体机型值。
+        let candidates: [(brand: String, model: String, token: String)] = [
+            (brand: "iPhone", model: "iPhone16,1", token: "official15Pro"),
+            (brand: "iPhone", model: "iPhone15,4", token: "fallback15"),
+            (brand: "iPhone", model: "iPhone14,5", token: "fallback13")
+        ]
         let personalized = base?.personalizedDataText ?? AuxiliaryInfo.defaultPersonalizedData
         calibrationTask = Task { @MainActor [weak self] in
             guard let self else { return }
