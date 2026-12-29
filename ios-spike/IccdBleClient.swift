@@ -137,6 +137,7 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         if flags & IccdFramer.Flags.encrypted != 0,
            let key = keyProvider?.k2, let iv = keyProvider?.iv,
            let plain = try? CryptoUtils.aesCBCCryptICCE(payload, key: key, iv: iv, encrypt: false) {
+            onRawDiag?("RX-DEC len=\(plain.count) hex=\(plain.hexString)")
             onFrame?(flags, seq, plain)
             return
         }

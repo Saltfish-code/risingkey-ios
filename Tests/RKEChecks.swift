@@ -109,6 +109,11 @@ enum RKEChecks {
         check(ack1.tlv == Data([0, 1, 0, 1, 1, 0]) && ack1.encrypted)
         let ack3 = IccdCommands.carStatsAck(kind: 3)
         check(ack3.tlv == Data([0, 1, 0, 3, 1, 0]) && !ack3.encrypted)
+        // 0.69：测距响应（02/01）官方字节
+        let ranging = IccdCommands.rangingLocationResponse()
+        check(ranging.msgId == 0x02 && ranging.cmdId == 0x01 && ranging.tlv == Data([0, 1, 0, 1, 1, 0]) && !ranging.encrypted && !ranging.isRequest)
+        let noRange = IccdCommands.rangingNotSupportResponse()
+        check(noRange.msgId == 0x02 && noRange.cmdId == 0x01 && noRange.tlv == Data([0, 1, 3]) && !noRange.encrypted)
         print("RKE checks passed: \(count)")
     }
 }

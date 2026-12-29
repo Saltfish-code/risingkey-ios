@@ -105,6 +105,8 @@ struct FieldRoundReport: Codable, Equatable {
     var pairingInputSide: String?
     var pairingOutcome: String?
     var notifyDiag: [NotifySourceDiag]?
+    /// 0.69：车端 03/02 认证结果通知（仅固定文案；不等于车辆确认或车控授权）。
+    var carAuthNotify: String?
 }
 
 /// E16：通知回调的脱敏聚合诊断（只记固定来源、订阅状态、时间、长度类别、计数、解析结果与错误域码；不含内容/帧头/设备标识/随机数/PIN）。
@@ -165,6 +167,7 @@ struct FieldSnapshot: Equatable {
     var officialKeyState: String
     var pairingObservation: String?
     var pairingDetailSummary: String
+    var carAuthNotify: String?
     var ended: Bool
     var hasReport: Bool
 
@@ -174,7 +177,7 @@ struct FieldSnapshot: Equatable {
         localResponseSent: false, authFailed: false, vehicleConfirmed: false, canConnect: false,
         canCancelConnect: false, canSendRKE: false, saveFailed: false, saveNotice: nil,
         lastPersistedSeq: 0, recoveryNotice: nil, officialKeyState: "未知（未核对）", pairingObservation: nil,
-        pairingDetailSummary: "", ended: false, hasReport: false)
+        pairingDetailSummary: "", carAuthNotify: nil, ended: false, hasReport: false)
 }
 
 /// 现场单次实测的状态机与脱敏摘要。纯 Foundation，App 与离线用例共用同一份逻辑。
@@ -792,6 +795,17 @@ final class FieldSession {
         recordEvent(name, detail: detail) { _, _, _ in }
     }
 
+    /// 0.69：记录车端 03/02 认证结果通知（固定文案），保留事件；不设车辆确认/不授权车控。
+    func noteCarAuthNotify(ok: Bool, valueHex: String) {
+        guard let r = report, r.roundIndex > 0, r.phase != "恢复受限" else { return }
+        let text = ok ? "成功（车端通知 value=00）" : "失败（车端通知 value≠00）"
+        let detail = "msg=3/2 value=\(ok ? "ok" : "fail")"
+        recordEvent("carAuthNotify", detail: detail) { rr, _, _ in
+            rr.carAuthNotify = text
+        }
+        _ = valueHex
+    }
+
     /// E16：当前活动轮编号（供通知回调携带令牌，换轮/迟到事件据此隔离）。
     var currentRoundId: String? {
         guard let r = report, r.roundIndex > 0 else { return nil }
@@ -1144,6 +1158,9 @@ final class FieldSession {
             lines.append("弹窗细节: 来源 \(r.pairingSource ?? "未记") · 码位置 \(r.pairingCodeLocation ?? "未记") · 要求 \(r.pairingInputSide ?? "未记") · 处理 \(r.pairingOutcome ?? "未记")")
         }
         lines.append("钥匙准备: 连接时 \(r.keyReadyAtConnect.map { $0 ? "已载入" : "未就绪" } ?? "未尝试") · 当前内存 \(r.keyMaterialReady ? "已载入" : "未载入")")
+        if let auth = r.carAuthNotify {
+            lines.append("车端认证通知: \(auth) · 车辆确认与车控仍未知")
+        }
         if let diag = r.notifyDiag {
             for d in diag {
                 let requested = d.subscribeRequested == true
@@ -1273,6 +1290,7 @@ final class FieldSession {
             officialKeyState: shownOfficial,
             pairingObservation: r.pairingObservation,
             pairingDetailSummary: pairingDetail,
+            carAuthNotify: r.carAuthNotify,
             ended: r.ended,
             hasReport: r.roundIndex > 0)
         s.vehicleConfirmed = false

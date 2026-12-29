@@ -1639,6 +1639,33 @@ final class PresenceModel: ObservableObject {
             }
             return
         }
+        // 0.69：车端获取移动终端信息（02/06，value=030100 等）——官方 handleMsgId02CommandId06 只回调 app 信息，不做直接 BLE 回包；仅记录分类。
+        if payload.count >= 4, payload[0] == 0x02, payload[1] == 0x06 {
+            let kind = payload[2]
+            let len = Int(payload[3])
+            guard payload.count >= 4 + len else { return }
+            let valueHex = payload[4..<(4 + len)].hexString
+            field.noteProtocol("carInfoRequest", detail: "msg=2/6 type=\(kind) ask030100=\(valueHex == "030100" ? "yes" : "no")")
+            append("收到车端移动终端信息请求（无标定/个性化数据，按官方逻辑不回包）")
+            return
+        }
+        // 0.69：车端测距请求（02/01）——按官方 createRangingLocation 回 000100010100；非 type=1 回 createNotSupportCmd。
+        if payload.count >= 4, payload[0] == 0x02, payload[1] == 0x01 {
+            let kind = payload[2]
+            let len = Int(payload[3])
+            guard payload.count >= 4 + len else { return }
+            do {
+                guard let iccd else { throw IccdError.notConnected }
+                let r = kind == 0x01 ? IccdCommands.rangingLocationResponse() : IccdCommands.rangingNotSupportResponse()
+                try iccd.send(msgId: r.msgId, cmdId: r.cmdId, tlv: r.tlv, encrypted: r.encrypted, isRequest: r.isRequest)
+                append(kind == 0x01 ? "已回发测距位置响应" : "已回发不支持测距类型响应")
+                field.noteProtocol(kind == 0x01 ? "rangingLocationSent" : "rangingNotSupportSent", detail: "msg=2/1 type=\(kind)")
+            } catch {
+                append("测距响应发送失败 错误域 本地 错误码 \((error as NSError).code)")
+                field.asyncFailure(domain: "本地", code: (error as NSError).code)
+            }
+            return
+        }
         // 0.68：车端状态/认证结果通知（03/02）——按官方 createCarStatsNotifyRespCmd 回执。
         if payload.count >= 4, payload[0] == 0x03, payload[1] == 0x02 {
             let kind = payload[2]
@@ -1646,7 +1673,7 @@ final class PresenceModel: ObservableObject {
             guard payload.count >= 4 + len, kind == 0x01 || kind == 0x02 || kind == 0x03 else { return }
             let valueHex = payload[4..<(4 + len)].hexString
             if kind == 0x02 {
-                field.noteProtocol("carAuthNotify", detail: "msg=3/2 value=\(valueHex == "00" ? "ok" : "fail")")
+                field.noteCarAuthNotify(ok: valueHex == "00", valueHex: valueHex)
                 append("车端认证通知: \(valueHex == "00" ? "成功（车辆确认仍未知）" : "失败")")
             } else if kind == 0x01 {
                 field.noteProtocol("carStatusNotify", detail: "msg=3/2")
@@ -2075,6 +2102,9 @@ struct UnlockGuideView: View {
     private var authText: String {
         if model.authFailed || model.fieldSnap.status == "失败" {
             return "蓝牙认证异步失败：已撤回本地完成标记并禁用动作；请「断开连接」后重新开始本轮。"
+        }
+        if let carAuth = model.fieldSnap.carAuthNotify {
+            return "车端认证通知：\(carAuth)；本地流程已完成，但车辆确认与车控授权仍未知（未发送任何 RKE/门锁动作）。"
         }
         if model.linkUp && model.authDone {
             return "本地认证响应已发送（车辆未确认）——不是认证通过，不代表车辆认可。"

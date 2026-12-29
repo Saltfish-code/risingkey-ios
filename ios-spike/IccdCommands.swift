@@ -75,6 +75,16 @@ enum IccdCommands {
         return (0x03, 0x02, tlv, kind != 0x03, false)
     }
 
+    /// 0.69：测距位置响应（官方 CommandCenter.createRangingLocation）：msgId=02 cmdId=01，APDU=000100010100，未加密
+    static func rangingLocationResponse() -> (msgId: UInt8, cmdId: UInt8, tlv: Data, encrypted: Bool, isRequest: Bool) {
+        return (0x02, 0x01, Data([0x00, 0x01, 0x00, 0x01, 0x01, 0x00]), false, false)
+    }
+
+    /// 0.69：不支持的测距类型响应（官方 createNotSupportCmd）：msgId=02 cmdId=01，APDU=000103，未加密
+    static func rangingNotSupportResponse() -> (msgId: UInt8, cmdId: UInt8, tlv: Data, encrypted: Bool, isRequest: Bool) {
+        return (0x02, 0x01, Data([0x00, 0x01, 0x03]), false, false)
+    }
+
     /// 离线次数查询
     static func offlineCountQuery() -> (msgId: UInt8, cmdId: UInt8, tlv: Data, encrypted: Bool, isRequest: Bool) {
         let tlv = IccdFramer.tlv(tag: 0x01, hex: "00")
