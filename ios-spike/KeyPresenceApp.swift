@@ -363,6 +363,7 @@ final class PresenceModel: ObservableObject {
     private var backgroundHits = 0
     private var inBackground = false
     private var lastCandidateLog = Date.distantPast
+    private var lastRawRssiAt = Date.distantPast
     @Published private(set) var sample: SignalSample?
     @Published private(set) var elapsed = 0
     @Published private(set) var results: [String: SignalSample] = [:]
@@ -393,6 +394,7 @@ final class PresenceModel: ObservableObject {
     @Published private(set) var rkeStatus = "未测试"
     @Published private(set) var rkeBusy = false
     @Published private(set) var rkeActionUsed = false
+    @Published private(set) var rangingAdvertiseStatus = "未开始"
     @Published private(set) var linkUp = false
     @Published private(set) var targetFresh = false
     @Published private(set) var everSawTarget = false
@@ -1013,43 +1015,58 @@ final class PresenceModel: ObservableObject {
     }
 
     private func startCalibrationFetch(vin: String, keyId: String, base: AuxiliaryInfo?, session: RisingKeyAPI) {
-        let payload: [String: Any] = [
-            "personalizedData": base?.personalizedDataText ?? AuxiliaryInfo.defaultPersonalizedData,
-            "phoneBrand": base?.phoneBrandText ?? "Apple",
-            "phoneModel": base?.phoneModelText ?? "iPhone17,1",
-            "vin": vin,
-            "commonSensitivityData": true
-        ]
+        // 0.73：官方 APK 的标定请求默认用 iPhone / iPhone16,1（与官方请求头一致），优先按此请求；
+        // 若下载响应带有其它机型资料，再作为第二候选（仅用固定 token 记录，日志不含具体值）。
+        let official = (brand: "iPhone", model: "iPhone16,1", token: "official")
+        var candidates: [(brand: String, model: String, token: String)] = [official]
+        if let base, let brand = base.phoneBrandText, let model = base.phoneModelText {
+            if brand != official.brand || model != official.model {
+                candidates.append((brand: brand, model: model, token: "base"))
+            }
+        } else {
+            candidates.append((brand: "Apple", model: "iPhone17,1", token: "device"))
+        }
+        let personalized = base?.personalizedDataText ?? AuxiliaryInfo.defaultPersonalizedData
         calibrationTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            do {
-                let r = try await session.generateBleCalibration(vin: vin, payload: payload)
-                guard !Task.isCancelled, session === self.api, self.currentKeyReady,
-                      self.loadedKeyId == keyId, self.loadedKeyVin == vin else { return }
-                guard (200..<300).contains(r.status) else {
-                    self.append("标定资料生成 HTTP \(r.status)，保留现有基础数据")
-                    self.field.noteProtocol("calibrationGenerate", detail: "http=\(r.status)")
-                    return
-                }
-                if let info = AuxiliaryInfo.fromCalibrationResponse(body: r.body, base: base) {
-                    self.auxiliaryInfo = info
-                    if let reason = info.mobileTerminalMissingReason {
-                        self.append("标定资料已生成但字段不完整（\(reason)），保留现有基础数据")
-                        self.field.noteProtocol("calibrationGenerate", detail: "ok=partial")
-                    } else {
-                        self.append("标定资料已生成（仅内存保存）")
-                        self.field.noteProtocol("calibrationGenerate", detail: "ok=ready")
-                    }
-                } else {
-                    self.append("标定资料生成响应无法解析，保留现有基础数据")
-                    self.field.noteProtocol("calibrationGenerate", detail: "parse=fail")
-                }
-            } catch {
+            var failure = "none"
+            for candidate in candidates {
                 guard !Task.isCancelled else { return }
-                let code = (error as NSError).code
-                self.append("标定资料生成失败 错误码 \(code)，保留现有基础数据")
-                self.field.noteProtocol("calibrationGenerate", detail: "error=\(code)")
+                let payload: [String: Any] = [
+                    "personalizedData": personalized,
+                    "phoneBrand": candidate.brand,
+                    "phoneModel": candidate.model,
+                    "vin": vin,
+                    "commonSensitivityData": true
+                ]
+                do {
+                    let r = try await session.generateBleCalibration(vin: vin, payload: payload)
+                    guard !Task.isCancelled, session === self.api, self.currentKeyReady,
+                          self.loadedKeyId == keyId, self.loadedKeyVin == vin else { return }
+                    guard (200..<300).contains(r.status) else {
+                        failure = "http=\(r.status)"
+                        continue
+                    }
+                    if let info = AuxiliaryInfo.fromCalibrationResponse(body: r.body, base: base) {
+                        self.auxiliaryInfo = info
+                        if let reason = info.mobileTerminalMissingReason {
+                            self.append("标定资料已生成但字段不完整（\(reason)），保留现有基础数据")
+                            self.field.noteProtocol("calibrationGenerate", detail: "model=\(candidate.token) ok=partial")
+                        } else {
+                            self.append("标定资料已生成（仅内存保存）")
+                            self.field.noteProtocol("calibrationGenerate", detail: "model=\(candidate.token) ok=ready")
+                        }
+                        return
+                    }
+                    failure = "parse=fail"
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    failure = "error=\((error as NSError).code)"
+                }
             }
+            guard !Task.isCancelled else { return }
+            self.append("标定资料生成失败（\(failure)），保留现有基础数据")
+            self.field.noteProtocol("calibrationGenerate", detail: failure)
         }
     }
 
@@ -1637,6 +1654,7 @@ final class PresenceModel: ObservableObject {
             inBackground = false
             lastSeen = .distantPast
             lastCandidateLog = .distantPast
+            lastRawRssiAt = .distantPast
             targetPeripheral = nil
             targetManufacturerData = nil
             computedPairingCode = nil
@@ -1664,6 +1682,7 @@ final class PresenceModel: ObservableObject {
                         self.rkeStatus = "未测试"
                         self.rkeBusy = false
                         self.rkeActionUsed = false
+                        self.rangingAdvertiseStatus = "未开始"
                         self.field.linkReady()
                     } else {
                         self.connecting = false
@@ -1671,10 +1690,31 @@ final class PresenceModel: ObservableObject {
                         self.rkeBusy = false
                         self.rkeActionUsed = false
                         self.rkeStatus = "连接已断开，未测试"
+                        self.rangingAdvertiseStatus = "已停止（连接断开）"
                     }
                 }
                 client.onRKE = { [weak self] event in
                     self?.handleRKEEvent(event)
+                }
+                client.onRangingAdvertise = { [weak self] event in
+                    guard let self else { return }
+                    switch event {
+                    case "started":
+                        self.rangingAdvertiseStatus = "广播中（FFFD）"
+                        self.field.noteProtocol("rangingAdvertiseStarted", detail: "service=FFFD")
+                        self.append("车端测距广播状态：已开始")
+                    case "failed":
+                        self.rangingAdvertiseStatus = "启动失败"
+                        self.field.noteProtocol("rangingAdvertiseFailed", detail: "stage=start")
+                        self.append("车端测距广播状态：启动失败")
+                    case "stopped":
+                        if !self.linkUp { self.rangingAdvertiseStatus = "已停止（连接断开）" }
+                        else { self.rangingAdvertiseStatus = "已停止" }
+                        self.field.noteProtocol("rangingAdvertiseStopped", detail: "service=FFFD")
+                        self.append("车端测距广播状态：已停止")
+                    default:
+                        break
+                    }
                 }
                 client.onFailure = { [weak self] phase, domain, code in
                     self?.handleIccdFailure(phase: phase, domain: domain, code: code)
@@ -1839,6 +1879,11 @@ final class PresenceModel: ObservableObject {
                 try iccd.send(msgId: r.msgId, cmdId: r.cmdId, tlv: r.tlv, encrypted: r.encrypted, isRequest: r.isRequest)
                 append(kind == 0x01 ? "已回发测距位置响应" : "已回发不支持测距类型响应")
                 field.noteProtocol(kind == 0x01 ? "rangingLocationSent" : "rangingNotSupportSent", detail: "msg=2/1 type=\(kind)")
+                if kind == 0x01 {
+                    rangingAdvertiseStatus = "请求开始…"
+                    field.noteProtocol("rangingAdvertiseRequested", detail: "msg=2/1")
+                    iccd.startRangingAdvertise(localName: UIDevice.current.name)
+                }
             } catch {
                 append("测距响应发送失败 错误域 本地 错误码 \((error as NSError).code)")
                 field.asyncFailure(domain: "本地", code: (error as NSError).code)
@@ -1988,6 +2033,10 @@ final class PresenceModel: ObservableObject {
         field.noteTargetRefresh()
         if observed == nil { observed = peripheral.identifier; remember() }
         hits += 1
+        if now.timeIntervalSince(lastRawRssiAt) >= 0.5 {
+            lastRawRssiAt = now
+            recordRawDiag("RSSI adv=\(rssi) hits=\(hits) bg=\(inBackground ? 1 : 0) fresh=\(targetFresh ? 1 : 0)")
+        }
         processSignal(peripheral, rssi)
         if inBackground {
             backgroundHits += 1
@@ -2084,6 +2133,7 @@ struct UnlockGuideView: View {
     @State private var authSuccessAt: Date?
     @State private var quickSummaryCopied = false
     @State private var quickRawCopied = false
+    @State private var quickLogCopied = false
     @State private var rkeConfirm = false
 
     var body: some View {
@@ -2103,7 +2153,7 @@ struct UnlockGuideView: View {
                                 .foregroundStyle(observationDone(now: context.date, start: start) ? Color.green : Color.gray)
                         }
                     }
-                    HStack {
+                    HStack(spacing: 8) {
                         Button(quickSummaryCopied ? "已复制安全摘要" : "复制安全摘要") {
                             UIPasteboard.general.string = model.fieldSummaryText
                             quickSummaryCopied = true
@@ -2113,8 +2163,13 @@ struct UnlockGuideView: View {
                             quickRawCopied = true
                         }
                         .disabled(model.rawNotifyText.isEmpty)
+                        Button(quickLogCopied ? "已复制最近日志" : "复制最近日志") {
+                            UIPasteboard.general.string = model.logs.prefix(120).joined(separator: "\n")
+                            quickLogCopied = true
+                        }
+                        .disabled(model.logs.isEmpty)
                     }
-                    .font(.caption)
+                    .font(.caption2)
                 }
                 .padding(10)
                 .background(RoundedRectangle(cornerRadius: 10).fill(Color.secondary.opacity(0.12)))
@@ -2211,6 +2266,10 @@ struct UnlockGuideView: View {
                 }
                 Divider()
                 authStep
+                Text("车端测距广播（02/01 触发）：\(model.rangingAdvertiseStatus)")
+                    .font(.caption)
+                    .foregroundStyle(model.rangingAdvertiseStatus.hasPrefix("广播中") ? Color.green : Color.gray)
+                    .fixedSize(horizontal: false, vertical: true)
                 HStack {
                     Button("连接 ICCE") { model.connectIccd() }
                         .disabled(!model.canConnectIccd)

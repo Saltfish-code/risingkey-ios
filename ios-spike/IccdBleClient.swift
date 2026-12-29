@@ -8,7 +8,7 @@ protocol IccdSessionKeyProvider: AnyObject {
 }
 
 /// 连接 GATT FFE0，写 FFFD，订阅 FFE1/FFFE；按 ICCE 帧格式收发。
-final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
+final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, CBPeripheralManagerDelegate {
 
     static let serviceUUID = CBUUID(string: "0000FFE0-0000-1000-8000-00805F9B34FB")
     static let writeUUID = CBUUID(string: "0000FFFD-0000-1000-8000-00805f9b34fb")
@@ -33,6 +33,8 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     var onRawDiag: ((String) -> Void)?
     /// 0.71：受控 RKE 流程事件（固定枚举，不含随机数/密文）。
     var onRKE: ((RKEFlow.Event) -> Void)?
+    /// 0.73：车端测距广播状态（started/failed/stopped；仅固定 token）。
+    var onRangingAdvertise: ((String) -> Void)?
 
     private func notifySource(_ characteristic: CBCharacteristic) -> String {
         characteristic.uuid == Self.notifyUUID ? "FFE1" : "其他来源"
@@ -46,6 +48,12 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     private var peripheral: CBPeripheral?
     private var writeChar: CBCharacteristic?
     private var notifyChars: [CBCharacteristic] = []
+    // 0.73：车端测距广播（peripheral 角色；官方 02/01 后启动 FFFD + 设备名广播）
+    private var rangingManager: CBPeripheralManager?
+    private var rangingWanted = false
+    private var rangingAdvertising = false
+    private var rangingLocalName = ""
+    private var lastRawRssiAt = Date.distantPast
     private var pendingServices = 0
     private var subscribing = false
 
@@ -130,6 +138,70 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         }
     }
 
+    // MARK: - 0.73 车端测距广播（peripheral 角色）
+
+    /// 收到车端 02/01 测距请求后调用：官方会回 RangingLocation 并开始 FFFD + 设备名广播。
+    func startRangingAdvertise(localName: String) {
+        rangingLocalName = localName
+        rangingWanted = true
+        if rangingManager == nil {
+            rangingManager = CBPeripheralManager(delegate: self, queue: .main)
+        } else {
+            startRangingAdvertiseIfReady()
+        }
+        onLog("请求开始车端测距广播")
+        onRawDiag?("ADV request service=FFFD localName=\(localName.isEmpty ? 0 : 1)")
+    }
+
+    func stopRangingAdvertise() {
+        rangingWanted = false
+        if let pm = rangingManager, pm.isAdvertising { pm.stopAdvertising() }
+        if rangingAdvertising {
+            rangingAdvertising = false
+            onLog("已停止车端测距广播")
+            onRawDiag?("ADV stopped")
+            onRangingAdvertise?("stopped")
+        }
+    }
+
+    private func startRangingAdvertiseIfReady() {
+        guard rangingWanted, let pm = rangingManager, pm.state == .poweredOn, !rangingAdvertising else { return }
+        let service = CBUUID(string: "0000FFFD-0000-1000-8000-00805f9b34fb")
+        var data: [String: Any] = [CBAdvertisementDataServiceUUIDsKey: [service]]
+        if !rangingLocalName.isEmpty { data[CBAdvertisementDataLocalNameKey] = rangingLocalName }
+        if pm.isAdvertising { pm.stopAdvertising() }
+        pm.startAdvertising(data)
+    }
+
+    func peripheralManagerDidUpdateState(_ peripheral: CBPeripheralManager) {
+        if peripheral.state == .poweredOn {
+            startRangingAdvertiseIfReady()
+        } else {
+            if rangingAdvertising {
+                rangingAdvertising = false
+                onRawDiag?("ADV stopped state=\(peripheral.state.rawValue)")
+                onRangingAdvertise?("stopped")
+            }
+            onLog("车端测距广播蓝牙状态 \(peripheral.state.rawValue)")
+        }
+    }
+
+    func peripheralManagerDidStartAdvertising(_ peripheral: CBPeripheralManager, error: Error?) {
+        if let error {
+            let code = (error as NSError).code
+            onLog("车端测距广播启动失败 错误码 \(code)")
+            onRawDiag?("ADV failed code=\(code)")
+            onRangingAdvertise?("failed")
+        } else if rangingWanted {
+            rangingAdvertising = true
+            onLog("已开始车端测距广播（FFFD）")
+            onRawDiag?("ADV started service=FFFD")
+            onRangingAdvertise?("started")
+        } else {
+            peripheral.stopAdvertising()
+        }
+    }
+
     private func deliver(_ flags: UInt8, _ seq: UInt8, _ payload: Data) {
         let consumed = rke.handle(flags: flags, payload: payload) { data in
             guard let key = keyProvider?.k2, let iv = keyProvider?.iv else { return nil }
@@ -149,6 +221,7 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     }
 
     private func clear() {
+        stopRangingAdvertise()
         scanTarget = nil
         if central.isScanning { central.stopScan() }
         rke.reset()

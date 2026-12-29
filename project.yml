@@ -67,8 +67,8 @@ targets:
         CFBundleName: KeyPresence
         CFBundleDisplayName: 无感验证
         CFBundleIdentifier: com.risingkey.presence
-        CFBundleShortVersionString: "0.72"
-        CFBundleVersion: "82"
+        CFBundleShortVersionString: "0.73"
+        CFBundleVersion: "83"
         RKShortCommit: "dev"
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
@@ -97,7 +97,7 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        UIBackgroundModes: [bluetooth-central, location]
+        UIBackgroundModes: [bluetooth-central, bluetooth-peripheral, location]
         NSLocationWhenInUseUsageDescription: 由你选择保存当前停车点或对照步行定位与蓝牙信号。坐标不写入报告。
         NSLocationAlwaysAndWhenInUseUsageDescription: 启用停车围栏后，锁屏进入停车区域时尝试恢复蓝牙扫描。可随时停止并删除停车点。
         NSMotionUsageDescription: 经你允许，仅统计本轮锁屏期间的步数、步行路程及运动状态，用于对照车辆蓝牙信号。
@@ -118,7 +118,7 @@ targets:
       path: PresenceWidget/Info.plist
       properties:
         CFBundleDisplayName: 无感验证
-        CFBundleShortVersionString: "0.72"
-        CFBundleVersion: "82"
+        CFBundleShortVersionString: "0.73"
+        CFBundleVersion: "83"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
