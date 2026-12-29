@@ -364,8 +364,11 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
             return
         }
         guard let data = characteristic.value else { return }
-        // E18：官方 DigitalKeyService 在 FFE1 收到 0x20 时触发本机计算配对码并显示；这里仅触发刷新，不保存/打印字节。
-        if source == "FFE1", data.count == 1, data[0] == 0x20 { onPairingCodeHint?() }
+        // E18：官方 DigitalKeyService 在 FFE1 收到 0x20 时触发本机计算配对码并显示；这里仅触发刷新，0.63 额外记状态字节便于诊断。
+        if source == "FFE1", data.count == 1 {
+            onLog("FFE1 状态 \(String(format: "%02x", data[0]))")
+            if data[0] == 0x20 { onPairingCodeHint?() }
+        }
         guard let parsed = IccdFramer.parse(data) else {
             let outcome: NotifyParseOutcome = IccdFramer.lastParseBuffered ? .buffered : .failed
             onNotifyDiag?(.received(source: source, length: data.count, parse: outcome), notifyRoundToken)

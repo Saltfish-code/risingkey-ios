@@ -1592,10 +1592,11 @@ final class PresenceModel: ObservableObject {
     }
 
     private func handleIccdFrame(flags: UInt8, seq: UInt8, payload: Data) {
-        // E16：完整帧临时日志不记 flags/seq/帧头/原始字节，仅记解析类别。
-        _ = flags
-        _ = seq
-        append("收到 ICCE 完整帧")
+        // 0.63 临时诊断（仅本机日志、不进安全摘要/不落盘）：记录消息大类与短载荷前缀，定位车端完整帧类型。
+        let msgHex = payload.count > 0 ? String(format: "%02x", payload[0]) : "--"
+        let cmdHex = payload.count > 1 ? String(format: "%02x", payload[1]) : "--"
+        let headHex = payload.count > 2 ? payload.dropFirst(2).prefix(6).map { String(format: "%02x", $0) }.joined() : ""
+        append("收到 ICCE 完整帧 msg=\(msgHex) cmd=\(cmdHex) flags=\(String(format: "%02x", flags)) seq=\(String(format: "%02x", seq)) len=\(payload.count) head=\(headHex)")
         guard running, linkUp, !authFailed, !fieldSnap.ended,
               payload.count >= 2, payload[0] == 0x01, payload[1] == 0x01,
               let handshake else { return }
