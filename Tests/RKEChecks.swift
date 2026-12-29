@@ -172,6 +172,7 @@ enum RKEChecks {
         check(realFlow.hasPendingResult)
         check(realFlow.handle(flags: 0, payload: Data([2, 3])) { _ in nil })
         check(!realFlow.hasPendingResult && realEvents.last! == "failed:result")
+        flow.reset()
         // 发送抛错：挑战失败 / 动作发送失败均要求重连。
         enum Failure: Error { case transport }
         flow.start(.search, authenticationRandom: auth) { _ in throw Failure.transport }
