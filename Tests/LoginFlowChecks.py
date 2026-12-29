@@ -438,7 +438,7 @@ class LoginFlowChecks(unittest.TestCase):
         self.assertIn("guard field.requestConnect(keyReady: currentKeyReady) else", connect)
         self.assertIn(".task { model.triggerAutoPrepareKey() }", panel)
         self.assertIn("model.recordPhase(value)", panel)
-        self.assertIn(".onAppear { model.triggerAutoPrepareKey() }", SOURCE)
+        self.assertIn(".onAppear {\n            model.triggerAutoPrepareKey()", SOURCE)
         self.assertIn("var keyPrepStatusText: String", SOURCE)
         for text in ("正在准备钥匙…", "需要登录、查询钥匙或选择车辆", "需确认绑定或授权（已停止自动准备）",
                      "缺网络：联网回到前台后自动准备", "本机钥匙已载入（车辆未确认）"):
@@ -717,6 +717,20 @@ class LoginFlowChecks(unittest.TestCase):
         self.assertIn("static func rangingNotSupportResponse()", cmds)
         self.assertIn("return (0x02, 0x01, Data([0x00, 0x01, 0x03]), false, false)", cmds)
         self.assertIn('return "车端认证通知：\\(carAuth)；本地流程已完成，但车辆确认与车控授权仍未知（未发送任何 RKE/门锁动作）。"', SOURCE)
+        # 0.70: foolproof guide dashboard, 120s observation timer, disabled RKE section, quick copy
+        self.assertIn("@State private var authSuccessAt: Date?", SOURCE)
+        self.assertIn("@State private var quickSummaryCopied = false", SOURCE)
+        self.assertIn("private var guideHeadline: String", SOURCE)
+        self.assertIn("private var guideInstruction: String", SOURCE)
+        self.assertIn("TimelineView(.periodic(from: .now, by: 1))", SOURCE)
+        self.assertIn("建议至少 120 秒", SOURCE)
+        self.assertIn("达到 2 分钟", SOURCE)
+        self.assertIn('Button(quickSummaryCopied ? "已复制安全摘要" : "复制安全摘要")', SOURCE)
+        self.assertIn('Button(quickRawCopied ? "已复制原始诊断" : "复制原始诊断")', SOURCE)
+        self.assertIn('DisclosureGroup("高级：RKE 车控（本次不要点，保持禁用）")', SOURCE)
+        self.assertIn(".disabled(true)", SOURCE)
+        guide = SOURCE[SOURCE.index("struct UnlockGuideView"):]
+        self.assertNotIn(".disabled(!model.canRKE || model.armed || model.probing)", guide)
         self.assertIn("onRawDiag?(\"RX-DEC len=\\(plain.count) hex=\\(plain.hexString)\")", ble)
         self.assertIn('field.noteProtocol("carStatsAckSent", detail: "kind=\\(kind)")', SOURCE)
         self.assertIn("let ack = IccdCommands.carStatsAck(kind: kind)", SOURCE)

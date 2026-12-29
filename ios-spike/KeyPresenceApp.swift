@@ -1892,10 +1892,42 @@ struct UnlockGuideView: View {
     /// E18 修订：本机计算的配对码默认遮挡，仅手动点按后在屏幕临时显示 15 秒；不自动朗读，进入后台/离页即隐藏。
     @State private var pairingCodeRevealed = false
     @State private var pairingCodeHideTask: Task<Void, Never>?
+    @State private var authSuccessAt: Date?
+    @State private var quickSummaryCopied = false
+    @State private var quickRawCopied = false
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        Image(systemName: guideIcon).foregroundStyle(guideTint)
+                        Text(guideHeadline).font(.headline)
+                    }
+                    Text(guideInstruction).font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if model.fieldSnap.carAuthNotify != nil, let start = authSuccessAt {
+                        TimelineView(.periodic(from: .now, by: 1)) { context in
+                            Text(observationText(now: context.date, start: start))
+                                .font(.caption)
+                                .foregroundStyle(observationDone(now: context.date, start: start) ? Color.green : Color.gray)
+                        }
+                    }
+                    HStack {
+                        Button(quickSummaryCopied ? "已复制安全摘要" : "复制安全摘要") {
+                            UIPasteboard.general.string = model.fieldSummaryText
+                            quickSummaryCopied = true
+                        }
+                        Button(quickRawCopied ? "已复制原始诊断" : "复制原始诊断") {
+                            UIPasteboard.general.string = model.rawNotifyText
+                            quickRawCopied = true
+                        }
+                        .disabled(model.rawNotifyText.isEmpty)
+                    }
+                    .font(.caption)
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Color.secondary.opacity(0.12)))
                 VStack(alignment: .leading, spacing: 4) {
                     Text("现场状态：\(model.fieldSnap.status)").font(.headline)
                     Text(model.running || model.connecting || model.linkUp
@@ -2007,14 +2039,19 @@ struct UnlockGuideView: View {
                         .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                 }
                 Divider()
-                step(4, "RKE（可选，仅在本地响应已发送且未失败时）", ok: false,
-                     text: "默认不安排门锁动作。结果未知、断开、超时或出现系统弹窗时不要尝试上锁/解锁。若确需测试：保留可取得的备用钥匙和官方方式，观察车灯/门锁，间隔 2–3 秒。")
-                HStack {
-                    Button("RKE 挑战") { model.sendRkeChallenge() }
-                    Button("解锁") { model.sendRKE(.unlock) }
-                    Button("上锁") { model.sendRKE(.lock) }
+                DisclosureGroup("高级：RKE 车控（本次不要点，保持禁用）") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("当前是认证观察流程：即使按钮曾亮起，也不要发送 RKE/门锁命令。解锁测试要单独准备受控版本，并在安全条件下进行。")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        HStack {
+                            Button("RKE 挑战") { model.sendRkeChallenge() }
+                            Button("解锁") { model.sendRKE(.unlock) }
+                            Button("上锁") { model.sendRKE(.lock) }
+                        }
+                        .disabled(true)
+                    }
+                    .padding(.top, 4)
                 }
-                .disabled(!model.canRKE || model.armed || model.probing)
                 Divider()
                 FieldDiagnosticsView(model: model)
                 Divider()
@@ -2044,7 +2081,19 @@ struct UnlockGuideView: View {
                 .accessibilityLabel("应用已进入后台，敏感内容已遮挡")
             }
         }
-        .onAppear { model.triggerAutoPrepareKey() }
+        .onAppear {
+            model.triggerAutoPrepareKey()
+            if model.fieldSnap.carAuthNotify?.hasPrefix("成功") == true, authSuccessAt == nil {
+                authSuccessAt = Date()
+            }
+        }
+        .onChange(of: model.fieldSnap.carAuthNotify) { _, newValue in
+            if newValue?.hasPrefix("成功") == true {
+                if authSuccessAt == nil { authSuccessAt = Date() }
+            } else {
+                authSuccessAt = nil
+            }
+        }
         .onChange(of: model.running) { _, _ in pendingPick = nil }
         .onChange(of: model.candidateEpoch) { _, _ in pendingPick = nil }
         .onChange(of: model.computedPairingCode) { _, _ in hidePairingCodeNow() }
@@ -2055,6 +2104,74 @@ struct UnlockGuideView: View {
             hidePairingCodeNow()
             model.noteGuideClosed()
         }
+    }
+
+    private var guideHeadline: String {
+        if let auth = model.fieldSnap.carAuthNotify {
+            return auth.hasPrefix("成功") ? "车端认证成功，已回执" : "车端认证失败"
+        }
+        if model.fieldSnap.authFailed { return "认证失败" }
+        if model.authDone || model.fieldSnap.localResponseSent { return "本地响应已发送，等待车端认证结果" }
+        if model.linkUp { return "已连接，等待车端认证帧" }
+        if model.connecting { return "正在连接…" }
+        if model.running && model.targetFresh && !model.conflict { return "已命中本车广播" }
+        if model.running { return "正在扫描本车广播…" }
+        if model.currentKeyReady { return "准备就绪，可以开始扫描" }
+        return "等待钥匙载入"
+    }
+
+    private var guideInstruction: String {
+        if let auth = model.fieldSnap.carAuthNotify {
+            if auth.hasPrefix("成功") {
+                return "车端已确认认证并已回执。保持连接观察约 1–2 分钟；不要点 RKE、不要断开或离开本页。时间到后点顶部「停止扫描并保存」，再点上方「复制安全摘要」「复制原始诊断」。"
+            }
+            return "已记录失败，不重试。点顶部「停止扫描并保存」，把安全摘要和原始诊断发开发者。"
+        }
+        if model.fieldSnap.authFailed {
+            return "不要重复连接。点顶部「停止扫描并保存」，把安全摘要和原始诊断发开发者。"
+        }
+        if model.authDone || model.fieldSnap.localResponseSent {
+            return "本地认证响应已发，等待车端认证通知；不要点 RKE、不要断开。若 1–2 分钟仍无新帧，直接点「停止扫描并保存」并发原始诊断。"
+        }
+        if model.linkUp { return "保持连接 1–2 秒等待车端发认证帧；不要点 RKE、不要重复点连接。" }
+        if model.connecting { return "等待连接与通知订阅完成，不要重复点「连接 ICCE」。" }
+        if model.running && model.targetFresh && !model.conflict { return "点下方「连接 ICCE」一次；若弹出 iOS 加密配对提示，按页面说明手动确认/输入一次。" }
+        if model.running { return "保持手机亮屏、App 在前台，等待 1–2 秒命中本车广播。" }
+        if model.currentKeyReady { return "点第 2 步「开始扫描（留空浏览）」，在候选里点选本车并确认。" }
+        return "\(model.keyPrepStatusText)。联网回前台会自动准备，或在第 1 步点「下载钥匙」。"
+    }
+
+    private var guideIcon: String {
+        if let auth = model.fieldSnap.carAuthNotify {
+            return auth.hasPrefix("成功") ? "checkmark.shield.fill" : "xmark.octagon.fill"
+        }
+        if model.fieldSnap.authFailed { return "xmark.octagon.fill" }
+        if model.authDone || model.fieldSnap.localResponseSent || model.linkUp || model.connecting { return "clock.fill" }
+        if model.running && model.targetFresh && !model.conflict { return "antenna.radiowaves.left.and.right" }
+        if model.currentKeyReady { return "key.fill" }
+        return "key.slash"
+    }
+
+    private var guideTint: Color {
+        if let auth = model.fieldSnap.carAuthNotify {
+            return auth.hasPrefix("成功") ? .green : .red
+        }
+        if model.fieldSnap.authFailed { return .red }
+        if model.authDone || model.fieldSnap.localResponseSent || model.linkUp || model.connecting { return .orange }
+        if model.running && model.targetFresh && !model.conflict { return .green }
+        return .gray
+    }
+
+    private func observationText(now: Date, start: Date) -> String {
+        let secs = max(0, Int(now.timeIntervalSince(start)))
+        if secs >= 120 {
+            return "已保持 \(secs) 秒（达到 2 分钟）：可以点顶部「停止扫描并保存」"
+        }
+        return "观察保持中 \(secs) 秒 / 建议至少 120 秒；不要点 RKE、不要断开"
+    }
+
+    private func observationDone(now: Date, start: Date) -> Bool {
+        now.timeIntervalSince(start) >= 120
     }
 
     private func hidePairingCodeNow() {
