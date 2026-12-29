@@ -100,6 +100,23 @@ enum IccdCommands {
         return (0x02, 0x06, tlv, true, false, false)
     }
 
+    /// 0.76：车端 RTC/白名单请求（03/04）的同步 ACK（官方 createForwardResSync）。
+    /// payload = 000100 + TLV(01, 03, type 01 00)；type=1 未加密，其余加密；非 isRequest、非异步。
+    static func rtcResSync(type: UInt8) -> (msgId: UInt8, cmdId: UInt8, tlv: Data, encrypted: Bool, isRequest: Bool, isAsync: Bool) {
+        let tlv = Data([0x00, 0x01, 0x00, 0x01, 0x03, type, 0x01, 0x00])
+        return (0x03, 0x04, tlv, type != 0x01, false, false)
+    }
+
+    /// 0.76：车端 RTC/白名单异步响应（03/05，官方 createForwardResASync）：
+    /// payload = TLV(01, TLV(type, signature))；type=1 未加密，其余加密；官方 isRequest=true、非异步。
+    static func rtcResAsync(type: UInt8, signatureHex: String) -> (msgId: UInt8, cmdId: UInt8, tlv: Data, encrypted: Bool, isRequest: Bool, isAsync: Bool)? {
+        guard let sig = Data(hexStr: signatureHex), !sig.isEmpty, sig.count <= 255 else { return nil }
+        let inner = Data([type, UInt8(sig.count)]) + sig
+        guard inner.count <= 255 else { return nil }
+        let tlv = Data([0x01, UInt8(inner.count)]) + inner
+        return (0x03, 0x05, tlv, type != 0x01, true, false)
+    }
+
     /// RKE 动作的固定英文 token（仅用于摘要事件详情，不含任何内容/随机数）
     static func rkeToken(_ action: RKEAction) -> String {
         switch action {

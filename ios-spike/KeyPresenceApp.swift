@@ -1581,6 +1581,42 @@ final class PresenceModel: ObservableObject {
         }
     }
 
+    /// 0.76：车端 03/04 请求的云端时间同步与 03/05 异步响应（官方 getInstance().responseRTCASync/offlineAndRtc 流程）。
+    /// 云端不可用时不阻塞同步 ACK，按官方 offlineAndRtc(null) 的语义以签名 "00" 回退。
+    private func requestRtcAsync(type: UInt8, rndHex: String, client: IccdBleClient) {
+        let keyId = api.session.keyId
+        let session = api
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            var signatureHex: String?
+            if !keyId.isEmpty, !rndHex.isEmpty,
+               let r = try? await session.timeSync(keyId: keyId, rnd: rndHex),
+               (200..<300).contains(r.status) {
+                let raw = r.reply?.string("signature") ?? LoginReply.findString("signature", in: r.body)
+                if let raw, !raw.isEmpty, let data = Data(hexStr: raw), !data.isEmpty {
+                    signatureHex = raw
+                }
+            }
+            guard !Task.isCancelled, self.linkUp, self.iccd === client else { return }
+            let fallback = signatureHex == nil
+            let sig = signatureHex ?? "00"
+            guard let cmd = IccdCommands.rtcResAsync(type: type, signatureHex: sig) else {
+                self.append("RTC 异步响应构造失败 type=\(type)")
+                self.field.noteProtocol("rtcAsyncFailed", detail: "type=\(type)")
+                return
+            }
+            do {
+                try client.send(msgId: cmd.msgId, cmdId: cmd.cmdId, tlv: cmd.tlv,
+                                 encrypted: cmd.encrypted, isRequest: cmd.isRequest, isAsync: cmd.isAsync)
+                self.append(fallback ? "已回发 RTC 异步响应 type=\(type)（云端不可用，回退 00）" : "已回发 RTC 异步响应 type=\(type)")
+                self.field.noteProtocol("rtcAsyncSent", detail: "type=\(type) src=\(fallback ? "fallback" : "cloud")")
+            } catch {
+                self.append("RTC 异步响应发送失败 type=\(type) 错误码 \((error as NSError).code)")
+                self.field.noteProtocol("rtcAsyncFailed", detail: "type=\(type)")
+            }
+        }
+    }
+
     // MARK: - 后台蓝牙扫描 + Live Activity
 
     func toggle() {
@@ -1897,18 +1933,58 @@ final class PresenceModel: ObservableObject {
             }
             return
         }
+        // 0.76：车端 RTC/白名单请求（03/04）——按官方 handleMsgId03CommandId04 回 03/04 同步 ACK + 03/05 异步响应。
+        if payload.count >= 4, payload[0] == 0x03, payload[1] == 0x04 {
+            let outer = IccdFramer.parseTLV(Data(payload.dropFirst(2)))
+            if let first = outer.first {
+                let inner = IccdFramer.parseTLV(first.value)
+                if let request = inner.first, (1...4).contains(request.tag) {
+                    let type = request.tag
+                    var rndHex = request.value.hexString
+                    if type == 4, rndHex.count > 2 { rndHex = String(rndHex.dropFirst(2)) }
+                    field.noteProtocol("rtcRequest", detail: "type=\(type)")
+                    append("收到车端 RTC/白名单请求 type=\(type)")
+                    do {
+                        guard let iccd else { throw IccdError.notConnected }
+                        let ack = IccdCommands.rtcResSync(type: type)
+                        try iccd.send(msgId: ack.msgId, cmdId: ack.cmdId, tlv: ack.tlv,
+                                      encrypted: ack.encrypted, isRequest: ack.isRequest, isAsync: ack.isAsync)
+                        append("已回发 RTC 同步 ACK type=\(type)")
+                        field.noteProtocol("rtcSyncAckSent", detail: "type=\(type)")
+                        requestRtcAsync(type: type, rndHex: rndHex, client: iccd)
+                    } catch {
+                        append("RTC 同步 ACK 发送失败 错误域 本地 错误码 \((error as NSError).code)")
+                        field.asyncFailure(domain: "本地", code: (error as NSError).code)
+                    }
+                    return
+                }
+            }
+            append("收到车端 RTC 请求但解析失败，未回包")
+            field.noteProtocol("rtcParseFail", detail: "msg=3/4")
+            return
+        }
         // 0.68：车端状态/认证结果通知（03/02）——按官方 createCarStatsNotifyRespCmd 回执。
         if payload.count >= 4, payload[0] == 0x03, payload[1] == 0x02 {
             let kind = payload[2]
             let len = Int(payload[3])
-            guard payload.count >= 4 + len, kind == 0x01 || kind == 0x02 || kind == 0x03 else { return }
+            guard payload.count >= 4 + len else { return }
             let valueHex = payload[4..<(4 + len)].hexString
+            if kind == 0x04 {
+                append("收到车端状态数据 kind=4")
+                field.noteProtocol("carStatusData", detail: "kind=4")
+                return
+            }
+            guard kind == 0x01 || kind == 0x02 || kind == 0x03 else { return }
             if kind == 0x02 {
                 field.noteCarAuthNotify(ok: valueHex == "00", valueHex: valueHex)
                 append("车端认证通知: \(valueHex == "00" ? "成功（车辆确认仍未知）" : "失败")")
             } else if kind == 0x01 {
                 field.noteProtocol("carStatusNotify", detail: "msg=3/2")
                 append("收到车端状态通知")
+                if valueHex == "08" {
+                    field.noteProtocol("carStatusDisconnect", detail: "msg=3/2 value=08")
+                    append("车端通知蓝牙断开（状态 08）")
+                }
             } else {
                 guard fieldSnap.localResponseSent else { return }
                 append("收到车端心跳")

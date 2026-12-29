@@ -209,14 +209,27 @@ enum RKEChecks {
         let keyAux = AuxiliaryInfo.fromKeyResponse(body: keyBody, keyId: "K1", vin: "TESTVIN0000000001")
         check(keyAux?.mobileTerminalReady == true && keyAux?.signature == "aabb" && keyAux?.source == "keyResponse")
         check(AuxiliaryInfo.fromKeyResponse(body: keyBody, keyId: "OTHER", vin: "TESTVIN0000000001") == nil)
-        let calBody = "{\"code\":0,\"data\":{\"commonCalibrationData\":[{\"sensitivityLevel\":\"2\",\"signature\":\"11\",\"calibrationData\":\"22\"},{\"sensitivityLevel\":3,\"signature\":\"33\",\"personalizedData\":\"00100111\",\"phoneBrand\":\"4170706c65\",\"phoneModel\":\"6950686f6e6531372c31\",\"calibrationData\":\"44\"}]}}"
+        let calBody = "{\"code\":0,\"data\":{\"signatureSupp\":\"aa\",\"calibrationDataSupp\":\"bbcc\",\"commonCalibrationData\":[{\"sensitivityLevel\":\"2\",\"signature\":\"11\",\"calibrationData\":\"22\"},{\"sensitivityLevel\":3,\"signature\":\"33\",\"personalizedData\":\"00100111\",\"phoneBrand\":\"4170706c65\",\"phoneModel\":\"6950686f6e6531372c31\",\"calibrationData\":\"44\"}]}}"
         let calAux = AuxiliaryInfo.fromCalibrationResponse(body: calBody, base: aux)
         check(calAux?.sensitivityLevel == "3" && calAux?.signature == "33" && calAux?.calibrationData == "44")
         check(calAux?.mobileTerminalReady == true && calAux?.source == "profile")
+        check(calAux?.signatureSupp == "aa" && calAux?.calibrationDataSupp == "bbcc" && calAux?.extraCalibrationReady == true)
         let calFallback = AuxiliaryInfo.fromCalibrationResponse(
             body: "{\"code\":0,\"data\":{\"commonCalibrationData\":[{\"sensitivityLevel\":\"3\",\"signature\":\"33\"}]}}", base: aux)
         check(calFallback?.signature == "33" && calFallback?.calibrationData == "010203" && calFallback?.mobileTerminalReady == true)
         check(AuxiliaryInfo.fromCalibrationResponse(body: "{\"code\":0,\"data\":{}}", base: nil) == nil)
+        // 0.76：车端 RTC/白名单响应 03/04 同步 ACK 与 03/05 异步响应
+        let rtcAck3 = IccdCommands.rtcResSync(type: 3)
+        check(rtcAck3.msgId == 3 && rtcAck3.cmdId == 4 && rtcAck3.encrypted && !rtcAck3.isRequest && !rtcAck3.isAsync)
+        check(rtcAck3.tlv.hexString == "0001000103030100")
+        let rtcAck1 = IccdCommands.rtcResSync(type: 1)
+        check(rtcAck1.tlv.hexString == "0001000103010100" && !rtcAck1.encrypted)
+        let rtcAsync3 = IccdCommands.rtcResAsync(type: 3, signatureHex: "aabb")!
+        check(rtcAsync3.msgId == 3 && rtcAsync3.cmdId == 5 && rtcAsync3.encrypted && rtcAsync3.isRequest && !rtcAsync3.isAsync)
+        check(rtcAsync3.tlv.hexString == "01040302aabb")
+        let rtcAsync1 = IccdCommands.rtcResAsync(type: 1, signatureHex: "00")!
+        check(rtcAsync1.tlv.hexString == "0103010100" && !rtcAsync1.encrypted)
+        check(IccdCommands.rtcResAsync(type: 3, signatureHex: "zz") == nil)
 
         // 0.65：ICCE 版本咨询响应（02/08）按官方 createObtainPhoneICCECmd：APDU = 000100 + 01 02 01 00
         let ver = IccdCommands.icceVersionResponse()

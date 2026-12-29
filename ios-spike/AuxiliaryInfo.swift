@@ -106,7 +106,8 @@ struct AuxiliaryInfo: Equatable {
         }.min { $0.0 < $1.0 }?.1
         guard var result = level3 ?? direct ?? nearest ?? profiles.first else { return nil }
         if let base { result.fillMissing(from: base) }
-        if result.mobileTerminalMissingReason != nil, let direct { result.fillMissing(from: direct) }
+        for profile in profiles { result.fillMissing(from: profile) }
+        if let direct { result.fillMissing(from: direct) }
         return result
     }
 
