@@ -60,6 +60,13 @@ enum IccdCommands {
         return (0x01, 0x01, tlv, false, false)
     }
 
+    /// 0.65：ICCE 版本咨询响应（官方 CommandCenter.createObtainPhoneICCECmd(Constants.SDK_ICCE_VERSION)）
+    /// 收到车端 msgId=02 cmdId=08 后回发：APDU = 000100 + TLV(01, len=2, 0100)，未加密单帧。
+    static func icceVersionResponse() -> (msgId: UInt8, cmdId: UInt8, tlv: Data, encrypted: Bool, isRequest: Bool) {
+        let apdu = Data([0x00, 0x01, 0x00]) + IccdFramer.tlv(tag: 0x01, hex: "0100")
+        return (0x02, 0x08, apdu, false, false)
+    }
+
     /// 离线次数查询
     static func offlineCountQuery() -> (msgId: UInt8, cmdId: UInt8, tlv: Data, encrypted: Bool, isRequest: Bool) {
         let tlv = IccdFramer.tlv(tag: 0x01, hex: "00")

@@ -112,4 +112,14 @@ check(IccdFramer.headerHex(Data([0xAB])) == "", "short 1-byte data has no header
 check(IccdFramer.headerHex(Data([1, 2, 3, 4])) == "", "short 4-byte data has no header hex")
 check(IccdFramer.headerHex(Data([1, 2, 3, 4, 5, 6, 7])) == "0102030405", "5-byte header only for 7-byte frame")
 
+// 6. 0.65：ICCE 版本咨询响应（02/08）按官方 createObtainPhoneICCECmd：APDU = 000100 + 01 02 01 00
+let ver = IccdCommands.icceVersionResponse()
+check(ver.msgId == 0x02 && ver.cmdId == 0x08 && !ver.encrypted && !ver.isRequest, "version response header/flags")
+check(Array(ver.tlv) == [0x00, 0x01, 0x00, 0x01, 0x02, 0x01, 0x00], "version response apdu bytes")
+let verFrame = IccdFramer.frames(msgId: ver.msgId, cmdId: ver.cmdId, payload: Data([ver.msgId, ver.cmdId]) + ver.tlv,
+                                 encrypted: ver.encrypted, isRequest: ver.isRequest, isAsync: false)[0]
+check(verFrame.count == 16 && verFrame[0] == 0x5A && verFrame[1] == 0 && verFrame[2] == 0x0B && verFrame[3] == 0 && verFrame[4] == 0, "version response frame header")
+let verParsed = IccdFramer.parse(verFrame)
+check(verParsed?.payload == Data([0x02, 0x08, 0x00, 0x01, 0x00, 0x01, 0x02, 0x01, 0x00]), "version response frame roundtrip")
+
 print("Framer checks passed: \(checks)")

@@ -67,8 +67,8 @@ targets:
         CFBundleName: KeyPresence
         CFBundleDisplayName: 无感验证
         CFBundleIdentifier: com.risingkey.presence
-        CFBundleShortVersionString: "0.64"
-        CFBundleVersion: "74"
+        CFBundleShortVersionString: "0.65"
+        CFBundleVersion: "75"
         RKShortCommit: "dev"
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
@@ -118,7 +118,7 @@ targets:
       path: PresenceWidget/Info.plist
       properties:
         CFBundleDisplayName: 无感验证
-        CFBundleShortVersionString: "0.64"
-        CFBundleVersion: "74"
+        CFBundleShortVersionString: "0.65"
+        CFBundleVersion: "75"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension

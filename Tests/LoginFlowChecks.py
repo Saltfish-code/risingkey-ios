@@ -152,7 +152,8 @@ class LoginFlowChecks(unittest.TestCase):
         done = frame.find("if result.done {")
         ack = frame.find("field.localResponseReturned()")
         self.assertTrue(0 < send < done < ack)
-        self.assertIn("guard running, linkUp, !authFailed, !fieldSnap.ended", frame)
+        self.assertIn("guard running, linkUp, !fieldSnap.ended else { return }", frame)
+        self.assertIn("guard !authFailed, payload.count >= 2, payload[0] == 0x01, payload[1] == 0x01,", frame)
         catch = frame.split("} catch {", 1)[1]
         self.assertIn("authDone = false", catch)
         self.assertIn("authFailed = true", catch)
@@ -677,6 +678,18 @@ class LoginFlowChecks(unittest.TestCase):
         session = (base / "ios-spike/FieldSession.swift").read_text()
         self.assertNotIn("rawNotifyText", session)
         self.assertNotIn("onRawDiag", session)
+
+    def test_review_icce_version_response(self):
+        base = Path(__file__).resolve().parents[1]
+        cmds = (base / "ios-spike/IccdCommands.swift").read_text()
+        self.assertIn("static func icceVersionResponse()", cmds)
+        self.assertIn('let apdu = Data([0x00, 0x01, 0x00]) + IccdFramer.tlv(tag: 0x01, hex: "0100")', cmds)
+        self.assertIn("return (0x02, 0x08, apdu, false, false)", cmds)
+        self.assertIn("if payload.count >= 2, payload[0] == 0x02, payload[1] == 0x08 {", SOURCE)
+        self.assertIn('field.noteProtocol("icceVersionRequest", detail: "msg=2/8")', SOURCE)
+        self.assertIn('field.noteProtocol("icceVersionResponseSent", detail: "msg=2/8")', SOURCE)
+        self.assertIn('append("已回发 ICCE 版本响应")', SOURCE)
+        self.assertIn("let r = IccdCommands.icceVersionResponse()", SOURCE)
 
     def test_cleanup(self):
         self.ordered("clearLogin", "countdown?.cancel()", "countdown = nil", "secondsLeft = 0",

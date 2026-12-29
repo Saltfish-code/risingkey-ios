@@ -1622,8 +1622,24 @@ final class PresenceModel: ObservableObject {
         let cmdHex = payload.count > 1 ? String(format: "%02x", payload[1]) : "--"
         let headHex = payload.count > 2 ? payload.dropFirst(2).prefix(6).map { String(format: "%02x", $0) }.joined() : ""
         append("收到 ICCE 完整帧 msg=\(msgHex) cmd=\(cmdHex) flags=\(String(format: "%02x", flags)) seq=\(String(format: "%02x", seq)) len=\(payload.count) head=\(headHex)")
-        guard running, linkUp, !authFailed, !fieldSnap.ended,
-              payload.count >= 2, payload[0] == 0x01, payload[1] == 0x01,
+        guard running, linkUp, !fieldSnap.ended else { return }
+        // 0.65：车端 ICCE 版本咨询（02/08）——按官方 CommandCenter.createObtainPhoneICCECmd 回发版本 0100。
+        if payload.count >= 2, payload[0] == 0x02, payload[1] == 0x08 {
+            field.noteProtocol("icceVersionRequest", detail: "msg=2/8")
+            do {
+                guard let iccd else { throw IccdError.notConnected }
+                let r = IccdCommands.icceVersionResponse()
+                try iccd.send(msgId: r.msgId, cmdId: r.cmdId, tlv: r.tlv,
+                              encrypted: r.encrypted, isRequest: r.isRequest)
+                append("已回发 ICCE 版本响应")
+                field.noteProtocol("icceVersionResponseSent", detail: "msg=2/8")
+            } catch {
+                append("ICCE 版本响应发送失败 错误域 本地 错误码 \((error as NSError).code)")
+                field.asyncFailure(domain: "本地", code: (error as NSError).code)
+            }
+            return
+        }
+        guard !authFailed, payload.count >= 2, payload[0] == 0x01, payload[1] == 0x01,
               let handshake else { return }
         do {
             let result = try handshake.handleCarAPDU(payload.hexString)
