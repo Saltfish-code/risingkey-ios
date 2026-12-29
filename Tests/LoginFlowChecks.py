@@ -642,6 +642,22 @@ class LoginFlowChecks(unittest.TestCase):
         self.assertIn("cat ios-spike/PairingCode.swift Tests/PairingChecks.swift | xcrun --sdk macosx swift -", project)
         self.assertTrue((base / "Tests/PairingChecks.swift").is_file())
 
+    def test_review_handshake_keyid_long_tlv(self):
+        base = Path(__file__).resolve().parents[1]
+        hs = (base / "ios-spike/IccdHandshake.swift").read_text()
+        self.assertIn("static func buildGetProcessDataResponse(keyId: String, prnd: Data,", hs)
+        self.assertIn("krHex: String, s1: Data) throws -> Data {", hs)
+        self.assertIn("keyId.count % 2 == 0, keyId.allSatisfy({ $0.isHexDigit }), let decoded = Data(hexStr: keyId)", hs)
+        self.assertIn("keyIdBytes = decoded", hs)
+        self.assertIn("let longKR = kr.count > 127", hs)
+        self.assertIn("Data([0x9F, 0x05, 0x81, UInt8(kr.count)]) + kr", hs)
+        self.assertIn("Data([0x77, 0x81, UInt8(inner.count)]) + inner", hs)
+        self.assertIn("tail.count > 127 ? Data([0x01, 0x81, UInt8(tail.count)]) : Data([0x01, UInt8(tail.count)])", hs)
+        self.assertIn("guard keyIdBytes.count <= 127, kr.count <= 255, s1.count <= 127 else { throw IccdError.noSessionKey }", hs)
+        self.assertIn("guard inner.count <= 255 else { throw IccdError.noSessionKey }", hs)
+        self.assertIn("guard tail.count <= 255 else { throw IccdError.noSessionKey }", hs)
+        self.assertIn("let payload = try Self.buildGetProcessDataResponse(keyId: keyId, prnd: prnd, krHex: krHex, s1: s1)", hs)
+
     def test_cleanup(self):
         self.ordered("clearLogin", "countdown?.cancel()", "countdown = nil", "secondsLeft = 0",
                      "clearKey()", "stage = .idle", 'vcode = ""', "api = RisingKeyAPI(")

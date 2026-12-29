@@ -63,7 +63,7 @@ final class IccdHandshake {
             self.k2 = k2
             self.cardiv = cardiv
             let s1 = try Self.computeS1(k2: k2, vrnd: vrnd, cardiv: cardiv)
-            let payload = Self.buildGetProcessDataResponse(keyId: keyId, prnd: prnd, krHex: krHex, s1: s1)
+            let payload = try Self.buildGetProcessDataResponse(keyId: keyId, prnd: prnd, krHex: krHex, s1: s1)
             return (payload, false)
         }
 
@@ -128,18 +128,32 @@ final class IccdHandshake {
         return try CryptoUtils.aesCBCCryptICCE(plain, key: k2, iv: cardiv, encrypt: true)
     }
 
-    /// GetProcessDataResponse（BleAuthManager.sendGetProcessDataResponse）
+    /// GetProcessDataResponse（官方 DigitalKeySDK:1836 + CommandCenter.createGetProcessDataResponseCmd）
+    /// 官方把 SP_CAR_KEY_ID 字符串用 HexUtils.hexStringToBytes 解码后放进 TLV 9F3B（不是 UTF-8/ASCII）；
+    /// krHex 字节数 > 127 时 9F05、TLV77 和 APDU 长度字段改用 0x81 长格式（官方用 byte 强转，数值须 <= 255）。
     static func buildGetProcessDataResponse(keyId: String, prnd: Data,
-                                            krHex: String, s1: Data) -> Data {
+                                            krHex: String, s1: Data) throws -> Data {
+        let keyIdBytes: Data
+        if keyId.count % 2 == 0, keyId.allSatisfy({ $0.isHexDigit }), let decoded = Data(hexStr: keyId) {
+            keyIdBytes = decoded
+        } else {
+            keyIdBytes = Data(keyId.utf8)
+        }
+        let kr = Data(hexStr: krHex) ?? Data()
+        guard keyIdBytes.count <= 127, kr.count <= 255, s1.count <= 127 else { throw IccdError.noSessionKey }
         let t5A = IccdFramer.tlv(tag: 0x5A, value: Data(repeating: 0, count: 8))
-        let t9F3B = tlv2(0x3B, Data(keyId.utf8))
+        let t9F3B = tlv2(0x3B, keyIdBytes)
         let t9F3E = tlv2(0x3E, prnd)
-        let t9F05 = tlv2(0x05, Data(hexStr: krHex) ?? Data())
+        let longKR = kr.count > 127
+        let t9F05 = longKR ? Data([0x9F, 0x05, 0x81, UInt8(kr.count)]) + kr : tlv2(0x05, kr)
         let t73 = IccdFramer.tlv(tag: 0x73, value: s1)
         let inner = t5A + t9F3B + t9F3E + t9F05 + t73
-        let t77 = Data([0x77, UInt8(inner.count)]) + inner
-        let apdu = Data(hexStr: "000100")! + Data([0x01, UInt8(t77.count + 2)]) + t77 + Data(hexStr: "9000")!
-        return apdu
+        guard inner.count <= 255 else { throw IccdError.noSessionKey }
+        let t77 = longKR ? Data([0x77, 0x81, UInt8(inner.count)]) + inner : Data([0x77, UInt8(inner.count)]) + inner
+        let tail = t77 + Data([0x90, 0x00])
+        guard tail.count <= 255 else { throw IccdError.noSessionKey }
+        let lenField: Data = tail.count > 127 ? Data([0x01, 0x81, UInt8(tail.count)]) : Data([0x01, UInt8(tail.count)])
+        return Data([0x00, 0x01, 0x00]) + lenField + tail
     }
 
     /// AuthResponse（DigitalKeySDK 1783-1787 + CommandCenter.createAuthResponseCmd）
