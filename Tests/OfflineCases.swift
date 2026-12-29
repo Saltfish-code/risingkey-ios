@@ -1489,8 +1489,12 @@ do {
     expect((s.report?.saveSeqPersisted ?? -1) > seq2, "E16", "其他长度类别首次出现应落盘一次")
     let seq3 = s.report?.saveSeqPersisted ?? -1
     clock = 85; s.noteNotify(.received(source: "其他来源", length: 15, parse: .buffered), roundToken: token)
+    expect(s.report?.saveSeqPersisted == seq3, "E16", "第二次 buffered 同长度回调只在内存聚合")
     clock = 90; s.noteNotify(.received(source: "其他来源", length: 15, parse: .complete), roundToken: token)
-    expect(s.report?.saveSeqPersisted == seq3, "E16", "后续同长度回调只在内存聚合")
+    expect(s.report?.saveSeqPersisted == seq3 + 1, "E16", "首次 complete 解析类别应额外落盘一次")
+    // 在任何其他写入前，只读从同一存储核对已持久化的完整帧 1、分片缓存 2（E16E）。
+    let persistedOther = decodeReports(fs).first?.notifyDiag?.first { $0.source == "其他来源" }
+    expect(persistedOther?.parsedFrames == 1 && persistedOther?.bufferedFragments == 2 && persistedOther?.count == 3 && persistedOther?.otherLen == 3, "E16", "首次 complete 落盘后磁盘应含完整帧1/分片缓存2/回调3")
     let other = s.report?.notifyDiag?.first { $0.source == "其他来源" }
     expect(other?.count == 3 && other?.otherLen == 3 && other?.oneByte == 0 && other?.bufferedFragments == 2 && other?.parsedFrames == 1, "E16", "其他来源应聚合 3 次其他长度(分片缓存2/完整帧1)")
     let mid = s.exportSummary()
@@ -1626,11 +1630,13 @@ do {
     let token = s.currentRoundId ?? ""
     clock = 20; s.markTargetSeen()
     clock = 30; expect(s.requestConnect(), "E16C", "连接请求应受理")
-    clock = 40; s.linkReady()
+    // 保持真实「连接中」状态：请求未返回结果就断开，不提前 linkReady。
     s.noteNotify(.subscribeRequested(source: "FFE1"), roundToken: token)
     s.noteNotify(.subscribeRequested(source: "其他来源"), roundToken: token)
     s.noteNotify(.subscribeOK(source: "其他来源"), roundToken: token)
     clock = 50; s.iccdFailure(phase: "断开", domain: "CB", code: 7)
+    expect(s.report?.status == "断开" && s.report?.firstCause?.domain == "CB" && s.report?.firstCause?.code == 7, "E16C", "连接中未就绪即断开的 CB/7 应为首因")
+    expect(s.report?.linkState == "未连接" && s.snapshot.canConnect == false && s.snapshot.canSendRKE == false && s.snapshot.localResponseSent == false, "E16C", "连接中请求后无结果断开：实时链路与操作权限关闭")
     let sum1 = s.exportSummary()
     expect(sum1.contains("通知诊断 FFE1: 请求订阅后未收到结果 · 订阅请求未返回 · 回调 0 次(1字节 0/其他长度 0)"), "E16C", "FFE1 请求后无结果状态不符：\(sum1)")
     expect(sum1.contains("通知诊断 其他来源: 订阅后未收到 · 订阅成功 · 回调 0 次"), "E16C", "其他来源先成功应为订阅后未收到")
@@ -1671,10 +1677,12 @@ do {
     let t3 = s3.currentRoundId ?? ""
     clock = 220; s3.markTargetSeen()
     clock = 230; expect(s3.requestConnect(), "E16C", "连接请求应受理")
-    clock = 240; s3.linkReady()
+    // 保持连接中：两来源仅请求、无结果即 CB/7。
     s3.noteNotify(.subscribeRequested(source: "FFE1"), roundToken: t3)
     s3.noteNotify(.subscribeRequested(source: "其他来源"), roundToken: t3)
     clock = 250; s3.iccdFailure(phase: "断开", domain: "CB", code: 7)
+    expect(s3.report?.status == "断开" && s3.report?.firstCause?.domain == "CB" && s3.report?.firstCause?.code == 7, "E16C", "两来源请求无结果时连接中 CB/7 应为首因")
+    expect(s3.snapshot.canConnect == false && s3.snapshot.linkUp == false && s3.snapshot.localResponseSent == false, "E16C", "两来源无结果断开后实时权限关闭")
     let sum3 = s3.exportSummary()
     expect(sum3.contains("通知诊断 FFE1: 请求订阅后未收到结果 · 订阅请求未返回 · 回调 0 次") && sum3.contains("通知诊断 其他来源: 请求订阅后未收到结果 · 订阅请求未返回 · 回调 0 次"), "E16C", "两来源都无结果应都显示请求后未收到结果：\(sum3)")
     let r3 = FieldSession(info: info, store: store3, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
@@ -1734,6 +1742,28 @@ do {
     if case .loaded = lr2 {} else { expect(false, "E16D", "缺 notifyDiag 的旧报告应可读") }
     let oldSum = older.exportSummary()
     expect(!oldSum.contains("恢复受限") && !oldSum.contains("通知诊断") && oldSum.contains("错误域 CB") && oldSum.contains("码 7"), "E16D", "旧报告缺 notifyDiag 应按未知处理且保留首因")
+}
+
+// E16R 重复 complete 不增持久化序号（独立用例，不破坏 E16 原计数断言），内存计数仍累加。
+do {
+    let fs = MemoryFieldFileSystem()
+    let store = FieldReportStore(directory: "/offline/e16r", fs: fs)
+    var clock: Int64 = 0
+    let s = FieldSession(info: info, store: store, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
+    clock = 10; s.startRound(keyMaterialReady: true)
+    let token = s.currentRoundId ?? ""
+    clock = 20; s.markTargetSeen()
+    clock = 30; expect(s.requestConnect(), "E16R", "连接请求应受理")
+    clock = 40; s.linkReady()
+    clock = 50; s.noteNotify(.received(source: "FFE1", length: 9, parse: .complete), roundToken: token)
+    let seqFirst = s.report?.saveSeqPersisted ?? -1
+    clock = 60; s.noteNotify(.received(source: "FFE1", length: 9, parse: .complete), roundToken: token)
+    clock = 70; s.noteNotify(.received(source: "FFE1", length: 9, parse: .complete), roundToken: token)
+    expect(s.report?.saveSeqPersisted == seqFirst, "E16R", "重复 complete 不应再次落盘")
+    let f = s.report?.notifyDiag?.first { $0.source == "FFE1" }
+    expect(f?.count == 3 && f?.parsedFrames == 3 && f?.otherLen == 3, "E16R", "重复 complete 计数仍在内存累加")
+    let diskF = decodeReports(fs).first?.notifyDiag?.first { $0.source == "FFE1" }
+    expect(diskF?.count == 1 && diskF?.parsedFrames == 1, "E16R", "未落盘的重复回调暂不在磁盘中")
 }
 
 let eventTotal = vectors.cases.reduce(0) { $0 + $1.events.count }
