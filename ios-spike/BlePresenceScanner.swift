@@ -16,10 +16,11 @@ final class BlePresenceScanner: NSObject, CBCentralManagerDelegate {
     var onCandidate: ((String, Int) -> Void)?
 
     var onLog: (String) -> Void
-    var onTargetSeen: (CBPeripheral, String, Int) -> Void
+    /// E18：附带车广播 manufacturerData（AD type 0xFF payload），仅用于本机临时计算配对码，不入日志/摘要。
+    var onTargetSeen: (CBPeripheral, String, Int, Data?) -> Void
 
     init(onLog: @escaping (String) -> Void,
-         onTargetSeen: @escaping (CBPeripheral, String, Int) -> Void) {
+         onTargetSeen: @escaping (CBPeripheral, String, Int, Data?) -> Void) {
         self.onLog = onLog
         self.onTargetSeen = onTargetSeen
         super.init()
@@ -152,7 +153,8 @@ final class BlePresenceScanner: NSObject, CBCentralManagerDelegate {
                         rssi RSSI: NSNumber) {
         guard requested, scanning, let name = advertisementData[CBAdvertisementDataLocalNameKey] as? String else { return }
         if ScanPolicy.matches(name, target: targetSuffix) {
-            onTargetSeen(peripheral, name, RSSI.intValue)
+            let manufacturer = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data
+            onTargetSeen(peripheral, name, RSSI.intValue, manufacturer)
         } else if targetSuffix == nil {
             onCandidate?(name, RSSI.intValue)
         }

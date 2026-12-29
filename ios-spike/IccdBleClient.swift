@@ -27,6 +27,8 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     var onNotifyDiag: ((NotifyDiagEvent, String?) -> Void)?
     /// E16：当前轮令牌（模型在发起连接时设置），用于换轮/迟到隔离。
     var notifyRoundToken: String?
+    /// E18：FFE1 收到 1 字节 0x20 时通知模型刷新本机配对码显示（仅协议触发，不记录字节内容）。
+    var onPairingCodeHint: (() -> Void)?
 
     private func notifySource(_ characteristic: CBCharacteristic) -> String {
         characteristic.uuid == Self.notifyUUID ? "FFE1" : "其他来源"
@@ -362,6 +364,8 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
             return
         }
         guard let data = characteristic.value else { return }
+        // E18：官方 DigitalKeyService 在 FFE1 收到 0x20 时触发本机计算配对码并显示；这里仅触发刷新，不保存/打印字节。
+        if source == "FFE1", data.count == 1, data[0] == 0x20 { onPairingCodeHint?() }
         guard let parsed = IccdFramer.parse(data) else {
             let outcome: NotifyParseOutcome = IccdFramer.lastParseBuffered ? .buffered : .failed
             onNotifyDiag?(.received(source: source, length: data.count, parse: outcome), notifyRoundToken)

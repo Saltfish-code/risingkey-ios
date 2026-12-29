@@ -180,7 +180,7 @@ class LoginFlowChecks(unittest.TestCase):
         self.assertIn('Button(model.connecting ? "取消连接" : "断开连接") { model.disconnect() }', SOURCE)
         self.assertNotIn('step(3, "连接并完成蓝牙认证", ok: model.linkUp && model.authDone', SOURCE)
         self.assertIn("if model.linkUp && model.authDone { return .pending }", SOURCE)
-        self.assertIn(".onDisappear { model.noteGuideClosed() }", SOURCE)
+        self.assertIn(".onDisappear {\n            hidePairingCodeNow()\n            model.noteGuideClosed()\n        }", SOURCE)
         self.assertIn("关闭本页不会停止扫描或断开连接", SOURCE)
         self.assertIn('Button("停止并保存后关闭"', SOURCE)
         self.assertIn('Button("继续运行并关闭")', SOURCE)
@@ -349,7 +349,9 @@ class LoginFlowChecks(unittest.TestCase):
         self.assertIn('model.noteOfficialKeyState("notTested")', diag)
         self.assertIn("本次未测（跳过，不影响步骤）", diag)
         self.assertIn("官方 App 状态可跳过（本次未测）", SOURCE)
-        self.assertIn("不猜码、不输入、不截图", diag)
+        self.assertIn("PairingNotice.policy + PairingNotice.record", diag)
+        self.assertNotIn("不猜码、不输入、不截图", diag)
+        self.assertNotIn("先取消并停止；本轮结束后在此补选", diag)
         self.assertIn("不收配对码", session + diag)
 
     def test_review_e13_key_prep_e12_followup(self):
@@ -441,23 +443,27 @@ class LoginFlowChecks(unittest.TestCase):
                      "缺网络：联网回到前台后自动准备", "本机钥匙已载入（车辆未确认）"):
             self.assertIn(text, SOURCE)
         # E12 follow-up: pairing preflight/capability list before connect, no fabricated code, detail enums without codes.
-        self.assertIn("本版本无法提供配对码，是否需要输入以系统或车机提示为准", SOURCE)
+        self.assertIn("本机计算的配对码（默认遮挡，仅屏幕临时显示，不写日志/摘要/磁盘）", SOURCE)
+        self.assertIn("尚未计算（需先扫描到本车广播且 VIN 为 17 位）", SOURCE)
         self.assertNotIn("本机未收到可显示的配对码", SOURCE)
+        self.assertNotIn("本版本无法提供配对码", SOURCE)
         self.assertIn("出发前能力清单", SOURCE)
         self.assertIn("不读取、不代填、不主动调出 iOS 配对框", SOURCE)
         self.assertIn("连接后可能自动交换数据", SOURCE)
         self.assertIn("未安排门锁动作", SOURCE)
-        self.assertIn("弹窗只能目视补记，未补记不等于未弹出", SOURCE)
+        self.assertIn("未补记不等于未弹出", SOURCE)
         self.assertIn("static let pairingDetails", session)
         self.assertIn("func notePairingDetail(kind: String, token: String)", session)
         self.assertIn("var pairingDetailSummary: String", session)
-        self.assertIn("本版本无法提供配对码，是否需要输入以系统或车机提示为准", diag)
-        self.assertIn("弹窗只能目视补记，未补记不等于未弹出", diag)
+        self.assertIn("PairingNotice.codePrivacy", diag)
+        self.assertIn("PairingNotice.policy + PairingNotice.record", diag)
         self.assertNotIn("本机未收到可显示的配对码", diag)
+        self.assertNotIn("本版本无法提供配对码", diag)
         for kind, token in (("source", "ios"), ("source", "car"), ("source", "unknown"),
                             ("codeLocation", "carScreen"), ("codeLocation", "iosSystem"),
                             ("codeLocation", "appUnverified"), ("codeLocation", "notSeen"),
                             ("inputSide", "ios"), ("inputSide", "car"), ("inputSide", "unsure"),
+                            ("outcome", "confirmed"), ("outcome", "entered"),
                             ("outcome", "cancelled"), ("outcome", "expired"), ("outcome", "unknown")):
             self.assertIn('model.notePairingDetail(kind: "%s", token: "%s")' % (kind, token), diag)
         self.assertIn("func notePairingDetail(kind: String, token: String)", SOURCE)
@@ -547,6 +553,94 @@ class LoginFlowChecks(unittest.TestCase):
         self.assertIn("rr.localResponseSent = false", async_part)
         # setOffline is not called in production; network stays unknown by default.
         self.assertNotIn("setOffline(", SOURCE)
+
+    def test_review_e18_pairing_code(self):
+        base = Path(__file__).resolve().parents[1]
+        pairing = (base / "ios-spike/PairingCode.swift").read_text()
+        ble = (base / "ios-spike/IccdBleClient.swift").read_text()
+        scanner = (base / "ios-spike/BlePresenceScanner.swift").read_text()
+        diag = (base / "ios-spike/FieldDiagnosticsView.swift").read_text()
+        session = (base / "ios-spike/FieldSession.swift").read_text()
+        workflow = (base / ".github/workflows/offline-cases.yml").read_text()
+        project = (base / "project.yml").read_text()
+        # E18 official AlgorithmUtil reproduction
+        for token in ("enum PairingCode", "static func sha256(_ input: [UInt8]) -> [UInt8]",
+                      "static func generateDF(suffix: String) -> [UInt8]",
+                      "Array(suffix.utf8.reversed())", "static func xorByteArray",
+                      "static func generatePairCode(rnd: [UInt8], df: [UInt8]) -> Int?",
+                      "raw % 1_000_000", "if code < 100_000 { code += 100_000 }",
+                      "static func broadcastRandom(manufacturerData: Data?) -> [UInt8]?",
+                      "if bytes.count == 5 { return Array(bytes.prefix(4)) }",
+                      "bytes.count == 7, bytes[0] == 6, bytes[1] == 0xFF",
+                      "static func pairingCode(vin: String, manufacturerData: Data?) -> Int?",
+                      "static func displayText(_ code: Int) -> String"):
+            self.assertIn(token, pairing)
+        # Scanner passes manufacturerData; model computes in memory only and displays on guide page
+        self.assertIn("CBAdvertisementDataManufacturerDataKey", scanner)
+        self.assertIn("onTargetSeen: (CBPeripheral, String, Int, Data?) -> Void", scanner)
+        self.assertIn("onTargetSeen(peripheral, name, RSSI.intValue, manufacturer)", scanner)
+        self.assertIn("var onPairingCodeHint: (() -> Void)?", ble)
+        self.assertIn('if source == "FFE1", data.count == 1, data[0] == 0x20 { onPairingCodeHint?() }', ble)
+        self.assertIn("client.onPairingCodeHint = { [weak self] in self?.refreshPairingCode() }", SOURCE)
+        self.assertIn("PairingCode.pairingCode(vin: normalizedVIN, manufacturerData: mfg)", SOURCE)
+        self.assertIn("PairingCode.displayText(value)", SOURCE)
+        self.assertIn("private func refreshPairingCode()", SOURCE)
+        self.assertIn("@Published private(set) var computedPairingCode: String?", SOURCE)
+        self.assertIn("Text(code).font(.system(size: 46, weight: .bold, design: .monospaced))", SOURCE)
+        self.assertIn("本机计算的配对码（默认遮挡，仅屏幕临时显示，不写日志/摘要/磁盘）", SOURCE)
+        # E18 fix 1: guide + diagnostics share one policy/record text; old contradictory diagnostic wording removed
+        self.assertIn("static let policy =", pairing)
+        self.assertIn("若出现 iOS 系统配对弹窗：核对数字一致或系统直接确认时，可按系统提示确认一次", pairing)
+        self.assertIn("只手动输入系统或车机明确显示的本次码一次（App 不读取、不代填、不自动输入、不猜码）", pairing)
+        self.assertIn("出现替换/解绑/覆盖提示立即取消并停止；失败或码失效不重试", pairing)
+        self.assertIn("本轮结束后在下方「弹窗目视补充」记录弹窗类型", pairing)
+        self.assertIn("「已手动确认」「已输入一次」「取消未输入」", pairing)
+        self.assertIn("PairingNotice.policy + PairingNotice.record", SOURCE)
+        self.assertIn("PairingNotice.policy + PairingNotice.record", diag)
+        self.assertNotIn("不猜码、不输入", diag)
+        self.assertNotIn("先取消并停止", diag)
+        self.assertNotIn("先取消并停止", SOURCE)
+        # E18 fix 2: record actual manual actions without digits
+        for token in ('("outcome", "confirmed", "已手动确认")', '("outcome", "entered", "已手动输入配对码一次")'):
+            self.assertIn(token, session)
+        self.assertIn('Button("已手动确认") { model.notePairingDetail(kind: "outcome", token: "confirmed") }', diag)
+        self.assertIn('Button("已输入一次") { model.notePairingDetail(kind: "outcome", token: "entered") }', diag)
+        self.assertIn("本轮实际操作（仅选固定类别，不收数字）", diag)
+        # E18 fix 3: masked by default, explicit 15s reveal, privacySensitive, no digits in accessibility, background cover
+        self.assertIn('Text("••••••")', SOURCE)
+        self.assertIn("@State private var pairingCodeRevealed = false", SOURCE)
+        self.assertIn("@State private var pairingCodeHideTask: Task<Void, Never>?", SOURCE)
+        self.assertIn("@Environment(\\.scenePhase) private var scenePhase", SOURCE)
+        self.assertIn('if pairingCodeRevealed && scenePhase != .background {', SOURCE)
+        self.assertIn('Button(pairingCodeRevealed ? "隐藏配对码" : "显示配对码（15 秒后自动隐藏）")', SOURCE)
+        self.assertIn("private func togglePairingCodeReveal()", SOURCE)
+        self.assertIn("Task.sleep(nanoseconds: 15_000_000_000)", SOURCE)
+        self.assertIn("private func hidePairingCodeNow()", SOURCE)
+        self.assertIn("if phase == .background { hidePairingCodeNow() }", SOURCE)
+        self.assertIn(".onChange(of: model.computedPairingCode) { _, _ in hidePairingCodeNow() }", SOURCE)
+        self.assertIn(".onDisappear {\n            hidePairingCodeNow()", SOURCE)
+        self.assertIn("if scenePhase == .background {", SOURCE)
+        self.assertIn("RisingKey 已进入后台，敏感内容已遮挡", SOURCE)
+        self.assertIn(".accessibilityLabel(\"六位配对码已显示在屏幕，不会自动朗读\")", SOURCE)
+        self.assertIn(".accessibilityLabel(\"配对码已遮挡\")", SOURCE)
+        self.assertNotIn("code.map { String($0) }.joined", SOURCE)
+        self.assertNotIn("accessibilityLabel(\"本机计算的配对码", SOURCE)
+        self.assertIn(".privacySensitive()\n                            Button(pairingCodeRevealed", SOURCE)
+        self.assertIn("static let codePrivacy =", pairing)
+        self.assertIn("默认用圆点遮挡", pairing)
+        self.assertIn("点按「显示配对码」后显示 15 秒并自动隐藏", pairing)
+        self.assertIn("进入后台、离开页面或换轮立即遮挡", pairing)
+        self.assertIn("不自动朗读数字", pairing)
+        # Pairing code must never enter FieldSession summary/log/persistence or be logged by app
+        self.assertNotIn("computedPairingCode", session)
+        self.assertNotIn("PairingCode", session)
+        self.assertNotIn("PairingCode", diag)
+        self.assertNotRegex(SOURCE, r"append\([^\n]*computedPairingCode")
+        self.assertNotRegex(SOURCE, r"append\([^\n]*PairingCode")
+        # checks wired into offline CI and prebuild
+        self.assertIn("cat ios-spike/PairingCode.swift Tests/PairingChecks.swift > /tmp/pairing-main.swift && swift /tmp/pairing-main.swift", workflow)
+        self.assertIn("cat ios-spike/PairingCode.swift Tests/PairingChecks.swift | xcrun --sdk macosx swift -", project)
+        self.assertTrue((base / "Tests/PairingChecks.swift").is_file())
 
     def test_cleanup(self):
         self.ordered("clearLogin", "countdown?.cancel()", "countdown = nil", "secondsLeft = 0",

@@ -51,6 +51,8 @@ targets:
           cat ios-spike/IccdFramer.swift Tests/FramerChecks.swift | xcrun --sdk macosx swift -
           test -s Tests/FreshnessChecks.swift
           cat ios-spike/ScanPolicy.swift Tests/FreshnessChecks.swift | xcrun --sdk macosx swift -
+          test -s Tests/PairingChecks.swift
+          cat ios-spike/PairingCode.swift Tests/PairingChecks.swift | xcrun --sdk macosx swift -
         basedOnDependencyAnalysis: false
     dependencies:
       - target: PresenceWidget
@@ -65,8 +67,8 @@ targets:
         CFBundleName: KeyPresence
         CFBundleDisplayName: 无感验证
         CFBundleIdentifier: com.risingkey.presence
-        CFBundleShortVersionString: "0.59"
-        CFBundleVersion: "69"
+        CFBundleShortVersionString: "0.60"
+        CFBundleVersion: "70"
         RKShortCommit: "dev"
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
@@ -116,7 +118,7 @@ targets:
       path: PresenceWidget/Info.plist
       properties:
         CFBundleDisplayName: 无感验证
-        CFBundleShortVersionString: "0.59"
-        CFBundleVersion: "69"
+        CFBundleShortVersionString: "0.60"
+        CFBundleVersion: "70"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension

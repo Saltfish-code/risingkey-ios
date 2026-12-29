@@ -951,6 +951,8 @@ final class FieldSession {
         ("inputSide", "ios", "要求手机输入"),
         ("inputSide", "car", "要求车机输入"),
         ("inputSide", "unsure", "要求哪端输入不确定"),
+        ("outcome", "confirmed", "已手动确认"),
+        ("outcome", "entered", "已手动输入配对码一次"),
         ("outcome", "cancelled", "已取消，未输入"),
         ("outcome", "expired", "码已失效"),
         ("outcome", "unknown", "结果未知")

@@ -998,7 +998,7 @@ do {
     }
 }
 
-// E12 后续：弹窗细节六场景（未弹窗断开、车机显示数字且手机要求输入、手机要求输入但无码、核对数字、取消后断开、先断开后补记）经模型入口；只存固定类别不收数字。
+// E12 后续：弹窗细节六场景（未弹窗断开、车机显示数字且手机要求输入、手机要求输入但无码、核对数字、取消后断开、先断开后补记）经模型入口；另验已手动确认/已输入一次；只存固定类别不收数字。
 do {
     let fs = MemoryFieldFileSystem()
     let store = FieldReportStore(directory: "/offline/e12detail", fs: fs)
@@ -1026,6 +1026,14 @@ do {
     s.notePairingDetail(kind: "raw", token: "ios")
     expect(!s.exportSummary().contains("987654") && s.report?.pairingCodeLocation == "本次码显示在车机", "E12D", "非白名单/数字 token 应忽略且不保存")
     expect(s.report?.pairingObservation == "未见弹窗", "E12D", "细节补记不得改弹窗目视补充")
+    // 实际手动操作：可记录已手动确认 / 已输入一次（仅固定标签，不含数字）。
+    s.notePairingDetail(kind: "outcome", token: "confirmed")
+    expect(s.exportSummary().contains("处理 已手动确认"), "E12D", "应可记录已手动确认")
+    s.notePairingDetail(kind: "outcome", token: "entered")
+    expect(s.exportSummary().contains("处理 已手动输入配对码一次"), "E12D", "应可记录已手动输入一次")
+    expect(s.report?.pairingOutcome == "已手动输入配对码一次", "E12D", "操作标签应为固定文案")
+    let diskEntered = decodeReports(fs).first.map { FieldSession.summary(for: $0, info: info) } ?? ""
+    expect(diskEntered.contains("处理 已手动输入配对码一次"), "E12D", "已输入一次应持久化并可离线读回")
     // 场景3：手机要求输入但无码。
     clock = 60; s.startRound(keyMaterialReady: true)
     s.notePairingObservation(token: "codeRequired")

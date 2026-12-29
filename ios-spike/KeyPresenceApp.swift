@@ -322,6 +322,7 @@ final class PresenceModel: ObservableObject {
                 clearQueryPrepStatus()
                 invalidateKeyPrepForIdentityChange()
                 triggerAutoPrepareKey(forceRetry: true)
+                refreshPairingCode()
             }
         }
     }
@@ -393,6 +394,9 @@ final class PresenceModel: ObservableObject {
     @Published private(set) var targetFresh = false
     @Published private(set) var everSawTarget = false
     @Published private(set) var conflict = false
+    /// E18：本机按官方算法临时计算的 6 位配对码（仅内存/引导页屏幕显示；不写日志、摘要、磁盘，不自动输入）。
+    @Published private(set) var computedPairingCode: String?
+    private var targetManufacturerData: Data?
     /// E06 后续：扫描轮次/蓝牙中断代号；变化后旧的待确认候选必须重新点选。
     @Published private(set) var candidateEpoch = 0
     @Published private(set) var fieldSnap = FieldSnapshot.empty
@@ -969,6 +973,8 @@ final class PresenceModel: ObservableObject {
         keyPrepController.invalidate()
         syncKeyPrepPublished()
         queryPrepIdentity = nil
+        computedPairingCode = nil
+        targetManufacturerData = nil
         stage = .idle
         vcode = ""
         vehicleChoices = []
@@ -1432,6 +1438,8 @@ final class PresenceModel: ObservableObject {
             authDone = false
             linkUp = false
             targetFresh = false
+            computedPairingCode = nil
+            targetManufacturerData = nil
             field.userStop()
             iccd?.disconnect()
             localDisconnect = false
@@ -1481,13 +1489,15 @@ final class PresenceModel: ObservableObject {
             lastSeen = .distantPast
             lastCandidateLog = .distantPast
             targetPeripheral = nil
+            targetManufacturerData = nil
+            computedPairingCode = nil
             lastUpdate = .distantPast
             candidateEpoch += 1
             if scanner == nil {
                 scanner = BlePresenceScanner(
                     onLog: { [weak self] line in self?.append(line) },
-                    onTargetSeen: { [weak self] peripheral, _, rssi in
-                        self?.receive(peripheral, rssi: rssi)
+                    onTargetSeen: { [weak self] peripheral, _, rssi, manufacturer in
+                        self?.receive(peripheral, rssi: rssi, manufacturerData: manufacturer)
                     }
                 )
             }
@@ -1495,6 +1505,7 @@ final class PresenceModel: ObservableObject {
                 let client = IccdBleClient(onLog: { [weak self] line in self?.append(line) })
                 client.keyProvider = keySession
                 client.onNotifyDiag = { [weak self] event, token in self?.field.noteNotify(event, roundToken: token) }
+                client.onPairingCodeHint = { [weak self] in self?.refreshPairingCode() }
                 client.onLinkChange = { [weak self] up in
                     guard let self else { return }
                     self.linkUp = up
@@ -1621,6 +1632,8 @@ final class PresenceModel: ObservableObject {
         guard running, targetFresh else { return }
         observationGeneration += 1
         targetPeripheral = nil
+        targetManufacturerData = nil
+        if computedPairingCode != nil { computedPairingCode = nil }
         clearRoute()
         targetFresh = false
         authDone = false
@@ -1647,12 +1660,14 @@ final class PresenceModel: ObservableObject {
         }
     }
 
-    private func receive(_ peripheral: CBPeripheral, rssi: Int) {
+    private func receive(_ peripheral: CBPeripheral, rssi: Int, manufacturerData: Data?) {
         guard running else { return }
         guard !conflict else { return }
         if let observed, observed != peripheral.identifier {
             conflict = true
             targetFresh = false
+            computedPairingCode = nil
+            targetManufacturerData = nil
             authDone = false
             authFailed = false
             connecting = false
@@ -1695,7 +1710,25 @@ final class PresenceModel: ObservableObject {
         }
         let first = targetPeripheral == nil
         targetPeripheral = peripheral
+        if let manufacturerData { targetManufacturerData = manufacturerData }
+        refreshPairingCode()
         updateLiveActivity((band == nil ? "命中车辆广播" : zoneText) + " · " + ScanPolicy.signal(rssi), force: first)
+    }
+
+    /// E18：用当前车广播 manufacturerData + VIN 后 12 位按官方 AlgorithmUtil 在本机内存计算 6 位配对码；
+    /// 仅用于引导页屏幕显示，不写日志、安全摘要或磁盘，不自动输入系统弹窗。
+    private func refreshPairingCode() {
+        guard running, !conflict, let mfg = targetManufacturerData else {
+            if computedPairingCode != nil { computedPairingCode = nil }
+            return
+        }
+        let next: String?
+        if let value = PairingCode.pairingCode(vin: normalizedVIN, manufacturerData: mfg) {
+            next = PairingCode.displayText(value)
+        } else {
+            next = nil
+        }
+        if computedPairingCode != next { computedPairingCode = next }
     }
 
     private func startLiveActivity() {
@@ -1755,8 +1788,12 @@ private enum GuideStepState {
 struct UnlockGuideView: View {
     @ObservedObject var model: PresenceModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @State private var pendingPick: String?
     @State private var pendingEpoch = 0
+    /// E18 修订：本机计算的配对码默认遮挡，仅手动点按后在屏幕临时显示 15 秒；不自动朗读，进入后台/离页即隐藏。
+    @State private var pairingCodeRevealed = false
+    @State private var pairingCodeHideTask: Task<Void, Never>?
 
     var body: some View {
         ScrollView {
@@ -1770,12 +1807,31 @@ struct UnlockGuideView: View {
                     if let notice = model.fieldSnap.recoveryNotice {
                         Text(notice).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                     }
-                    Text("官方 App 状态可跳过（本次未测），不影响本页步骤；若出现系统配对弹窗/输入码/替换提示：先取消并停止，不猜码不输入，本轮结束后在下方「弹窗目视补充」里选一项。")
+                    Text("官方 App 状态可跳过（本次未测），不影响本页步骤。" + PairingNotice.policy + PairingNotice.record)
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("本次配对码提示：本版本无法提供配对码，是否需要输入以系统或车机提示为准。")
-                            .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
-                        Text("出发前能力清单：本 App 只做连接观察，不读取、不代填、不主动调出 iOS 配对框，也不保证点连接会弹窗；iOS 系统配对、BLE 连接、车辆钥匙激活各自独立，未观察到结果时一律记为未知。连接后可能自动交换数据，本应用只记录来源、长度类别、计数、解析类别等脱敏诊断，不记内容、帧头、随机数或配对码；未安排门锁动作。若出现系统配对/要求输入码/替换提示：点取消并停止，不在本 App 输入、不猜码；弹窗只能目视补记，未补记不等于未弹出，本轮结束后在「弹窗目视补充」记录来源与类型。车机业务激活码的来源与输入方未确认，短信验证码、VIN、钥匙下载结果都不是配对码。")
+                        if let code = model.computedPairingCode {
+                            Text("本机计算的配对码（默认遮挡，仅屏幕临时显示，不写日志/摘要/磁盘）").font(.caption).foregroundStyle(.secondary)
+                            Group {
+                                if pairingCodeRevealed && scenePhase != .background {
+                                    Text(code).font(.system(size: 46, weight: .bold, design: .monospaced)).foregroundStyle(.orange)
+                                        .accessibilityLabel("六位配对码已显示在屏幕，不会自动朗读")
+                                } else {
+                                    Text("••••••").font(.system(size: 46, weight: .bold, design: .monospaced)).foregroundStyle(.orange)
+                                        .accessibilityLabel("配对码已遮挡")
+                                }
+                            }
+                            .privacySensitive()
+                            Button(pairingCodeRevealed ? "隐藏配对码" : "显示配对码（15 秒后自动隐藏）") { togglePairingCodeReveal() }
+                                .buttonStyle(.bordered)
+                                .accessibilityLabel(pairingCodeRevealed ? "隐藏配对码" : "显示配对码，15 秒后自动隐藏")
+                            Text(PairingNotice.codePrivacy + "请先与车机显示核对一致，再在 iOS 系统弹窗手动输入一次；不一致、码失效或出现替换/解绑/覆盖提示就取消并停止，不重试。")
+                                .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            Text("本次配对码：尚未计算（需先扫描到本车广播且 VIN 为 17 位）；若系统弹窗要求输入，以车机或系统提示为准。")
+                                .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                        }
+                        Text("出发前能力清单：本 App 只做连接观察，不读取、不代填、不主动调出 iOS 配对框，也不保证点连接会弹窗；iOS 系统配对、BLE 连接、车辆钥匙激活各自独立，未观察到结果时一律记为未知。连接后可能自动交换数据，本应用只记录来源、长度类别、计数、解析类别等脱敏诊断，不记内容、帧头、随机数或配对码；配对码仅在本机内存临时计算并默认遮挡显示，不写入日志、摘要或磁盘，不自动朗读数字；未安排门锁动作。弹窗只能目视补记，未补记不等于未弹出，本轮结束后在「弹窗目视补充」与「弹窗细节补记」记录类型与操作。车机业务激活码的来源与输入方未确认，短信验证码、VIN、钥匙下载结果都不是配对码。")
                             .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                     if model.fieldSnap.saveFailed {
@@ -1876,10 +1932,52 @@ struct UnlockGuideView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { Button("关闭") { dismiss() } }
         .interactiveDismissDisabled(model.busy)
+        .overlay {
+            // E18 修订：进入后台时整页遮挡，避免应用切换器/录屏露出敏感数字或现场信息；不覆盖 .inactive，确保系统配对弹窗出现时仍可临时查看配对码。
+            if scenePhase == .background {
+                ZStack {
+                    Color(.systemBackground).ignoresSafeArea()
+                    VStack(spacing: 8) {
+                        Image(systemName: "lock.shield").font(.largeTitle)
+                        Text("RisingKey 已进入后台，敏感内容已遮挡").font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+                .privacySensitive()
+                .accessibilityLabel("应用已进入后台，敏感内容已遮挡")
+            }
+        }
         .onAppear { model.triggerAutoPrepareKey() }
         .onChange(of: model.running) { _, _ in pendingPick = nil }
         .onChange(of: model.candidateEpoch) { _, _ in pendingPick = nil }
-        .onDisappear { model.noteGuideClosed() }
+        .onChange(of: model.computedPairingCode) { _, _ in hidePairingCodeNow() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { hidePairingCodeNow() }
+        }
+        .onDisappear {
+            hidePairingCodeNow()
+            model.noteGuideClosed()
+        }
+    }
+
+    private func hidePairingCodeNow() {
+        pairingCodeHideTask?.cancel()
+        pairingCodeHideTask = nil
+        if pairingCodeRevealed { pairingCodeRevealed = false }
+    }
+
+    private func togglePairingCodeReveal() {
+        pairingCodeHideTask?.cancel()
+        pairingCodeHideTask = nil
+        if pairingCodeRevealed {
+            pairingCodeRevealed = false
+            return
+        }
+        pairingCodeRevealed = true
+        pairingCodeHideTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 15_000_000_000)
+            guard !Task.isCancelled else { return }
+            pairingCodeRevealed = false
+        }
     }
 
     @ViewBuilder
