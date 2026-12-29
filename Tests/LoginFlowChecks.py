@@ -773,6 +773,13 @@ class LoginFlowChecks(unittest.TestCase):
         self.assertIn('field.noteProtocol("carStatusData", detail: "kind=4")', SOURCE)
         self.assertIn("for profile in profiles { result.fillMissing(from: profile) }", aux)
         self.assertIn("if let direct { result.fillMissing(from: direct) }", aux)
+        # 0.77: RKE 02/04 response with flags=0x18 (isRequest bit) accepted, real challenge parsing
+        rke_src = (base / "ios-spike/RKEFlow.swift").read_text()
+        self.assertNotIn("guard flags & IccdFramer.Flags.isRequest == 0 else { return false }", rke_src)
+        self.assertIn("实车 02/04 响应 flags=0x18 也带 isRequest 位", rke_src)
+        rkechecks = (base / "Tests/RKEChecks.swift").read_text()
+        self.assertIn("let realChallenge = Data([2, 4, 0, 1, 0, 1, 4, 0x95, 0xE3, 0x28, 0x83])", rkechecks)
+        self.assertIn("IccdFramer.Flags.encrypted | IccdFramer.Flags.isRequest", rkechecks)
         self.assertNotIn('candidates.append((brand: "Apple", model: "iPhone17,1", token: "device"))', SOURCE)
         self.assertIn("if let info = auxiliaryInfo, let r = IccdCommands.mobileTerminalResponse(info) {", SOURCE)
         self.assertIn('field.noteProtocol("mobileTerminalInfoSent", detail: "type=030100")', SOURCE)

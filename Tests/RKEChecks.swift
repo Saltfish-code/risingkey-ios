@@ -146,11 +146,12 @@ enum RKEChecks {
         check(flow.handle(flags: IccdFramer.Flags.encrypted, payload: block) { _ in response(14) })
         check(sent.last!.tlv == Data([1, 3, 0, 1, 14]) && sent.last!.isAsync)
         check(flow.handle(flags: 0, payload: resultOK) { _ in nil })
-        // 带 isRequest 位的帧不由 RKE 消费；非 02/03 帧在等待结果时不被当作结果。
+        // 0.77：实车 02/04 响应 flags=0x18（带 isRequest 位）也必须由 RKE 消费；非 02/03 帧在等待结果时不被当作结果。
         flow.reset()
-        start()
-        check(!flow.handle(flags: IccdFramer.Flags.isRequest, payload: response(15)) { _ in nil })
-        check(flow.receive(response(15)))
+        start(.lock)
+        let realChallenge = Data([2, 4, 0, 1, 0, 1, 4, 0x95, 0xE3, 0x28, 0x83])
+        check(flow.handle(flags: IccdFramer.Flags.encrypted | IccdFramer.Flags.isRequest, payload: block) { _ in realChallenge })
+        check(sent.last!.cmdId == 3 && sent.last!.tlv == Data([1, 5, 1, 0x95, 0xE3, 0x28, 0x83]))
         check(!flow.handle(flags: 0, payload: Data([2, 5, 1, 1, 0])) { _ in nil })
         check(flow.hasPendingResult)
         check(flow.handle(flags: 0, payload: Data([2, 3])) { _ in nil })

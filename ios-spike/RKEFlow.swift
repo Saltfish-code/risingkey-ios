@@ -96,7 +96,8 @@ final class RKEFlow {
     }
 
     func handle(flags: UInt8, payload: Data, decrypt: (Data) -> Data?) -> Bool {
-        guard flags & IccdFramer.Flags.isRequest == 0 else { return false }
+        // 0.77：官方 d_b_Parser 解析单帧响应时不按 bit4 拒绝（实车 02/04 响应 flags=0x18 也带 isRequest 位）。
+        // 是否消费只看 RKE 是否在等待，以及明文 msg/cmd 是否为 02/04 或 02/03。
         guard waiting || awaitingResult else { return false }
         let body: Data
         if flags & IccdFramer.Flags.encrypted == 0 {
