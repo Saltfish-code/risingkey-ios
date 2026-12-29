@@ -98,21 +98,24 @@ enum RKEChecks {
         check(events.last! == "timeout:challenge")
         // 各动作映射到官方 TLV；动作后结果 00 成功。
         time = 0
-        func actionRound(_ action: IccdCommands.RKEAction, random n: UInt8, tag: UInt8, value: [UInt8]) {
+        func actionRound(_ action: IccdCommands.RKEAction, random n: UInt8, tag: UInt8, prefix: UInt8?) {
             flow.reset()
             start(action)
             let before = sent.count
             check(flow.receive(response(n)))
             check(sent.count == before + 1 && sent.last!.cmdId == 3 && sent.last!.encrypted && sent.last!.isRequest && sent.last!.isAsync)
+            let rnd: [UInt8] = [1, n]
+            let value: [UInt8]
+            if let prefix { value = [prefix] + rnd } else { value = rnd }
             check(sent.last!.tlv == Data([tag, UInt8(value.count)] + value))
             check(flow.handle(flags: 0, payload: resultOK) { _ in nil })
             check(!flow.hasPendingResult && events.last! == "result:ok")
         }
-        actionRound(.unlock, random: 7, tag: 1, value: [0, 7])
-        actionRound(.lock, random: 8, tag: 1, value: [1, 8])
-        actionRound(.trunkUnlock, random: 9, tag: 2, value: [0, 9])
-        actionRound(.trunkLock, random: 10, tag: 2, value: [1, 10])
-        actionRound(.search, random: 11, tag: 3, value: [11])
+        actionRound(.unlock, random: 7, tag: 1, prefix: 0)
+        actionRound(.lock, random: 8, tag: 1, prefix: 1)
+        actionRound(.trunkUnlock, random: 9, tag: 2, prefix: 0)
+        actionRound(.trunkLock, random: 10, tag: 2, prefix: 1)
+        actionRound(.search, random: 11, tag: 3, prefix: nil)
         // 失败结果值（非 00）→ result:fail，不当作成功。
         flow.reset()
         start(.unlock)
@@ -139,7 +142,7 @@ enum RKEChecks {
         start()
         check(messages.last!.contains("重新连接"))
         flow.reset()
-        start()
+        start(.unlock)
         check(flow.handle(flags: IccdFramer.Flags.encrypted, payload: block) { _ in response(14) })
         check(sent.last!.tlv == Data([1, 3, 0, 1, 14]) && sent.last!.isAsync)
         check(flow.handle(flags: 0, payload: resultOK) { _ in nil })
