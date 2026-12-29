@@ -788,7 +788,17 @@ class LoginFlowChecks(unittest.TestCase):
         self.assertIn('field.noteProtocol("extraCalibrationSent", detail: "type=extra")', SOURCE)
         self.assertIn('field.noteProtocol("extraCalibrationMissing", detail: "reason=\\(reason)")', SOURCE)
         self.assertIn('field.noteProtocol("carInfoRequestUnknown", detail: "type=\\(tag)")', SOURCE)
-        self.assertIn('field.noteProtocol("auxiliaryState", detail: "state=\\(auxiliaryInfo?.mobileTerminalReady == true ? "ready" : "notReady") src=\\(auxiliaryInfo?.source ?? "none")")', SOURCE)
+        self.assertIn('field.noteProtocol("auxiliaryState", detail: "state=\\(auxiliaryInfo?.mobileTerminalReady == true ? "ready" : "notReady") src=\\(auxiliaryInfo?.source ?? "none") model=\\(calibrationModelToken ?? "none") trace=\\(calibrationTrace)")', SOURCE)
+        # 0.78: log every calibration model attempt and selected model token
+        self.assertIn("private var calibrationModelToken: String?", SOURCE)
+        self.assertIn("private var calibrationAttemptLog: [String] = []", SOURCE)
+        self.assertIn('self.append("标定尝试 \\(step)/\\(candidates.count) model=\\(candidate.token)")', SOURCE)
+        self.assertIn('let result = "\\(candidate.token):http=\\(r.status)"', SOURCE)
+        self.assertIn('let result = "\\(candidate.token):partial=\\(reason)"', SOURCE)
+        self.assertIn('let result = "\\(candidate.token):parse=fail"', SOURCE)
+        self.assertIn('let result = "\\(candidate.token):error=\\(code)"', SOURCE)
+        self.assertIn('self.append("标定资料已生成（model=\\(candidate.token)，仅内存保存）")', SOURCE)
+        self.assertIn('self.append("标定资料生成失败（尝试记录 \\(trace)），保留现有基础数据")', SOURCE)
         self.assertIn("calibrationTask?.cancel()", SOURCE)
         # 0.69: 02/01 ranging response implemented
         self.assertIn("if payload.count >= 4, payload[0] == 0x02, payload[1] == 0x01 {", SOURCE)

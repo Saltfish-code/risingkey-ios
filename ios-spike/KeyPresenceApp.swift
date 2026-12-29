@@ -932,6 +932,9 @@ final class PresenceModel: ObservableObject {
     /// 0.72：移动终端信息/标定数据（仅内存；不写日志/摘要/磁盘）。
     private var auxiliaryInfo: AuxiliaryInfo?
     private var calibrationTask: Task<Void, Never>?
+    /// 0.78：标定实际采用的机型 token 与每次候选尝试的固定结果（不含具体机型值/响应原文）。
+    private var calibrationModelToken: String?
+    private var calibrationAttemptLog: [String] = []
     private var targetPeripheral: CBPeripheral?
     private var activity: Activity<KeyPresenceAttributes>?
 
@@ -984,6 +987,8 @@ final class PresenceModel: ObservableObject {
         calibrationTask?.cancel()
         calibrationTask = nil
         auxiliaryInfo = nil
+        calibrationModelToken = nil
+        calibrationAttemptLog = []
         handshake = nil
         handshakeLoaded = false
         loadedKeyId = ""
@@ -1003,6 +1008,8 @@ final class PresenceModel: ObservableObject {
         calibrationTask?.cancel()
         calibrationTask = nil
         auxiliaryInfo = base
+        calibrationModelToken = nil
+        calibrationAttemptLog = []
         if let base {
             let ready = base.mobileTerminalReady
             field.noteProtocol("auxiliaryInfoLoaded", detail: ready ? "base=ready" : "base=partial")
@@ -1026,9 +1033,10 @@ final class PresenceModel: ObservableObject {
         let personalized = base?.personalizedDataText ?? AuxiliaryInfo.defaultPersonalizedData
         calibrationTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            var failure = "none"
-            for candidate in candidates {
+            for (index, candidate) in candidates.enumerated() {
                 guard !Task.isCancelled else { return }
+                let step = index + 1
+                self.append("标定尝试 \(step)/\(candidates.count) model=\(candidate.token)")
                 let payload: [String: Any] = [
                     "personalizedData": personalized,
                     "phoneBrand": candidate.brand,
@@ -1041,29 +1049,41 @@ final class PresenceModel: ObservableObject {
                     guard !Task.isCancelled, session === self.api, self.currentKeyReady,
                           self.loadedKeyId == keyId, self.loadedKeyVin == vin else { return }
                     guard (200..<300).contains(r.status) else {
-                        failure = "http=\(r.status)"
+                        let result = "\(candidate.token):http=\(r.status)"
+                        self.calibrationAttemptLog.append(result)
+                        self.append("标定尝试 \(step) model=\(candidate.token) 结果 http=\(r.status)")
                         continue
                     }
                     if let info = AuxiliaryInfo.fromCalibrationResponse(body: r.body, base: base) {
-                        self.auxiliaryInfo = info
                         if let reason = info.mobileTerminalMissingReason {
-                            self.append("标定资料已生成但字段不完整（\(reason)），保留现有基础数据")
-                            self.field.noteProtocol("calibrationGenerate", detail: "model=\(candidate.token) ok=partial")
-                        } else {
-                            self.append("标定资料已生成（仅内存保存）")
-                            self.field.noteProtocol("calibrationGenerate", detail: "model=\(candidate.token) ok=ready")
+                            let result = "\(candidate.token):partial=\(reason)"
+                            self.calibrationAttemptLog.append(result)
+                            self.append("标定尝试 \(step) model=\(candidate.token) 结果 字段不完整（\(reason)）")
+                            self.field.noteProtocol("calibrationGenerate", detail: "model=\(candidate.token) partial=\(reason)")
+                            continue
                         }
+                        self.auxiliaryInfo = info
+                        self.calibrationModelToken = candidate.token
+                        self.calibrationAttemptLog.append("\(candidate.token):ok=ready")
+                        self.append("标定资料已生成（model=\(candidate.token)，仅内存保存）")
+                        self.field.noteProtocol("calibrationGenerate", detail: "model=\(candidate.token) ok=ready")
                         return
                     }
-                    failure = "parse=fail"
+                    let result = "\(candidate.token):parse=fail"
+                    self.calibrationAttemptLog.append(result)
+                    self.append("标定尝试 \(step) model=\(candidate.token) 结果 响应无法解析")
                 } catch {
                     guard !Task.isCancelled else { return }
-                    failure = "error=\((error as NSError).code)"
+                    let code = (error as NSError).code
+                    let result = "\(candidate.token):error=\(code)"
+                    self.calibrationAttemptLog.append(result)
+                    self.append("标定尝试 \(step) model=\(candidate.token) 结果 失败 错误码 \(code)")
                 }
             }
             guard !Task.isCancelled else { return }
-            self.append("标定资料生成失败（\(failure)），保留现有基础数据")
-            self.field.noteProtocol("calibrationGenerate", detail: failure)
+            let trace = self.calibrationAttemptLog.isEmpty ? "none" : self.calibrationAttemptLog.joined(separator: ",")
+            self.append("标定资料生成失败（尝试记录 \(trace)），保留现有基础数据")
+            self.field.noteProtocol("calibrationGenerate", detail: "failed attempts=\(self.calibrationAttemptLog.count)")
         }
     }
 
@@ -1494,8 +1514,9 @@ final class PresenceModel: ObservableObject {
             append("连接请求未受理（未消耗本轮连接次数）")
             return
         }
-        // 0.72：把本轮内存中的辅助/标定数据状态写入脱敏事件（不含数据内容），便于实车后判断 02/06 是否可用。
-        field.noteProtocol("auxiliaryState", detail: "state=\(auxiliaryInfo?.mobileTerminalReady == true ? "ready" : "notReady") src=\(auxiliaryInfo?.source ?? "none")")
+        // 0.72/0.78：把本轮内存中的辅助/标定数据状态、采用的机型 token 与尝试轨迹写入脱敏事件（不含数据内容），便于实车后判断 02/06 是否可用。
+        let calibrationTrace = calibrationAttemptLog.isEmpty ? "none" : calibrationAttemptLog.joined(separator: ",")
+        field.noteProtocol("auxiliaryState", detail: "state=\(auxiliaryInfo?.mobileTerminalReady == true ? "ready" : "notReady") src=\(auxiliaryInfo?.source ?? "none") model=\(calibrationModelToken ?? "none") trace=\(calibrationTrace)")
         // E16：本轮令牌随连接回调携带，换轮/迟到通知据此隔离。
         client.notifyRoundToken = field.currentRoundId
         manual = true
