@@ -153,8 +153,10 @@ enum IccdFramer {
     }
 
     /// 解析失败时只输出帧头（5 字节：标记、长度高/低、flags、seq），不含原始载荷。
+    /// E16：不足 5 字节不输出（避免把 1 字节短数据原样当成“帧头”打印）。
     static func headerHex(_ raw: Data) -> String {
-        raw.prefix(5).map { String(format: "%02x", $0) }.joined()
+        guard raw.count >= 5 else { return "" }
+        return raw.prefix(5).map { String(format: "%02x", $0) }.joined()
     }
 
     /// 官方 d.b.d：车载通知载荷外层为 [type][len][value]，取首个 value；不是合法包裹返回 nil。

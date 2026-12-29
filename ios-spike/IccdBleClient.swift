@@ -23,6 +23,14 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     var onFailure: ((_ phase: String, _ domain: String?, _ code: Int?) -> Void)?
     /// E10：固定枚举的进度里程碑与当前等待步骤（不含设备标识/报文/自由文本）。
     var onProgress: ((_ milestone: String?, _ waiting: String?) -> Void)?
+    /// E16：通知回调脱敏聚合诊断（来源/订阅状态/时间/长度类别/解析类别/计数/错误域码；不含内容、帧头、设备标识、随机数或 PIN）。
+    var onNotifyDiag: ((NotifyDiagEvent, String?) -> Void)?
+    /// E16：当前轮令牌（模型在发起连接时设置），用于换轮/迟到隔离。
+    var notifyRoundToken: String?
+
+    private func notifySource(_ characteristic: CBCharacteristic) -> String {
+        characteristic.uuid == Self.notifyUUID ? "FFE1" : "其他来源"
+    }
 
     private var timeout: Timer?
     private var ready = false
@@ -309,14 +317,18 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
         guard self.peripheral === peripheral,
               notifyChars.contains(where: { $0 === characteristic }) else { return }
+        let source = notifySource(characteristic)
         if let error {
             let ns = error as NSError
             onLog("通知订阅失败 \(characteristic.uuid.uuidString) 错误域 \(FieldPrivacy.domain(ns.domain)) 错误码 \(ns.code)")
+            onNotifyDiag?(.subscribeFailed(source: source, domain: ns.domain, code: ns.code), notifyRoundToken)
             return fail("通知订阅失败或中断", phase: "订阅", domain: ns.domain, code: ns.code)
         }
         guard characteristic.isNotifying else {
+            onNotifyDiag?(.subscribeFailed(source: source, domain: nil, code: nil), notifyRoundToken)
             return fail("通知订阅失败或中断", phase: "订阅")
         }
+        onNotifyDiag?(.subscribeOK(source: source), notifyRoundToken)
         evaluateReadiness(peripheral)
     }
 
@@ -339,22 +351,27 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         // The home indicator needs subscription state only.
         guard report == nil else { return }
         guard self.peripheral === peripheral,
-              notifyChars.contains(where: { $0 === characteristic }),
-              error == nil, let data = characteristic.value else {
-            if let ns = error as NSError? {
-                onLog("接收通知错误 错误域 \(FieldPrivacy.domain(ns.domain)) 错误码 \(ns.code)")
-            }
+              notifyChars.contains(where: { $0 === characteristic }) else { return }
+        let source = notifySource(characteristic)
+        if let error {
+            let ns = error as NSError
+            onLog("接收通知错误 错误域 \(FieldPrivacy.domain(ns.domain)) 错误码 \(ns.code)")
+            onNotifyDiag?(.receiveFailed(source: source, domain: ns.domain, code: ns.code), notifyRoundToken)
             return
         }
+        guard let data = characteristic.value else { return }
         guard let parsed = IccdFramer.parse(data) else {
-            // 只记录长度与 5 字节帧头（标记/长度/flags/seq），不写原始载荷。
-            if IccdFramer.lastParseBuffered {
-                onLog("分片已缓存，等待后续分片 (\(data.count) 字节 头=\(IccdFramer.headerHex(data)))")
+            let outcome: NotifyParseOutcome = IccdFramer.lastParseBuffered ? .buffered : .failed
+            onNotifyDiag?(.received(source: source, length: data.count, parse: outcome), notifyRoundToken)
+            // E16：临时日志只写长度与解析类别，不输出原始内容或短数据字节（含 1 字节通知）。
+            if outcome == .buffered {
+                onLog("分片已缓存，等待后续分片 (\(data.count) 字节)")
             } else {
-                onLog("帧校验失败或格式不符，忽略 \(data.count) 字节 头=\(IccdFramer.headerHex(data))")
+                onLog("帧校验失败或格式不符，忽略 \(data.count) 字节")
             }
             return
         }
+        onNotifyDiag?(.received(source: source, length: data.count, parse: .complete), notifyRoundToken)
         deliver(parsed.flags, parsed.seq, parsed.payload)
     }
 }

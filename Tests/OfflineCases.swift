@@ -1461,6 +1461,160 @@ do {
     expect(restored.snapshot.localResponseSent == false && restored.snapshot.linkUp == false && restored.snapshot.canSendRKE == false, "E15C", "发送前断开重启后实时状态与操作权限清零")
 }
 
+// E16 通知诊断（生产共用入口 FieldSession.noteNotify）：订阅→FFE1 1字节→其他通知→CB/7；重复不逐包写盘；重启一致；换轮迟到隔离；先断开/未订阅对照。
+do {
+    let fs = MemoryFieldFileSystem()
+    let store = FieldReportStore(directory: "/offline/e16", fs: fs)
+    var clock: Int64 = 0
+    let s = FieldSession(info: info, store: store, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
+    clock = 10; s.startRound(keyMaterialReady: true)
+    let token = s.currentRoundId ?? ""
+    clock = 20; s.markTargetSeen()
+    clock = 30; expect(s.requestConnect(), "E16", "连接请求应受理")
+    clock = 40; s.linkReady()
+    clock = 45
+    s.noteNotify(.subscribeOK(source: "FFE1"), roundToken: token)
+    s.noteNotify(.subscribeOK(source: "其他来源"), roundToken: token)
+    let seq0 = s.report?.saveSeqPersisted ?? -1
+    clock = 50; s.noteNotify(.received(source: "FFE1", length: 1, parse: .failed), roundToken: token)
+    let seq1 = s.report?.saveSeqPersisted ?? -1
+    expect(seq1 > seq0, "E16", "首次收到通知应落盘一次")
+    for _ in 0..<5 { clock += 5; s.noteNotify(.received(source: "FFE1", length: 1, parse: .failed), roundToken: token) }
+    expect(s.report?.saveSeqPersisted == seq1, "E16", "重复同类通知不得每包写盘，实际 seq \(s.report?.saveSeqPersisted ?? -1) vs \(seq1)")
+    let ffe1 = s.report?.notifyDiag?.first { $0.source == "FFE1" }
+    expect(ffe1?.count == 6 && ffe1?.oneByte == 6 && ffe1?.otherLen == 0 && ffe1?.unparsedCallbacks == 6, "E16", "FFE1 应聚合 6 次 1 字节未解析")
+    expect(ffe1?.firstMs == 40 && ffe1?.lastMs == 65, "E16", "FFE1 首次/末次相对时间应为 40ms/65ms，实际 \(String(describing: ffe1?.firstMs))/\(String(describing: ffe1?.lastMs))")
+    let seq2 = s.report?.saveSeqPersisted ?? -1
+    clock = 80; s.noteNotify(.received(source: "其他来源", length: 15, parse: .buffered), roundToken: token)
+    expect((s.report?.saveSeqPersisted ?? -1) > seq2, "E16", "其他长度类别首次出现应落盘一次")
+    let seq3 = s.report?.saveSeqPersisted ?? -1
+    clock = 85; s.noteNotify(.received(source: "其他来源", length: 15, parse: .buffered), roundToken: token)
+    clock = 90; s.noteNotify(.received(source: "其他来源", length: 15, parse: .complete), roundToken: token)
+    expect(s.report?.saveSeqPersisted == seq3, "E16", "后续同长度回调只在内存聚合")
+    let other = s.report?.notifyDiag?.first { $0.source == "其他来源" }
+    expect(other?.count == 3 && other?.otherLen == 3 && other?.oneByte == 0 && other?.bufferedFragments == 2 && other?.parsedFrames == 1, "E16", "其他来源应聚合 3 次其他长度(分片缓存2/完整帧1)")
+    let mid = s.exportSummary()
+    expect(mid.contains("通知诊断 FFE1: 收到但含义未知 · 订阅成功 · 回调 6 次(1字节 6/其他长度 0) · 解析 完整帧 0/分片缓存 0/未解析 6 · 首次 40ms 末次 65ms"), "E16", "FFE1 诊断行不符：\(mid)")
+    expect(mid.contains("通知诊断 其他来源: 收到但含义未知 · 订阅成功 · 回调 3 次(1字节 0/其他长度 3) · 解析 完整帧 1/分片缓存 2/未解析 0"), "E16", "其他来源诊断行不符")
+    expect(!mid.contains("配对失败") && !mid.contains("激活成功") && !mid.contains("已配对"), "E16", "短通知不得被定性为配对失败或激活成功")
+    clock = 95; s.noteNotify(.receiveFailed(source: "FFE1", domain: "CB", code: 7), roundToken: token)
+    clock = 100; s.iccdFailure(phase: "断开", domain: "CB", code: 7)
+    clock = 110; s.noteNotify(.received(source: "FFE1", length: 1, parse: .failed), roundToken: token)
+    let end = s.exportSummary()
+    expect(s.report?.notifyDiag?.first(where: { $0.source == "FFE1" })?.count == 6 && s.report?.notifyDiag?.first(where: { $0.source == "FFE1" })?.errorCount == 1 && s.report?.notifyDiag?.first(where: { $0.source == "FFE1" })?.lastError == "CB/7", "E16", "接收错误域码记录且终态后迟到回调不得计数")
+    expect(end.contains("接收错误 1 次 最近 CB/7"), "E16", "摘要应显示接收错误域码")
+    let restored = FieldSession(info: info, store: store, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
+    let loadResult = restored.recoverOnLaunch()
+    if case .loaded = loadResult {} else { expect(false, "E16", "重启应读取报告") }
+    let live = restored.exportSummary()
+    let stored = restored.latestStoredSummary()
+    for text in [live, stored] {
+        expect(text.contains("通知诊断 FFE1: 收到但含义未知 · 订阅成功 · 回调 6 次(1字节 6/其他长度 0) · 解析 完整帧 0/分片缓存 0/未解析 6 · 首次 40ms 末次 65ms · 接收错误 1 次 最近 CB/7"), "E16", "重启后 FFE1 诊断不一致")
+        expect(text.contains("通知诊断 其他来源: 收到但含义未知 · 订阅成功 · 回调 3 次(1字节 0/其他长度 3) · 解析 完整帧 1/分片缓存 2/未解析 0"), "E16", "重启后其他来源诊断不一致")
+    }
+    expect(!live.contains("AA:BB") && !stored.contains("AA:BB"), "E16", "诊断摘要不得含原始内容/帧头")
+    // 换轮迟到隔离：上一轮令牌的通知回调不得写入新轮；新轮未订阅/订阅后未收到状态正确。
+    clock = 200; s.startRound(keyMaterialReady: true)
+    let token2 = s.currentRoundId ?? ""
+    expect(token2 != token && !token2.isEmpty, "E16", "新轮编号应不同")
+    clock = 210; s.markTargetSeen()
+    clock = 220; expect(s.requestConnect(), "E16", "新轮连接应受理")
+    clock = 230; s.noteNotify(.received(source: "FFE1", length: 1, parse: .failed), roundToken: token)
+    expect(s.report?.notifyDiag == nil, "E16", "旧轮迟到通知不得写入新轮")
+    s.noteNotify(.subscribeOK(source: "FFE1"), roundToken: token2)
+    let nextSum = s.exportSummary()
+    expect(nextSum.contains("通知诊断 FFE1: 订阅后未收到") && nextSum.contains("通知诊断 其他来源: 未订阅"), "E16", "新轮应区分订阅后未收到与未订阅：\(nextSum)")
+    expect(nextSum.contains("订阅无") && !nextSum.contains("回调 1 次"), "E16", "未订阅来源不得出现回调计数")
+}
+
+// E16B 先断开对照：订阅成功即断开→订阅后未收到；未订阅来源保持未订阅；断开后迟到回调不写入；全程无订阅事件则不编造诊断。
+do {
+    let fs = MemoryFieldFileSystem()
+    let store = FieldReportStore(directory: "/offline/e16b", fs: fs)
+    var clock: Int64 = 0
+    let s = FieldSession(info: info, store: store, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
+    clock = 10; s.startRound(keyMaterialReady: true)
+    let token = s.currentRoundId ?? ""
+    clock = 20; s.markTargetSeen()
+    clock = 30; expect(s.requestConnect(), "E16B", "连接请求应受理")
+    clock = 40; s.linkReady()
+    s.noteNotify(.subscribeOK(source: "FFE1"), roundToken: token)
+    clock = 50; s.iccdFailure(phase: "断开", domain: "CB", code: 7)
+    clock = 60; s.noteNotify(.received(source: "FFE1", length: 1, parse: .failed), roundToken: token)
+    let sum = s.exportSummary()
+    expect(sum.contains("通知诊断 FFE1: 订阅后未收到") && sum.contains("通知诊断 其他来源: 未订阅"), "E16B", "先断开对照状态不符")
+    expect(s.report?.notifyDiag?.first(where: { $0.source == "FFE1" })?.count == 0, "E16B", "断开后迟到回调不得计数")
+    // 无任何订阅/通知事件即断开的另一轮：不生成诊断行。
+    clock = 100; s.startRound(keyMaterialReady: true)
+    let t2 = s.currentRoundId ?? ""
+    clock = 110; s.markTargetSeen()
+    clock = 120; expect(s.requestConnect(), "E16B", "连接请求应受理")
+    clock = 130; s.linkReady()
+    clock = 140; s.iccdFailure(phase: "断开", domain: "CB", code: 7)
+    s.noteNotify(.subscribeOK(source: "FFE1"), roundToken: t2)
+    expect(s.report?.notifyDiag == nil && !s.exportSummary().contains("通知诊断"), "E16B", "无订阅/通知事件或终态后事件不得编造诊断")
+}
+
+// E17 手动停止保留已发历史：已发→停止→断开→补记弹窗→重启；实时权限关闭、停止意图明确、车辆确认未知、补记不改首因。
+do {
+    let fs = MemoryFieldFileSystem()
+    let store = FieldReportStore(directory: "/offline/e17", fs: fs)
+    var clock: Int64 = 0
+    let s = FieldSession(info: info, store: store, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
+    clock = 10; s.startRound(keyMaterialReady: true)
+    clock = 20; s.markTargetSeen()
+    clock = 30; expect(s.requestConnect(), "E17", "连接请求应受理")
+    clock = 40; s.linkReady()
+    clock = 50; s.localResponseReturned()
+    expect(s.report?.localResponseSent == true, "E17", "本地响应已发")
+    clock = 60; s.userStop()
+    expect(s.report?.status == "用户已停止" && s.report?.stopReason == "用户停止" && s.report?.userStopRequested == true, "E17", "停止意图明确")
+    expect(s.report?.localResponseSent == true, "E17", "手动停止不得抹掉已发历史")
+    expect(s.snapshot.localResponseSent == false && s.snapshot.linkUp == false && s.snapshot.canSendRKE == false && s.snapshot.canConnect == false, "E17", "停止后实时连接/操作权限关闭")
+    clock = 70; s.iccdFailure(phase: "断开", domain: "CB", code: 7)
+    expect(s.report?.disconnectAfterStop == true && s.report?.laterErrors.last?.isLate == true, "E17", "停止后断开只记停止后/迟到")
+    expect(s.report?.localResponseSent == true && s.report?.firstCause == nil, "E17", "停止后断开不得清已发历史或生成系统首因")
+    clock = 500
+    s.notePairingObservation(token: "codeRequired")
+    s.notePairingDetail(kind: "outcome", token: "cancelled")
+    expect(s.report?.firstCause == nil && s.report?.status == "用户已停止" && s.report?.localResponseSent == true, "E17", "补记不改首因/状态/已发历史")
+    expect(s.report?.pairingObservation == "要求输入配对码", "E17", "补记关联本轮")
+    let mem = s.exportSummary()
+    expect(mem.contains("本地响应已发 是") && mem.contains("用户停止 是") && mem.contains("弹窗目视补充: 要求输入配对码 · 来源 用户本轮补充（不收配对码）"), "E17", "摘要保留已发历史、停止意图与补记来源")
+    let restored = FieldSession(info: info, store: store, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
+    let loadResult = restored.recoverOnLaunch()
+    if case .loaded = loadResult {} else { expect(false, "E17", "重启应读取报告") }
+    let live = restored.exportSummary()
+    let stored = restored.latestStoredSummary()
+    expect(live.contains("本地响应已发 是") && stored.contains("本地响应已发 是"), "E17", "重启后两份摘要仍保留已发历史")
+    expect(restored.snapshot.localResponseSent == false && restored.snapshot.linkUp == false && restored.snapshot.canSendRKE == false && restored.snapshot.vehicleConfirmed == false, "E17", "重启后实时权限关闭且车辆确认未知")
+    expect(live.contains("用户已停止") && restored.report?.stopReason == "用户停止" && restored.report?.firstCause == nil, "E17", "重启后保留停止意图")
+}
+
+// E17B 对照：发送前停止为否；异步写入失败（真正撤回）单列为失败且未发。
+do {
+    let fs = MemoryFieldFileSystem()
+    let store = FieldReportStore(directory: "/offline/e17b", fs: fs)
+    var clock: Int64 = 0
+    let s = FieldSession(info: info, store: store, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
+    clock = 10; s.startRound(keyMaterialReady: true)
+    clock = 20; s.markTargetSeen()
+    clock = 30; expect(s.requestConnect(), "E17B", "连接请求应受理")
+    clock = 40; s.linkReady()
+    clock = 50; s.userStop()
+    expect(s.report?.localResponseSent == false && s.exportSummary().contains("本地响应已发 否"), "E17B", "发送前停止本地响应已发应为否")
+    let s2 = FieldSession(info: info, store: FieldReportStore(directory: "/offline/e17c", fs: MemoryFieldFileSystem()), nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
+    clock = 110; s2.startRound(keyMaterialReady: true)
+    clock = 120; s2.markTargetSeen()
+    clock = 130; expect(s2.requestConnect(), "E17B", "连接请求应受理")
+    clock = 140; s2.linkReady()
+    clock = 150; s2.localResponseReturned()
+    clock = 160; s2.iccdFailure(phase: "写入", domain: "CB", code: 7)
+    expect(s2.report?.status == "失败" && s2.report?.localResponseSent == false && s2.snapshot.localResponseSent == false, "E17B", "异步写入失败仍撤回完成标记并单独记为失败")
+    let sum2 = s2.exportSummary()
+    expect(sum2.contains("本地响应已发 否") && sum2.contains("失败来源 写入失败"), "E17B", "异步失败单列且不保留已发")
+}
+
 let eventTotal = vectors.cases.reduce(0) { $0 + $1.events.count }
 print("------------------------------------------------------------")
 print("OFFLINE CASES: \(passCount)/\(vectors.cases.count) cases passed, \(eventTotal) events, \(failures.count) failures")

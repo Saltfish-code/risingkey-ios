@@ -104,6 +104,38 @@ struct FieldRoundReport: Codable, Equatable {
     var pairingCodeLocation: String?
     var pairingInputSide: String?
     var pairingOutcome: String?
+    var notifyDiag: [NotifySourceDiag]?
+}
+
+/// E16：通知回调的脱敏聚合诊断（只记固定来源、订阅状态、时间、长度类别、计数、解析结果与错误域码；不含内容/帧头/设备标识/随机数/PIN）。
+enum NotifyParseOutcome: String, Codable {
+    case complete, buffered, failed
+}
+
+enum NotifyDiagEvent {
+    case subscribeOK(source: String)
+    case subscribeFailed(source: String, domain: String?, code: Int?)
+    case received(source: String, length: Int, parse: NotifyParseOutcome)
+    case receiveFailed(source: String, domain: String?, code: Int?)
+}
+
+struct NotifySourceDiag: Codable, Equatable {
+    var source: String
+    var subscribeAttempted: Bool = false
+    var subscribed: Bool = false
+    var subscribeError: String?
+    var count: Int = 0
+    var oneByte: Int = 0
+    var otherLen: Int = 0
+    var parsedFrames: Int = 0
+    var bufferedFragments: Int = 0
+    var unparsedCallbacks: Int = 0
+    var errorCount: Int = 0
+    var lastError: String?
+    var firstMs: Int64?
+    var lastMs: Int64?
+
+    init(source: String) { self.source = source }
 }
 
 struct FieldSnapshot: Equatable {
@@ -457,7 +489,7 @@ final class FieldSession {
                 rr.disconnectAfterStop = true
                 self.appendLaterError(&rr, err)
                 rr.linkState = "未连接"
-                rr.localResponseSent = false
+                // E17：手动停止后断开同样保留已发生的本地响应历史事实（实时权限由终态快照清零）。
                 rr.targetFresh = false
                 return
             }
@@ -546,7 +578,7 @@ final class FieldSession {
             rr.targetFresh = false
             rr.conflict = false
             rr.linkState = "未连接"
-            rr.localResponseSent = false
+            // E17：区分历史事件与实时状态——停止不改写已发生的本地响应历史事实；实时连接/动作权限由 publish 终态清零。
             rr.authFailed = false
             rr.ended = true
         }
@@ -755,6 +787,70 @@ final class FieldSession {
     func noteProtocol(_ name: String, detail: String = "") {
         guard let r = report, r.roundIndex > 0, r.phase != "恢复受限" else { return }
         recordEvent(name, detail: detail) { _, _, _ in }
+    }
+
+    /// E16：当前活动轮编号（供通知回调携带令牌，换轮/迟到事件据此隔离）。
+    var currentRoundId: String? {
+        guard let r = report, r.roundIndex > 0 else { return nil }
+        return r.roundId
+    }
+
+    /// E16：通知回调脱敏聚合入口（生产 IccdBleClient 回调与离线测试共用）。
+    /// 仅对当前未终态轮次且 roundToken 匹配（nil 视为当前轮）生效；不记录内容/帧头/设备标识/随机数/PIN，不判定配对或激活。
+    func noteNotify(_ event: NotifyDiagEvent, roundToken: String? = nil) {
+        guard var r = report, r.roundIndex > 0, r.phase != "恢复受限", !isTerminal(r) else { return }
+        if let roundToken, roundToken != r.roundId { return }
+        let source: String
+        switch event {
+        case .subscribeOK(let s), .subscribeFailed(let s, _, _), .received(let s, _, _), .receiveFailed(let s, _, _):
+            source = s
+        }
+        guard source == "FFE1" || source == "其他来源" else { return }
+        var list = r.notifyDiag ?? [NotifySourceDiag(source: "FFE1"), NotifySourceDiag(source: "其他来源")]
+        guard let idx = list.firstIndex(where: { $0.source == source }) else { return }
+        var d = list[idx]
+        let t = elapsed()
+        var persistNeeded = true
+        switch event {
+        case .subscribeOK:
+            d.subscribeAttempted = true
+            d.subscribed = true
+            d.subscribeError = nil
+        case .subscribeFailed(_, let domain, let code):
+            d.subscribeAttempted = true
+            d.subscribed = false
+            d.subscribeError = FieldSession.notifyErrorLabel(domain, code)
+        case .received(_, let length, let parse):
+            let isFirst = d.count == 0
+            let firstOne = length == 1 && d.oneByte == 0
+            let firstOther = length != 1 && d.otherLen == 0
+            d.count = min(9999, d.count + 1)
+            if length == 1 { d.oneByte = min(9999, d.oneByte + 1) } else { d.otherLen = min(9999, d.otherLen + 1) }
+            switch parse {
+            case .complete: d.parsedFrames = min(9999, d.parsedFrames + 1)
+            case .buffered: d.bufferedFragments = min(9999, d.bufferedFragments + 1)
+            case .failed: d.unparsedCallbacks = min(9999, d.unparsedCallbacks + 1)
+            }
+            if d.firstMs == nil { d.firstMs = t }
+            d.lastMs = t
+            // 限量聚合：仅首次收到、首个某长度类别时落盘；其余回调只在内存聚合，避免每包写盘。
+            persistNeeded = isFirst || firstOne || firstOther
+        case .receiveFailed(_, let domain, let code):
+            let label = FieldSession.notifyErrorLabel(domain, code)
+            let firstError = d.errorCount == 0
+            let changed = d.lastError != label
+            d.errorCount = min(9999, d.errorCount + 1)
+            d.lastError = label
+            persistNeeded = firstError || changed
+        }
+        list[idx] = d
+        r.notifyDiag = list
+        report = r
+        if persistNeeded { persist() } else { publish() }
+    }
+
+    static func notifyErrorLabel(_ domain: String?, _ code: Int?) -> String {
+        "\(FieldPrivacy.domain(domain))/\(FieldPrivacy.codeText(code))"
     }
 
     func noteOfficialUnknown() {
@@ -1018,6 +1114,23 @@ final class FieldSession {
             lines.append("弹窗细节: 来源 \(r.pairingSource ?? "未记") · 码位置 \(r.pairingCodeLocation ?? "未记") · 要求 \(r.pairingInputSide ?? "未记") · 处理 \(r.pairingOutcome ?? "未记")")
         }
         lines.append("钥匙准备: 连接时 \(r.keyReadyAtConnect.map { $0 ? "已载入" : "未就绪" } ?? "未尝试") · 当前内存 \(r.keyMaterialReady ? "已载入" : "未载入")")
+        if let diag = r.notifyDiag {
+            for d in diag {
+                let status: String
+                if let e = d.subscribeError {
+                    status = "订阅失败(\(e))"
+                } else if d.subscribed {
+                    status = d.count == 0 ? "订阅后未收到" : "收到但含义未知"
+                } else {
+                    status = d.subscribeAttempted ? "订阅结果未确认" : "未订阅"
+                }
+                let sub = d.subscribed ? "成功" : (d.subscribeError != nil ? "失败" : (d.subscribeAttempted ? "未确认" : "无"))
+                let first = d.firstMs.map { "\($0)ms" } ?? "无"
+                let last = d.lastMs.map { "\($0)ms" } ?? "无"
+                let err = d.lastError.map { " 最近 \($0)" } ?? ""
+                lines.append("通知诊断 \(d.source): \(status) · 订阅\(sub) · 回调 \(d.count) 次(1字节 \(d.oneByte)/其他长度 \(d.otherLen)) · 解析 完整帧 \(d.parsedFrames)/分片缓存 \(d.bufferedFragments)/未解析 \(d.unparsedCallbacks) · 首次 \(first) 末次 \(last) · 接收错误 \(d.errorCount) 次\(err)")
+            }
+        }
         let events = r.events.map { "\($0.seq)@\($0.atMs)ms \($0.name)\($0.detail.isEmpty ? "" : "(\($0.detail))")" }.joined(separator: " | ")
         lines.append("事件: \(events)")
         return FieldPrivacy.scrub(lines.joined(separator: "\n"))
@@ -1167,7 +1280,8 @@ final class FieldSession {
             pairingPrompt: nil, pairingAccepted: false,
             permissionsRequested: 0, saveFailed: false, saveNotice: nil, recoveryNotice: nil,
             uiFlags: [], ignoredForeignEvents: 0, lastMilestone: nil, waitingStep: nil, pairingObservation: nil,
-            keyReadyAtConnect: nil, pairingSource: nil, pairingCodeLocation: nil, pairingInputSide: nil, pairingOutcome: nil)
+            keyReadyAtConnect: nil, pairingSource: nil, pairingCodeLocation: nil, pairingInputSide: nil, pairingOutcome: nil,
+            notifyDiag: nil)
     }
 
     private static func makeRoundId() -> String {

@@ -1374,6 +1374,8 @@ final class PresenceModel: ObservableObject {
             append("连接请求未受理（未消耗本轮连接次数）")
             return
         }
+        // E16：本轮令牌随连接回调携带，换轮/迟到通知据此隔离。
+        client.notifyRoundToken = field.currentRoundId
         manual = true
         attemptToken += 1
         suppressIccdFailure = false
@@ -1492,6 +1494,7 @@ final class PresenceModel: ObservableObject {
             if iccd == nil {
                 let client = IccdBleClient(onLog: { [weak self] line in self?.append(line) })
                 client.keyProvider = keySession
+                client.onNotifyDiag = { [weak self] event, token in self?.field.noteNotify(event, roundToken: token) }
                 client.onLinkChange = { [weak self] up in
                     guard let self else { return }
                     self.linkUp = up
@@ -1767,9 +1770,9 @@ struct UnlockGuideView: View {
                     Text("官方 App 状态可跳过（本次未测），不影响本页步骤；若出现系统配对弹窗/输入码/替换提示：先取消并停止，不猜码不输入，本轮结束后在下方「弹窗目视补充」里选一项。")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("本次配对码提示：本机未收到可显示的配对码，请查看车机或系统提示。")
+                        Text("本次配对码提示：本版本无法提供配对码，是否需要输入以系统或车机提示为准。")
                             .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
-                        Text("出发前能力清单：本 App 只做连接观察，不读取、不代填、不主动调出 iOS 配对框，也不保证点连接会弹窗；iOS 系统配对、BLE 连接、车辆钥匙激活各自独立，未观察到结果时一律记为未知。若出现系统配对/要求输入码/替换提示：点取消并停止，不在本 App 输入、不猜码；本轮结束后在「弹窗目视补充」记录来源与类型。车机业务激活码的来源与输入方未确认，短信验证码、VIN、钥匙下载结果都不是配对码。")
+                        Text("出发前能力清单：本 App 只做连接观察，不读取、不代填、不主动调出 iOS 配对框，也不保证点连接会弹窗；iOS 系统配对、BLE 连接、车辆钥匙激活各自独立，未观察到结果时一律记为未知。连接后可能自动交换数据，本应用只记录来源、长度类别、计数、解析类别等脱敏诊断，不记内容、帧头、随机数或配对码；未安排门锁动作。若出现系统配对/要求输入码/替换提示：点取消并停止，不在本 App 输入、不猜码；弹窗只能目视补记，未补记不等于未弹出，本轮结束后在「弹窗目视补充」记录来源与类型。车机业务激活码的来源与输入方未确认，短信验证码、VIN、钥匙下载结果都不是配对码。")
                             .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                     if model.fieldSnap.saveFailed {

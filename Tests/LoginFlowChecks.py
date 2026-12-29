@@ -441,13 +441,19 @@ class LoginFlowChecks(unittest.TestCase):
                      "缺网络：联网回到前台后自动准备", "本机钥匙已载入（车辆未确认）"):
             self.assertIn(text, SOURCE)
         # E12 follow-up: pairing preflight/capability list before connect, no fabricated code, detail enums without codes.
-        self.assertIn("本机未收到可显示的配对码，请查看车机或系统提示", SOURCE)
+        self.assertIn("本版本无法提供配对码，是否需要输入以系统或车机提示为准", SOURCE)
+        self.assertNotIn("本机未收到可显示的配对码", SOURCE)
         self.assertIn("出发前能力清单", SOURCE)
         self.assertIn("不读取、不代填、不主动调出 iOS 配对框", SOURCE)
+        self.assertIn("连接后可能自动交换数据", SOURCE)
+        self.assertIn("未安排门锁动作", SOURCE)
+        self.assertIn("弹窗只能目视补记，未补记不等于未弹出", SOURCE)
         self.assertIn("static let pairingDetails", session)
         self.assertIn("func notePairingDetail(kind: String, token: String)", session)
         self.assertIn("var pairingDetailSummary: String", session)
-        self.assertIn("本机未收到可显示的配对码，请查看车机或系统提示", diag)
+        self.assertIn("本版本无法提供配对码，是否需要输入以系统或车机提示为准", diag)
+        self.assertIn("弹窗只能目视补记，未补记不等于未弹出", diag)
+        self.assertNotIn("本机未收到可显示的配对码", diag)
         for kind, token in (("source", "ios"), ("source", "car"), ("source", "unknown"),
                             ("codeLocation", "carScreen"), ("codeLocation", "iosSystem"),
                             ("codeLocation", "appUnverified"), ("codeLocation", "notSeen"),
@@ -496,6 +502,43 @@ class LoginFlowChecks(unittest.TestCase):
         # workflows mount source read-only per REVIEW 21:52
         for wf in workflows:
             self.assertIn('-v "$PWD":/src:ro -w /src', wf)
+
+    def test_review_e16_e17(self):
+        ble = (Path(__file__).resolve().parents[1] / "ios-spike/IccdBleClient.swift").read_text()
+        framer = (Path(__file__).resolve().parents[1] / "ios-spike/IccdFramer.swift").read_text()
+        session = (Path(__file__).resolve().parents[1] / "ios-spike/FieldSession.swift").read_text()
+        # E16 notify diagnostics: fixed sources/subscribe/diag events; no raw bytes in temporary logs or short headerHex.
+        for token in ("onNotifyDiag", "notifyRoundToken", "notifySource",
+                      ".subscribeOK(source: source)",
+                      ".subscribeFailed(source: source, domain: ns.domain, code: ns.code)",
+                      ".received(source: source, length: data.count, parse: .complete)",
+                      ".receiveFailed(source: source, domain: ns.domain, code: ns.code)"):
+            self.assertIn(token, ble)
+        self.assertNotIn("headerHex(data)", ble)
+        self.assertIn('onLog("分片已缓存，等待后续分片 (\\(data.count) 字节)")', ble)
+        self.assertIn('onLog("帧校验失败或格式不符，忽略 \\(data.count) 字节")', ble)
+        self.assertIn('guard raw.count >= 5 else { return "" }', framer)
+        for token in ("enum NotifyParseOutcome", "struct NotifySourceDiag", "var notifyDiag: [NotifySourceDiag]?",
+                      "func noteNotify(_ event: NotifyDiagEvent, roundToken: String? = nil)",
+                      "var currentRoundId: String?", "通知诊断 \\(d.source): \\(status)", "收到但含义未知",
+                      "订阅后未收到", "未订阅", "接收错误"):
+            self.assertIn(token, session)
+        self.assertIn("client.onNotifyDiag = { [weak self] event, token in self?.field.noteNotify(event, roundToken: token) }", SOURCE)
+        self.assertIn("client.notifyRoundToken = field.currentRoundId", SOURCE)
+        # E17 userStop keeps historical localResponseSent; live snapshot still terminal-zeroed; asyncFailure still revokes.
+        ustart = session.index("func userStop()")
+        uend = session.index("func cancelRound()", ustart)
+        stop_body = session[ustart:uend]
+        self.assertNotIn("localResponseSent = false", stop_body)
+        self.assertIn("E17", stop_body)
+        stopdisc_start = session.index("if rr.userStopRequested {")
+        stopdisc_end = session.index("if wasTerminal {", stopdisc_start)
+        self.assertNotIn("localResponseSent = false", session[stopdisc_start:stopdisc_end])
+        self.assertIn("E17", session[stopdisc_start:stopdisc_end])
+        async_part = session[session.index("func asyncFailure"):session.index("func deadline()")]
+        self.assertIn("rr.localResponseSent = false", async_part)
+        # setOffline is not called in production; network stays unknown by default.
+        self.assertNotIn("setOffline(", SOURCE)
 
     def test_cleanup(self):
         self.ordered("clearLogin", "countdown?.cancel()", "countdown = nil", "secondsLeft = 0",

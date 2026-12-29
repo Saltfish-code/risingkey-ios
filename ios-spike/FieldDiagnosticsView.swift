@@ -50,7 +50,7 @@ struct FieldDiagnosticsView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("本轮弹窗目视补充（仅记选项，不收配对码）").font(.subheadline)
                 Text("当前：\(model.fieldSnap.pairingObservation ?? "未补充")").font(.caption).foregroundStyle(.secondary)
-                Text("若 iOS 意外弹出配对、要求输入码或提示替换：先取消并停止；本轮结束后在此补选。不猜码、不输入、不截图，也不改变首因或认证结论。")
+                Text("若 iOS 意外弹出配对、要求输入码或提示替换：先取消并停止；本轮结束后在此补选。不猜码、不输入、不截图，也不改变首因或认证结论。弹窗只能目视补记，未补记不等于未弹出。")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 HStack {
                     Button("未见弹窗") { model.notePairingObservation("noneSeen") }
@@ -68,7 +68,7 @@ struct FieldDiagnosticsView: View {
                 Text("弹窗细节补记（仅选固定类别，不收配对码）").font(.subheadline)
                 Text("当前：\(model.fieldSnap.pairingDetailSummary.isEmpty ? "未补记" : model.fieldSnap.pairingDetailSummary)").font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                Text("本机未收到可显示的配对码，请查看车机或系统提示；不显示、不复制、不保存任何真实配对码。").font(.caption2).foregroundStyle(.orange)
+                Text("本版本无法提供配对码，是否需要输入以系统或车机提示为准；不显示、不复制、不保存任何真实配对码。").font(.caption2).foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
                 Text("提示来源").font(.caption2).foregroundStyle(.secondary)
                 HStack {
