@@ -660,6 +660,24 @@ class LoginFlowChecks(unittest.TestCase):
         self.assertIn("guard tail.count <= 255 else { throw IccdError.noSessionKey }", hs)
         self.assertIn("let payload = try Self.buildGetProcessDataResponse(keyId: keyId, prnd: prnd, krHex: krHex, s1: s1)", hs)
 
+    def test_review_raw_diag(self):
+        base = Path(__file__).resolve().parents[1]
+        ble = (base / "ios-spike/IccdBleClient.swift").read_text()
+        diag = (base / "ios-spike/FieldDiagnosticsView.swift").read_text()
+        self.assertIn("var onRawDiag: ((String) -> Void)?", ble)
+        self.assertIn('onRawDiag?("RX \\(source) len=\\(data.count) hex=\\(data.hexString)")', ble)
+        self.assertIn('onRawDiag?("TX msg=\\(msgId) cmd=\\(cmdId) frames=\\(frames.map { $0.hexString }.joined(separator: " "))")', ble)
+        self.assertIn("RisingKeyRawDiag.log", SOURCE)
+        self.assertIn("client.onRawDiag = { [weak self] line in self?.recordRawDiag(line) }", SOURCE)
+        self.assertIn("func recordRawDiag(_ line: String)", SOURCE)
+        self.assertIn("rawNotifyText", SOURCE)
+        self.assertIn("原始收发诊断（仅本机，不进安全摘要）", diag)
+        self.assertIn("复制原始收发诊断", diag)
+        self.assertIn("保存 / 分享原始收发诊断", diag)
+        session = (base / "ios-spike/FieldSession.swift").read_text()
+        self.assertNotIn("rawNotifyText", session)
+        self.assertNotIn("onRawDiag", session)
+
     def test_cleanup(self):
         self.ordered("clearLogin", "countdown?.cancel()", "countdown = nil", "secondsLeft = 0",
                      "clearKey()", "stage = .idle", 'vcode = ""', "api = RisingKeyAPI(")

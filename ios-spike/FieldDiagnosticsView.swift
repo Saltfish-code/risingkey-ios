@@ -8,6 +8,7 @@ struct FieldDiagnosticsView: View {
     @State private var copied = false
     @State private var confirmClear = false
     @State private var clearRejected = false
+    @State private var rawCopied = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -98,6 +99,25 @@ struct FieldDiagnosticsView: View {
                 HStack {
                     Button("码已失效") { model.notePairingDetail(kind: "outcome", token: "expired") }
                     Button("结果未知") { model.notePairingDetail(kind: "outcome", token: "unknown") }
+                }
+            }
+            .padding(.vertical, 4)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("原始收发诊断（仅本机，不进安全摘要）").font(.subheadline)
+                Text("记录所有收到的通知与发出的帧十六进制，仅用于连接异常定位；不写进上方安全摘要。排查时可整段复制或分享给开发者。").font(.caption2).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if model.rawNotifyText.isEmpty {
+                    Text("尚未记录到通知").font(.caption).foregroundStyle(.secondary)
+                } else {
+                    ShareLink(item: model.rawNotifyText) {
+                        Label("保存 / 分享原始收发诊断", systemImage: "square.and.arrow.up")
+                    }
+                    Button {
+                        UIPasteboard.general.string = model.rawNotifyText
+                        rawCopied = true
+                    } label: {
+                        Label(rawCopied ? "已复制原始收发诊断" : "复制原始收发诊断", systemImage: "doc.on.doc")
+                    }
                 }
             }
             .padding(.vertical, 4)

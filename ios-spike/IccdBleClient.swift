@@ -29,6 +29,8 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     var notifyRoundToken: String?
     /// E18：FFE1 收到 1 字节 0x20 时通知模型刷新本机配对码显示（仅协议触发，不记录字节内容）。
     var onPairingCodeHint: (() -> Void)?
+    /// 0.64 临时全量原始诊断：记录所有收到的通知与发出的帧十六进制（仅本机文件，不进安全摘要）。
+    var onRawDiag: ((String) -> Void)?
 
     private func notifySource(_ characteristic: CBCharacteristic) -> String {
         characteristic.uuid == Self.notifyUUID ? "FFE1" : "其他来源"
@@ -187,6 +189,7 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         } else {
             throw IccdError.notConnected
         }
+        onRawDiag?("TX msg=\(msgId) cmd=\(cmdId) frames=\(frames.map { $0.hexString }.joined(separator: " "))")
         for f in frames {
             peripheral.writeValue(f, for: target, type: writeType)
         }
@@ -364,6 +367,7 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
             return
         }
         guard let data = characteristic.value else { return }
+        onRawDiag?("RX \(source) len=\(data.count) hex=\(data.hexString)")
         // E18：官方 DigitalKeyService 在 FFE1 收到 0x20 时触发本机计算配对码并显示；这里仅触发刷新，0.63 额外记状态字节便于诊断。
         if source == "FFE1", data.count == 1 {
             onLog("FFE1 状态 \(String(format: "%02x", data[0]))")

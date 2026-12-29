@@ -397,6 +397,9 @@ final class PresenceModel: ObservableObject {
     /// E18：本机按官方算法临时计算的 6 位配对码（仅内存/引导页屏幕显示；不写日志、摘要、磁盘，不自动输入）。
     @Published private(set) var computedPairingCode: String?
     private var targetManufacturerData: Data?
+    /// 0.64 临时全量原始诊断（仅本机文件/此属性，不进安全摘要）：所有 RX/TX 帧十六进制。
+    @Published private(set) var rawNotifyText = ""
+    private let rawDiagFileURL: URL
     /// E06 后续：扫描轮次/蓝牙中断代号；变化后旧的待确认候选必须重新点选。
     @Published private(set) var candidateEpoch = 0
     @Published private(set) var fieldSnap = FieldSnapshot.empty
@@ -698,6 +701,7 @@ final class PresenceModel: ObservableObject {
     init() {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        rawDiagFileURL = docs.appendingPathComponent("RisingKeyRawDiag.log")
         let fieldStore = FieldReportStore(directory: docs.appendingPathComponent("RisingKeyFieldReports", isDirectory: true).path)
         let info = FieldRunInfo(
             appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?",
@@ -732,7 +736,27 @@ final class PresenceModel: ObservableObject {
         }
         session.onChange = { [weak self] snap in self?.applyField(snap) }
         _ = session.recoverOnLaunch()
+        if let savedRaw = try? String(contentsOf: rawDiagFileURL, encoding: .utf8) {
+            rawNotifyText = String(savedRaw.suffix(400_000))
+        }
         didFinishInit = true
+    }
+
+    /// 0.64：全量原始收发诊断只写本机 Documents/RisingKeyRawDiag.log，保留上次崩溃前内容；不进入安全摘要。
+    func recordRawDiag(_ line: String) {
+        let stamped = "\(Date().formatted(date: .omitted, time: .standard)) \(line)"
+        if rawNotifyText.count < 400_000 {
+            rawNotifyText += (rawNotifyText.isEmpty ? "" : "\n") + stamped
+        }
+        guard let data = (stamped + "\n").data(using: .utf8) else { return }
+        if FileManager.default.fileExists(atPath: rawDiagFileURL.path),
+           let handle = try? FileHandle(forWritingTo: rawDiagFileURL) {
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: data)
+            try? handle.close()
+        } else {
+            try? data.write(to: rawDiagFileURL)
+        }
     }
 
     private func applyField(_ snap: FieldSnapshot) {
@@ -1506,6 +1530,7 @@ final class PresenceModel: ObservableObject {
                 client.keyProvider = keySession
                 client.onNotifyDiag = { [weak self] event, token in self?.field.noteNotify(event, roundToken: token) }
                 client.onPairingCodeHint = { [weak self] in self?.refreshPairingCode() }
+                client.onRawDiag = { [weak self] line in self?.recordRawDiag(line) }
                 client.onLinkChange = { [weak self] up in
                     guard let self else { return }
                     self.linkUp = up
