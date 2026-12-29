@@ -67,6 +67,14 @@ enum IccdCommands {
         return (0x02, 0x08, apdu, false, false)
     }
 
+    /// 0.68：车端状态/认证结果通知回执（官方 CommandCenter.createCarStatsNotifyRespCmd）
+    /// msgId=03 cmdId=02，APDU=`000100 + [kind, 01, 00]`；kind 1=状态变化/2=APDU执行结果(认证)/3=心跳。
+    /// 官方 isEncrypt：kind 1/2 为 true，心跳(3)为 false；isRequest=false、async=false。
+    static func carStatsAck(kind: UInt8) -> (msgId: UInt8, cmdId: UInt8, tlv: Data, encrypted: Bool, isRequest: Bool) {
+        let tlv = Data([0x00, 0x01, 0x00, kind, 0x01, 0x00])
+        return (0x03, 0x02, tlv, kind != 0x03, false)
+    }
+
     /// 离线次数查询
     static func offlineCountQuery() -> (msgId: UInt8, cmdId: UInt8, tlv: Data, encrypted: Bool, isRequest: Bool) {
         let tlv = IccdFramer.tlv(tag: 0x01, hex: "00")

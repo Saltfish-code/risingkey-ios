@@ -1639,6 +1639,35 @@ final class PresenceModel: ObservableObject {
             }
             return
         }
+        // 0.68：车端状态/认证结果通知（03/02）——按官方 createCarStatsNotifyRespCmd 回执。
+        if payload.count >= 4, payload[0] == 0x03, payload[1] == 0x02 {
+            let kind = payload[2]
+            let len = Int(payload[3])
+            guard payload.count >= 4 + len, kind == 0x01 || kind == 0x02 || kind == 0x03 else { return }
+            let valueHex = payload[4..<(4 + len)].hexString
+            if kind == 0x02 {
+                field.noteProtocol("carAuthNotify", detail: "msg=3/2 value=\(valueHex == "00" ? "ok" : "fail")")
+                append("车端认证通知: \(valueHex == "00" ? "成功（车辆确认仍未知）" : "失败")")
+            } else if kind == 0x01 {
+                field.noteProtocol("carStatusNotify", detail: "msg=3/2")
+                append("收到车端状态通知")
+            } else {
+                guard fieldSnap.localResponseSent else { return }
+                append("收到车端心跳")
+            }
+            do {
+                guard let iccd else { throw IccdError.notConnected }
+                let ack = IccdCommands.carStatsAck(kind: kind)
+                try iccd.send(msgId: ack.msgId, cmdId: ack.cmdId, tlv: ack.tlv,
+                              encrypted: ack.encrypted, isRequest: ack.isRequest)
+                append("已回发车端通知回执 kind=\(kind)")
+                field.noteProtocol("carStatsAckSent", detail: "kind=\(kind)")
+            } catch {
+                append("车端通知回执发送失败 错误域 本地 错误码 \((error as NSError).code)")
+                field.asyncFailure(domain: "本地", code: (error as NSError).code)
+            }
+            return
+        }
         guard !authFailed, payload.count >= 2, payload[0] == 0x01, payload[1] == 0x01,
               let handshake else { return }
         do {

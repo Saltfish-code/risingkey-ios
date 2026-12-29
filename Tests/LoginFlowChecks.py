@@ -694,6 +694,18 @@ class LoginFlowChecks(unittest.TestCase):
         self.assertIn('field.noteProtocol("icceVersionResponseSent", detail: "msg=2/8")', SOURCE)
         self.assertIn('append("已回发 ICCE 版本响应")', SOURCE)
         self.assertIn("let r = IccdCommands.icceVersionResponse()", SOURCE)
+        # 0.68: encrypted single-frame decrypt + 03/02 stats auth notify ack
+        ble = (base / "ios-spike/IccdBleClient.swift").read_text()
+        cmds = (base / "ios-spike/IccdCommands.swift").read_text()
+        self.assertIn("if flags & IccdFramer.Flags.encrypted != 0,", ble)
+        self.assertIn("let plain = try? CryptoUtils.aesCBCCryptICCE(payload, key: key, iv: iv, encrypt: false)", ble)
+        self.assertIn("static func carStatsAck(kind: UInt8)", cmds)
+        self.assertIn("let tlv = Data([0x00, 0x01, 0x00, kind, 0x01, 0x00])", cmds)
+        self.assertIn("return (0x03, 0x02, tlv, kind != 0x03, false)", cmds)
+        self.assertIn("if payload.count >= 4, payload[0] == 0x03, payload[1] == 0x02 {", SOURCE)
+        self.assertIn('field.noteProtocol("carAuthNotify", detail: "msg=3/2 value=\\(valueHex == "00" ? "ok" : "fail")")', SOURCE)
+        self.assertIn('field.noteProtocol("carStatsAckSent", detail: "kind=\\(kind)")', SOURCE)
+        self.assertIn("let ack = IccdCommands.carStatsAck(kind: kind)", SOURCE)
 
     def test_cleanup(self):
         self.ordered("clearLogin", "countdown?.cancel()", "countdown = nil", "secondsLeft = 0",

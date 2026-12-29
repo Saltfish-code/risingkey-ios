@@ -132,6 +132,14 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
             return try? CryptoUtils.aesCBCCryptICCE(data, key: key, iv: iv, encrypt: false)
         }
         if consumed { return }
+        // 0.68：按官方 d_b_Parser 对加密单帧用 k2/iv 解密（明文前 2 字节为 msgId/cmdId）；
+        // 解密失败保持原样交给上层（只记录，不崩）。
+        if flags & IccdFramer.Flags.encrypted != 0,
+           let key = keyProvider?.k2, let iv = keyProvider?.iv,
+           let plain = try? CryptoUtils.aesCBCCryptICCE(payload, key: key, iv: iv, encrypt: false) {
+            onFrame?(flags, seq, plain)
+            return
+        }
         onFrame?(flags, seq, payload)
     }
 

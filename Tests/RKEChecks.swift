@@ -102,6 +102,13 @@ enum RKEChecks {
         check(verFrame.count == 16 && verFrame[0] == 0x5A && verFrame[1] == 0 && verFrame[2] == 0x0B && verFrame[3] == 0 && verFrame[4] == 0)
         let verParsed = IccdFramer.parse(verFrame)
         check(verParsed?.payload == Data([0x02, 0x08, 0x00, 0x01, 0x00, 0x01, 0x02, 0x01, 0x00]))
+        // 0.68：车端状态/认证结果通知回执（03/02）
+        let ack2 = IccdCommands.carStatsAck(kind: 2)
+        check(ack2.msgId == 3 && ack2.cmdId == 2 && ack2.tlv == Data([0, 1, 0, 2, 1, 0]) && ack2.encrypted && !ack2.isRequest)
+        let ack1 = IccdCommands.carStatsAck(kind: 1)
+        check(ack1.tlv == Data([0, 1, 0, 1, 1, 0]) && ack1.encrypted)
+        let ack3 = IccdCommands.carStatsAck(kind: 3)
+        check(ack3.tlv == Data([0, 1, 0, 3, 1, 0]) && !ack3.encrypted)
         print("RKE checks passed: \(count)")
     }
 }
