@@ -85,6 +85,21 @@ enum IccdCommands {
         return (0x02, 0x01, Data([0x00, 0x01, 0x03]), false, false)
     }
 
+    /// 0.72：移动终端信息响应（官方 createMobileTerminalResponseCmd）：msg 02/06，加密、非 isRequest、非异步。
+    /// payload = 000100 + TLV(01, len, body)；body 由 AuxiliaryInfo 按官方字段拼接（含 1 字节 calibrationData 长度前缀）。
+    static func mobileTerminalResponse(_ info: AuxiliaryInfo) -> (msgId: UInt8, cmdId: UInt8, tlv: Data, encrypted: Bool, isRequest: Bool, isAsync: Bool)? {
+        guard let body = info.mobileTerminalBody, body.count <= 255 else { return nil }
+        let tlv = Data([0x00, 0x01, 0x00, 0x01, UInt8(body.count)]) + body
+        return (0x02, 0x06, tlv, true, false, false)
+    }
+
+    /// 0.72：额外标定响应（官方 createExtraCalibrationResponseCmd）：msg 02/06，加密、payload=000100 + TLV(04, len, signatureSupp ‖ calibrationDataSupp)。
+    static func extraCalibrationResponse(_ info: AuxiliaryInfo) -> (msgId: UInt8, cmdId: UInt8, tlv: Data, encrypted: Bool, isRequest: Bool, isAsync: Bool)? {
+        guard let body = info.extraCalibrationBody, body.count <= 255 else { return nil }
+        let tlv = Data([0x00, 0x01, 0x00, 0x04, UInt8(body.count)]) + body
+        return (0x02, 0x06, tlv, true, false, false)
+    }
+
     /// RKE 动作的固定英文 token（仅用于摘要事件详情，不含任何内容/随机数）
     static func rkeToken(_ action: RKEAction) -> String {
         switch action {

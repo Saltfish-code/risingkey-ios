@@ -309,6 +309,13 @@ final class RisingKeyAPI {
         try await postJSON("car/btk/timeSync", ["keyId": keyId, "rnd": rnd])
     }
 
+    /// 0.72：按官方 TspApiService.generateBleCalibration 获取 5 档标定资料（仅用当前账号会话，同一 VIN）。
+    func generateBleCalibration(vin: String, payload: [String: Any]) async throws -> Response {
+        let data = try JSONSerialization.data(withJSONObject: payload)
+        let text = String(data: data, encoding: .utf8) ?? ""
+        return try await tsp(method: "POST", path: "car/btk/generate", query: ["vin": vin], json: text)
+    }
+
     func getEncryptKey() async throws -> Response {
         try await tsp(method: "GET", path: "car/api/encryptKey")
     }

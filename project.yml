@@ -28,7 +28,7 @@ targets:
           python3 Tests/LoginFlowChecks.py
           xcrun --sdk macosx swiftc -parse-as-library ios-spike/CryptoUtils.swift Tests/PhoneEncodingChecks.swift -o "$TEMP_DIR/PhoneEncodingChecks"
           "$TEMP_DIR/PhoneEncodingChecks"
-          xcrun --sdk macosx swiftc -parse-as-library ios-spike/IccdFramer.swift ios-spike/IccdCommands.swift ios-spike/RKEFlow.swift Tests/RKEChecks.swift -o "$TEMP_DIR/RKEChecks"
+          xcrun --sdk macosx swiftc -parse-as-library ios-spike/IccdFramer.swift ios-spike/IccdCommands.swift ios-spike/RKEFlow.swift ios-spike/AuxiliaryInfo.swift Tests/RKEChecks.swift -o "$TEMP_DIR/RKEChecks"
           "$TEMP_DIR/RKEChecks"
           xcrun --sdk macosx swiftc -parse-as-library ios-spike/SecondaryKeyGuide.swift Tests/SecondaryKeyGuideChecks.swift -o "$TEMP_DIR/SecondaryKeyGuideChecks"
           "$TEMP_DIR/SecondaryKeyGuideChecks"
@@ -67,8 +67,8 @@ targets:
         CFBundleName: KeyPresence
         CFBundleDisplayName: 无感验证
         CFBundleIdentifier: com.risingkey.presence
-        CFBundleShortVersionString: "0.71"
-        CFBundleVersion: "81"
+        CFBundleShortVersionString: "0.72"
+        CFBundleVersion: "82"
         RKShortCommit: "dev"
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
@@ -118,7 +118,7 @@ targets:
       path: PresenceWidget/Info.plist
       properties:
         CFBundleDisplayName: 无感验证
-        CFBundleShortVersionString: "0.71"
-        CFBundleVersion: "81"
+        CFBundleShortVersionString: "0.72"
+        CFBundleVersion: "82"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension

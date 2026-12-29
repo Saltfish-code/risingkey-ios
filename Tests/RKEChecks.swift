@@ -181,6 +181,43 @@ enum RKEChecks {
         flow.reset()
         check(!flow.hasPendingResult && messages.last!.contains("结果作废"))
 
+        // 0.72：移动终端信息/标定数据解析与 02/06 官方回包格式
+        let auxDict: [String: Any] = [
+            "signature": "aabb", "personalizedData": "00100111",
+            "phoneBrand": "4170706c65", "phoneModel": "6950686f6e6531372c31",
+            "calibrationData": "010203"
+        ]
+        let aux = AuxiliaryInfo.from(dict: auxDict, source: "test")
+        check(aux?.mobileTerminalReady == true)
+        check(aux?.mobileTerminalMissingReason == nil)
+        check(aux?.phoneBrandText == "Apple" && aux?.phoneModelText == "iPhone17,1")
+        let mobileReply = IccdCommands.mobileTerminalResponse(aux!)
+        check(mobileReply != nil && mobileReply!.msgId == 2 && mobileReply!.cmdId == 6)
+        check(mobileReply!.encrypted && !mobileReply!.isRequest && !mobileReply!.isAsync)
+        check(mobileReply!.tlv.hexString == "0001000119aabb001001114170706c656950686f6e6531372c3103010203")
+        let incomplete = AuxiliaryInfo.from(dict: ["signature": "aabb", "personalizedData": "00100111"], source: "test")
+        check(incomplete?.mobileTerminalMissingReason == "no_phoneBrand")
+        check(IccdCommands.mobileTerminalResponse(incomplete!) == nil)
+        let extraInfo = AuxiliaryInfo.from(dict: ["signatureSupp": "aa", "calibrationDataSupp": "bbcc"], source: "test")!
+        check(extraInfo.extraCalibrationReady)
+        let extraReply = IccdCommands.extraCalibrationResponse(extraInfo)!
+        check(extraReply.msgId == 2 && extraReply.cmdId == 6 && extraReply.encrypted && !extraReply.isRequest && !extraReply.isAsync)
+        check(extraReply.tlv.hexString == "0001000403aabbcc")
+        check(!AuxiliaryInfo.isExtraCalibrationRequest("030100"))
+        check(AuxiliaryInfo.isExtraCalibrationRequest("04") && AuxiliaryInfo.isExtraCalibrationRequest("0304"))
+        let keyBody = "{\"code\":0,\"data\":{\"kr\":{\"keyId\":\"K1\",\"vin\":\"TESTVIN0000000001\"},\"auxiliaryInfo\":{\"signature\":\"aabb\",\"personalizedData\":\"00100111\",\"phoneBrand\":\"4170706c65\",\"phoneModel\":\"6950686f6e6531372c31\",\"calibrationData\":\"010203\"}}}"
+        let keyAux = AuxiliaryInfo.fromKeyResponse(body: keyBody, keyId: "K1", vin: "TESTVIN0000000001")
+        check(keyAux?.mobileTerminalReady == true && keyAux?.signature == "aabb" && keyAux?.source == "keyResponse")
+        check(AuxiliaryInfo.fromKeyResponse(body: keyBody, keyId: "OTHER", vin: "TESTVIN0000000001") == nil)
+        let calBody = "{\"code\":0,\"data\":{\"commonCalibrationData\":[{\"sensitivityLevel\":\"2\",\"signature\":\"11\",\"calibrationData\":\"22\"},{\"sensitivityLevel\":3,\"signature\":\"33\",\"personalizedData\":\"00100111\",\"phoneBrand\":\"4170706c65\",\"phoneModel\":\"6950686f6e6531372c31\",\"calibrationData\":\"44\"}]}}"
+        let calAux = AuxiliaryInfo.fromCalibrationResponse(body: calBody, base: aux)
+        check(calAux?.sensitivityLevel == "3" && calAux?.signature == "33" && calAux?.calibrationData == "44")
+        check(calAux?.mobileTerminalReady == true && calAux?.source == "profile")
+        let calFallback = AuxiliaryInfo.fromCalibrationResponse(
+            body: "{\"code\":0,\"data\":{\"commonCalibrationData\":[{\"sensitivityLevel\":\"3\",\"signature\":\"33\"}]}}", base: aux)
+        check(calFallback?.signature == "33" && calFallback?.calibrationData == "010203" && calFallback?.mobileTerminalReady == true)
+        check(AuxiliaryInfo.fromCalibrationResponse(body: "{\"code\":0,\"data\":{}}", base: nil) == nil)
+
         // 0.65：ICCE 版本咨询响应（02/08）按官方 createObtainPhoneICCECmd：APDU = 000100 + 01 02 01 00
         let ver = IccdCommands.icceVersionResponse()
         check(ver.msgId == 0x02 && ver.cmdId == 0x08 && !ver.encrypted && !ver.isRequest)

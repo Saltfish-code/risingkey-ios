@@ -882,7 +882,9 @@ final class PresenceModel: ObservableObject {
                 } else if r.status == 403 {
                     self.applyKeyPrepOutcome(identity: identity, attempt: attempt, outcome: .blocked("自动准备钥匙被拒绝，已停止自动重试"))
                 } else if r.status == 200, let key = r.reply?.keyMaterial(id: keyId, vin: vin) {
+                    let baseAux = AuxiliaryInfo.fromKeyResponse(body: r.body, keyId: keyId, vin: vin)
                     self.applyKeyPrepOutcome(identity: identity, attempt: attempt, outcome: .loaded(IccdHandshake(ksHex: key.ks, keyId: keyId, krHex: key.krHex), keyId: keyId, vin: vin))
+                    self.handleLoadedAuxiliary(baseAux, vin: vin, keyId: keyId, session: session)
                 } else {
                     self.applyKeyPrepOutcome(identity: identity, attempt: attempt, outcome: .blocked("自动准备钥匙未返回可用钥匙材料，已停止自动重试"))
                 }
@@ -925,6 +927,9 @@ final class PresenceModel: ObservableObject {
     private var scanner: BlePresenceScanner?
     private var iccd: IccdBleClient?
     private var handshake: IccdHandshake?
+    /// 0.72：移动终端信息/标定数据（仅内存；不写日志/摘要/磁盘）。
+    private var auxiliaryInfo: AuxiliaryInfo?
+    private var calibrationTask: Task<Void, Never>?
     private var targetPeripheral: CBPeripheral?
     private var activity: Activity<KeyPresenceAttributes>?
 
@@ -974,6 +979,9 @@ final class PresenceModel: ObservableObject {
     }
 
     private func clearHandshake() {
+        calibrationTask?.cancel()
+        calibrationTask = nil
+        auxiliaryInfo = nil
         handshake = nil
         handshakeLoaded = false
         loadedKeyId = ""
@@ -984,6 +992,65 @@ final class PresenceModel: ObservableObject {
         keySession.k2 = nil
         keySession.iv = nil
         field.noteKeyMaterialReady(false)
+    }
+
+    /// 0.72：钥匙下载成功后解析 downloadKey 响应里的 auxiliaryInfo，并在后台尝试用官方 btk/generate 补充标定档位。
+    /// 仅在当前钥匙仍匹配时生效；数据只存内存，日志只记固定状态/缺失原因。
+    private func handleLoadedAuxiliary(_ base: AuxiliaryInfo?, vin: String, keyId: String, session: RisingKeyAPI) {
+        guard loadedKeyId == keyId, loadedKeyVin == vin, currentKeyReady else { return }
+        calibrationTask?.cancel()
+        calibrationTask = nil
+        auxiliaryInfo = base
+        if let base {
+            let ready = base.mobileTerminalReady
+            field.noteProtocol("auxiliaryInfoLoaded", detail: ready ? "base=ready" : "base=partial")
+            append(ready ? "已取得基础辅助/标定数据（仅内存保存）" : "下载响应含辅助数据但不完整，将尝试生成标定资料")
+        } else {
+            field.noteProtocol("auxiliaryInfoLoaded", detail: "base=none")
+            append("下载钥匙响应未含 auxiliaryInfo，将尝试生成标定资料")
+        }
+        startCalibrationFetch(vin: vin, keyId: keyId, base: base, session: session)
+    }
+
+    private func startCalibrationFetch(vin: String, keyId: String, base: AuxiliaryInfo?, session: RisingKeyAPI) {
+        let payload: [String: Any] = [
+            "personalizedData": base?.personalizedDataText ?? AuxiliaryInfo.defaultPersonalizedData,
+            "phoneBrand": base?.phoneBrandText ?? "Apple",
+            "phoneModel": base?.phoneModelText ?? "iPhone17,1",
+            "vin": vin,
+            "commonSensitivityData": true
+        ]
+        calibrationTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let r = try await session.generateBleCalibration(vin: vin, payload: payload)
+                guard !Task.isCancelled, session === self.api, self.currentKeyReady,
+                      self.loadedKeyId == keyId, self.loadedKeyVin == vin else { return }
+                guard (200..<300).contains(r.status) else {
+                    self.append("标定资料生成 HTTP \(r.status)，保留现有基础数据")
+                    self.field.noteProtocol("calibrationGenerate", detail: "http=\(r.status)")
+                    return
+                }
+                if let info = AuxiliaryInfo.fromCalibrationResponse(body: r.body, base: base) {
+                    self.auxiliaryInfo = info
+                    if let reason = info.mobileTerminalMissingReason {
+                        self.append("标定资料已生成但字段不完整（\(reason)），保留现有基础数据")
+                        self.field.noteProtocol("calibrationGenerate", detail: "ok=partial")
+                    } else {
+                        self.append("标定资料已生成（仅内存保存）")
+                        self.field.noteProtocol("calibrationGenerate", detail: "ok=ready")
+                    }
+                } else {
+                    self.append("标定资料生成响应无法解析，保留现有基础数据")
+                    self.field.noteProtocol("calibrationGenerate", detail: "parse=fail")
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                let code = (error as NSError).code
+                self.append("标定资料生成失败 错误码 \(code)，保留现有基础数据")
+                self.field.noteProtocol("calibrationGenerate", detail: "error=\(code)")
+            }
+        }
     }
 
     private func clearKey() {
@@ -1355,6 +1422,8 @@ final class PresenceModel: ObservableObject {
             api.session.keyId = id
             api.session.vin = startVin
             rememberLoadedKey(IccdHandshake(ksHex: key.ks, keyId: id, krHex: key.krHex), keyId: id, vin: startVin)
+            let baseAux = AuxiliaryInfo.fromKeyResponse(body: r.body, keyId: id, vin: startVin)
+            handleLoadedAuxiliary(baseAux, vin: startVin, keyId: id, session: session)
             append("钥匙已载入")
             field.noteKeyMaterialReady(true)
             codeStatus = "已载入钥匙数据，尚未验证车辆连接或蓝牙认证。"
@@ -1411,6 +1480,8 @@ final class PresenceModel: ObservableObject {
             append("连接请求未受理（未消耗本轮连接次数）")
             return
         }
+        // 0.72：把本轮内存中的辅助/标定数据状态写入脱敏事件（不含数据内容），便于实车后判断 02/06 是否可用。
+        field.noteProtocol("auxiliaryState", detail: "state=\(auxiliaryInfo?.mobileTerminalReady == true ? "ready" : "notReady") src=\(auxiliaryInfo?.source ?? "none")")
         // E16：本轮令牌随连接回调携带，换轮/迟到通知据此隔离。
         client.notifyRoundToken = field.currentRoundId
         manual = true
@@ -1702,14 +1773,59 @@ final class PresenceModel: ObservableObject {
             }
             return
         }
-        // 0.69：车端获取移动终端信息（02/06，value=030100 等）——官方 handleMsgId02CommandId06 只回调 app 信息，不做直接 BLE 回包；仅记录分类。
+        // 0.72：车端获取移动终端信息（02/06）——按官方 createMobileTerminalResponseCmd / createExtraCalibrationResponseCmd 回包。
         if payload.count >= 4, payload[0] == 0x02, payload[1] == 0x06 {
-            let kind = payload[2]
-            let len = Int(payload[3])
-            guard payload.count >= 4 + len else { return }
-            let valueHex = payload[4..<(4 + len)].hexString
-            field.noteProtocol("carInfoRequest", detail: "msg=2/6 type=\(kind) ask030100=\(valueHex == "030100" ? "yes" : "no")")
-            append("收到车端移动终端信息请求（无标定/个性化数据，按官方逻辑不回包）")
+            let fields = IccdFramer.parseTLV(Data(payload.dropFirst(2)))
+            guard let first = fields.first else {
+                append("收到车端移动终端信息请求但 TLV 无法解析，未回包")
+                field.noteProtocol("carInfoRequest", detail: "msg=2/6 parse=fail")
+                return
+            }
+            let tag = first.tag
+            let valueHex = first.value.hexString
+            let askTerminal = valueHex == "030100"
+            let askExtra = AuxiliaryInfo.isExtraCalibrationRequest(valueHex)
+            field.noteProtocol("carInfoRequest", detail: "msg=2/6 type=\(tag) ask030100=\(askTerminal ? "yes" : "no")")
+            if askTerminal {
+                if let info = auxiliaryInfo, let r = IccdCommands.mobileTerminalResponse(info) {
+                    do {
+                        guard let iccd else { throw IccdError.notConnected }
+                        try iccd.send(msgId: r.msgId, cmdId: r.cmdId, tlv: r.tlv,
+                                      encrypted: r.encrypted, isRequest: r.isRequest, isAsync: r.isAsync)
+                        append("已回发移动终端信息（标定数据）")
+                        field.noteProtocol("mobileTerminalInfoSent", detail: "type=030100")
+                    } catch {
+                        append("移动终端信息回发失败 错误域 本地 错误码 \((error as NSError).code)")
+                        field.asyncFailure(domain: "本地", code: (error as NSError).code)
+                    }
+                } else {
+                    let reason = auxiliaryInfo?.mobileTerminalMissingReason ?? "no_auxiliary"
+                    append("缺少辅助/标定数据（\(reason)），未回发移动终端信息")
+                    field.noteProtocol("mobileTerminalInfoMissing", detail: "reason=\(reason)")
+                }
+                return
+            }
+            if askExtra {
+                if let info = auxiliaryInfo, let r = IccdCommands.extraCalibrationResponse(info) {
+                    do {
+                        guard let iccd else { throw IccdError.notConnected }
+                        try iccd.send(msgId: r.msgId, cmdId: r.cmdId, tlv: r.tlv,
+                                      encrypted: r.encrypted, isRequest: r.isRequest, isAsync: r.isAsync)
+                        append("已回发额外标定数据")
+                        field.noteProtocol("extraCalibrationSent", detail: "type=extra")
+                    } catch {
+                        append("额外标定数据回发失败 错误域 本地 错误码 \((error as NSError).code)")
+                        field.asyncFailure(domain: "本地", code: (error as NSError).code)
+                    }
+                } else {
+                    let reason = auxiliaryInfo?.extraCalibrationMissingReason ?? "no_auxiliary"
+                    append("缺少额外标定数据（\(reason)），未回发")
+                    field.noteProtocol("extraCalibrationMissing", detail: "reason=\(reason)")
+                }
+                return
+            }
+            append("收到暂不支持的移动终端信息请求 type=\(tag)，未回包")
+            field.noteProtocol("carInfoRequestUnknown", detail: "type=\(tag)")
             return
         }
         // 0.69：车端测距请求（02/01）——按官方 createRangingLocation 回 000100010100；非 type=1 回 createNotSupportCmd。
