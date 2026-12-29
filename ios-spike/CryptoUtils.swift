@@ -70,31 +70,28 @@ enum CryptoUtils {
     }
 
     private static func aesCBCNoPadding(_ data: Data, key: Data, iv: Data, encrypt: Bool) throws -> Data {
+        guard data.count % kCCBlockSizeAES128 == 0 else { throw CryptoError.invalidKeyOrIV }
+        if data.isEmpty { return Data() }
         let op = encrypt ? CCOperation(kCCEncrypt) : CCOperation(kCCDecrypt)
+        // 0.66 修复：之前先用 outBuf=nil/outAvail=0 探长度并要求 kCCSuccess；CCCrypt 此时返回
+        // kCCBufferTooSmall，导致 ICCE 加密（deriveK2/getS1）必然抛 CryptoError.invalidKeyOrIV(code 0)。
+        // 这里直接分配足够输出缓冲，一次调用完成。
         var outLen = 0
-        let status = data.withUnsafeBytes { inBuf in
-            key.withUnsafeBytes { keyBuf in
-                iv.withUnsafeBytes { ivBuf in
-                    CCCrypt(op, CCAlgorithm(kCCAlgorithmAES), CCOptions(0),
-                            keyBuf.baseAddress, key.count, ivBuf.baseAddress,
-                            inBuf.baseAddress, data.count, nil, 0, &outLen)
+        let capacity = data.count + kCCBlockSizeAES128
+        var out = Data(count: capacity)
+        let status = out.withUnsafeMutableBytes { (outBuf: UnsafeMutableRawBufferPointer) in
+            data.withUnsafeBytes { inBuf in
+                key.withUnsafeBytes { keyBuf in
+                    iv.withUnsafeBytes { ivBuf in
+                        CCCrypt(op, CCAlgorithm(kCCAlgorithmAES), CCOptions(0),
+                                keyBuf.baseAddress, key.count, ivBuf.baseAddress,
+                                inBuf.baseAddress, data.count, outBuf.baseAddress, capacity, &outLen)
+                    }
                 }
             }
         }
         guard status == kCCSuccess else { throw CryptoError.invalidKeyOrIV }
-        let out = NSMutableData(length: outLen)
-        guard let outData = out else { throw CryptoError.invalidKeyOrIV }
-        let status2 = data.withUnsafeBytes { inBuf in
-            key.withUnsafeBytes { keyBuf in
-                iv.withUnsafeBytes { ivBuf in
-                    CCCrypt(op, CCAlgorithm(kCCAlgorithmAES), CCOptions(0),
-                            keyBuf.baseAddress, key.count, ivBuf.baseAddress,
-                            inBuf.baseAddress, data.count, outData.mutableBytes, outLen, &outLen)
-                }
-            }
-        }
-        guard status2 == kCCSuccess else { throw CryptoError.invalidKeyOrIV }
-        return Data(bytes: outData.bytes, count: outLen)
+        return Data(out.prefix(outLen))
     }
 
     /// 通用 AES-128-CBC（ICCE 命令体加解密，key=k2，iv=iv/vrnd/prnd）
