@@ -31,6 +31,8 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     var onPairingCodeHint: (() -> Void)?
     /// 0.64 临时全量原始诊断：记录所有收到的通知与发出的帧十六进制（仅本机文件，不进安全摘要）。
     var onRawDiag: ((String) -> Void)?
+    /// 0.71：受控 RKE 流程事件（固定枚举，不含随机数/密文）。
+    var onRKE: ((RKEFlow.Event) -> Void)?
 
     private func notifySource(_ characteristic: CBCharacteristic) -> String {
         characteristic.uuid == Self.notifyUUID ? "FFE1" : "其他来源"
@@ -116,13 +118,15 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         if let p, central.state == .poweredOn { central.cancelPeripheralConnection(p) }
     }
 
-    private lazy var rke = RKEFlow(log: { [weak self] in self?.onLog($0) })
+    private lazy var rke = RKEFlow(onEvent: { [weak self] event in self?.onRKE?(event) },
+                                   log: { [weak self] in self?.onLog($0) })
 
-    func startRKE(_ action: IccdCommands.RKEAction?, authenticationRandom: Data) {
+    @discardableResult
+    func startRKE(_ action: IccdCommands.RKEAction?, authenticationRandom: Data) -> Bool {
         rke.start(action, authenticationRandom: authenticationRandom) { [weak self] command in
             guard let self else { throw IccdError.notConnected }
             try self.send(msgId: command.msgId, cmdId: command.cmdId, tlv: command.tlv,
-                          encrypted: command.encrypted, isRequest: command.isRequest)
+                          encrypted: command.encrypted, isRequest: command.isRequest, isAsync: command.isAsync)
         }
     }
 

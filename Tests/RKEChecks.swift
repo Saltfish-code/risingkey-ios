@@ -11,88 +11,173 @@ enum RKEChecks {
         var time = 0.0
         var messages = [String]()
         var sent = [RKEFlow.Command]()
-        let flow = RKEFlow(randomTag: 0x72, randomLength: 2, now: { time }) { messages.append($0) }
+        var events = [String]()
+        let flow = RKEFlow(randomTag: 0x72, randomLength: 2, now: { time }, onEvent: { event in
+            switch event {
+            case .started(let action): events.append("started:\(action.map { IccdCommands.rkeToken($0) } ?? "none")")
+            case .challengeOk(let action): events.append("challengeOk:\(action.map { IccdCommands.rkeToken($0) } ?? "none")")
+            case .actionSent(let action): events.append("actionSent:\(IccdCommands.rkeToken(action))")
+            case .result(let ok, _): events.append(ok ? "result:ok" : "result:fail")
+            case .timedOut(let stage): events.append("timeout:\(stage)")
+            case .failed(let stage): events.append("failed:\(stage)")
+            }
+        }) { messages.append($0) }
         let auth = Data([1, 2])
-        func start(_ action: IccdCommands.RKEAction? = .lock) {
+        @discardableResult
+        func start(_ action: IccdCommands.RKEAction? = .lock) -> Bool {
             flow.start(action, authenticationRandom: auth) { sent.append($0) }
         }
-        // 合成测试 tag 和长度，不代表车辆协议。
+        // 合成测试 tag 和长度，不代表车辆协议值。
         func response(_ n: UInt8) -> Data { Data([2, 4, 0x71, 1, 0, 0x72, 2, 1, n]) }
+        let resultOK = Data([2, 3, 1, 1, 0])
+        let resultFail = Data([2, 3, 1, 1, 5])
+
+        // 0.71：挑战帧加密 + isRequest、非异步；动作帧额外带异步标志（官方 createRemoteVehicleControlCmd）。
         start(.unlock)
         check(sent.count == 1 && sent[0].msgId == 2 && sent[0].cmdId == 4)
-        check(sent[0].encrypted && sent[0].isRequest && flow.waiting)
+        check(sent[0].encrypted && sent[0].isRequest && !sent[0].isAsync && flow.waiting)
+        check(events.last! == "started:unlock")
         start()
         check(sent.count == 1 && messages.last!.contains("在途"))
         check(!flow.receive(Data([2, 5])) && flow.waiting)
         check(flow.receive(response(3)))
         check(sent.count == 2 && sent[1].cmdId == 3 && sent[1].msgId == 2)
-        check(sent[1].tlv == Data([1, 3, 0, 1, 3]) && sent[1].encrypted && sent[1].isRequest)
-        flow.receive(response(3))
-        check(!flow.waiting && sent.count == 2)
+        check(sent[1].tlv == Data([1, 3, 0, 1, 3]) && sent[1].encrypted && sent[1].isRequest && sent[1].isAsync)
+        check(flow.hasPendingResult && events.last! == "actionSent:unlock" && flow.didUseAction)
         start()
-        flow.receive(response(3))
-        check(sent.count == 3 && sent.last!.cmdId == 4 && messages.last!.contains("重复"))
+        check(sent.count == 2 && messages.last!.contains("在途"))
+        // 加密结果帧由 handle 解出后消费；00=成功。
+        let block = Data(repeating: 0, count: 16)
+        check(flow.handle(flags: IccdFramer.Flags.encrypted, payload: block) { _ in resultOK })
+        check(!flow.hasPendingResult && events.last! == "result:ok" && messages.last!.contains("成功"))
+        // 本轮连接动作已用，刷新挑战也必须重新连接。
         start()
-        flow.receive(response(2))
-        check(sent.count == 4 && messages.last!.contains("认证"))
+        check(sent.count == 2 && messages.last!.contains("重新连接"))
+        flow.reset()
+        // 仅挑战（不动作）：不进入结果等待，不发动作帧。
         start(nil)
-        flow.receive(response(4))
-        check(sent.count == 5 && !flow.waiting)
+        check(sent.count == 3 && sent[2].cmdId == 4 && !sent[2].isAsync)
+        check(flow.receive(response(4)))
+        check(sent.count == 3 && !flow.waiting && !flow.hasPendingResult && events.last! == "challengeOk:none")
+        check(messages.last!.contains("单独挑战"))
+        flow.reset()
+        // 重复随机数拒绝，并要求重新连接。
         start()
-        flow.receive(response(4))
-        check(sent.count == 6 && messages.last!.contains("重复"))
+        check(flow.receive(response(4)))
+        check(sent.count == 4 && messages.last!.contains("重复") && events.last! == "failed:challenge")
+        start()
+        check(sent.count == 4 && messages.last!.contains("重新连接"))
+        // 格式错误：均要求重新连接，不重试。
         for invalid in [Data([2, 4]), Data([2, 4, 1, 1, 0]), Data(response(5).dropLast()),
                         response(5) + Data([0]), Data([2, 4, 1, 1, 1, 0x72, 2, 1, 5]),
                         Data([2, 4, 1, 1, 0, 7, 2, 1, 5]), Data([2, 4, 1, 1, 0, 0x72, 1, 5])] {
+            flow.reset()
             let previous = sent.count
             start()
             flow.receive(invalid)
             check(!flow.waiting && sent.count == previous + 1 && messages.last!.contains("格式"))
+            check(events.last! == "failed:challenge")
+            start()
+            check(sent.count == previous + 1 && messages.last!.contains("重新连接"))
         }
+        // 过期响应（时间推进越过 5 秒）→ 超时并要求重连。
+        flow.reset()
         start()
         time = 6
-        flow.receive(response(5))
-        check(sent.count == 14 && !flow.waiting && messages.last!.contains("过期"))
+        check(flow.receive(response(5)))
+        check(!flow.waiting && messages.last!.contains("过期") && events.last! == "timeout:challenge")
         start()
-        check(sent.count == 14 && messages.last!.contains("重新连接"))
+        check(messages.last!.contains("重新连接"))
+        // 主动超时。
         flow.reset()
         start()
+        let beforeExpire = sent.count
         flow.expire()
         flow.receive(response(6))
-        check(sent.count == 15 && !flow.waiting && messages.last!.contains("超时"))
+        check(sent.count == beforeExpire && !flow.waiting && messages.last!.contains("超时"))
+        check(events.last! == "timeout:challenge")
+        // 各动作映射到官方 TLV；动作后结果 00 成功。
+        time = 0
+        func actionRound(_ action: IccdCommands.RKEAction, random n: UInt8, tag: UInt8, value: [UInt8]) {
+            flow.reset()
+            start(action)
+            let before = sent.count
+            check(flow.receive(response(n)))
+            check(sent.count == before + 1 && sent.last!.cmdId == 3 && sent.last!.encrypted && sent.last!.isRequest && sent.last!.isAsync)
+            check(sent.last!.tlv == Data([tag, UInt8(value.count)] + value))
+            check(flow.handle(flags: 0, payload: resultOK) { _ in nil })
+            check(!flow.hasPendingResult && events.last! == "result:ok")
+        }
+        actionRound(.unlock, random: 7, tag: 1, value: [0, 7])
+        actionRound(.lock, random: 8, tag: 1, value: [1, 8])
+        actionRound(.trunkUnlock, random: 9, tag: 2, value: [0, 9])
+        actionRound(.trunkLock, random: 10, tag: 2, value: [1, 10])
+        actionRound(.search, random: 11, tag: 3, value: [11])
+        // 失败结果值（非 00）→ result:fail，不当作成功。
+        flow.reset()
+        start(.unlock)
+        check(flow.receive(response(12)))
+        check(flow.handle(flags: 0, payload: resultFail) { _ in nil })
+        check(!flow.hasPendingResult && events.last! == "result:fail" && messages.last!.contains("失败"))
+        // 结果等待超时。
+        flow.reset()
+        time = 0
+        start(.lock)
+        check(flow.receive(response(13)))
+        check(flow.hasPendingResult)
+        time = 6
+        flow.expireResult()
+        check(!flow.hasPendingResult && events.last! == "timeout:result" && messages.last!.contains("超时"))
+        start()
+        check(messages.last!.contains("重新连接"))
+        flow.reset()
+        // 加密挑战响应：解密失败→failed；解密成功→进入动作帧。
+        time = 0
+        start()
+        check(flow.handle(flags: IccdFramer.Flags.encrypted, payload: block) { _ in nil })
+        check(!flow.waiting && events.last! == "failed:challenge" && messages.last!.contains("解密失败"))
+        start()
+        check(messages.last!.contains("重新连接"))
         flow.reset()
         start()
-        flow.receive(response(7))
-        check(sent.count == 17 && sent.last!.tlv == Data([1, 3, 1, 1, 7]))
+        check(flow.handle(flags: IccdFramer.Flags.encrypted, payload: block) { _ in response(14) })
+        check(sent.last!.tlv == Data([1, 3, 0, 1, 14]) && sent.last!.isAsync)
+        check(flow.handle(flags: 0, payload: resultOK) { _ in nil })
+        // 带 isRequest 位的帧不由 RKE 消费；非 02/03 帧在等待结果时不被当作结果。
+        flow.reset()
         start()
-        flow.receive(response(3))
-        check(sent.count == 18 && messages.last!.contains("重复"))
+        check(!flow.handle(flags: IccdFramer.Flags.isRequest, payload: response(15)) { _ in nil })
+        check(flow.receive(response(15)))
+        check(!flow.handle(flags: 0, payload: Data([2, 5, 1, 1, 0])) { _ in nil })
+        check(flow.hasPendingResult)
+        check(flow.handle(flags: 0, payload: Data([2, 3])) { _ in nil })
+        check(!flow.hasPendingResult && events.last! == "failed:result")
+        flow.reset()
+        // 发送抛错：挑战失败 / 动作发送失败均要求重连。
         enum Failure: Error { case transport }
         flow.start(.search, authenticationRandom: auth) { _ in throw Failure.transport }
-        check(!flow.waiting && messages.last!.contains("发送失败"))
+        check(!flow.waiting && messages.last!.contains("发送失败") && events.last! == "failed:challenge")
+        flow.reset()
         flow.start(.search, authenticationRandom: auth) { command in
             if command.cmdId == 3 {
                 start()
                 throw Failure.transport
             }
         }
-        flow.receive(response(8))
-        check(!flow.waiting && sent.count == 18 && messages.last!.contains("作废"))
+        check(flow.waiting)
+        check(flow.receive(response(16)))
+        check(!flow.waiting && !flow.hasPendingResult && messages.last!.contains("作废"))
+        check(events.last! == "failed:action" && flow.didUseAction)
         start()
-        flow.receive(response(8))
-        check(sent.count == 19 && messages.last!.contains("重复"))
-        let block = Data(repeating: 0, count: 16)
-        start()
-        check(!flow.handle(flags: IccdFramer.Flags.isRequest, payload: response(9)) { _ in nil })
-        check(flow.handle(flags: IccdFramer.Flags.encrypted, payload: block) { _ in nil })
-        check(!flow.waiting && sent.count == 20 && messages.last!.contains("解密失败"))
-        start()
-        check(flow.handle(flags: IccdFramer.Flags.encrypted, payload: block) { _ in response(9) })
-        check(sent.count == 22 && sent.last!.tlv == Data([1, 3, 1, 1, 9]))
-        start()
+        check(messages.last!.contains("重新连接"))
         flow.reset()
-        flow.receive(response(10))
-        check(sent.count == 23 && !flow.waiting)
+        // 断开时等待结果作废。
+        start(.unlock)
+        check(flow.receive(response(17)))
+        check(flow.hasPendingResult)
+        flow.reset()
+        check(!flow.hasPendingResult && messages.last!.contains("结果作废"))
+
         // 0.65：ICCE 版本咨询响应（02/08）按官方 createObtainPhoneICCECmd：APDU = 000100 + 01 02 01 00
         let ver = IccdCommands.icceVersionResponse()
         check(ver.msgId == 0x02 && ver.cmdId == 0x08 && !ver.encrypted && !ver.isRequest)
@@ -102,7 +187,7 @@ enum RKEChecks {
         check(verFrame.count == 16 && verFrame[0] == 0x5A && verFrame[1] == 0 && verFrame[2] == 0x0B && verFrame[3] == 0 && verFrame[4] == 0)
         let verParsed = IccdFramer.parse(verFrame)
         check(verParsed?.payload == Data([0x02, 0x08, 0x00, 0x01, 0x00, 0x01, 0x02, 0x01, 0x00]))
-        // 0.68：车端状态/认证结果通知回执（03/02）
+        // 0.68：车端状态/认证结果通知回执（3/02）
         let ack2 = IccdCommands.carStatsAck(kind: 2)
         check(ack2.msgId == 3 && ack2.cmdId == 2 && ack2.tlv == Data([0, 1, 0, 2, 1, 0]) && ack2.encrypted && !ack2.isRequest)
         let ack1 = IccdCommands.carStatsAck(kind: 1)

@@ -7,14 +7,14 @@ enum IccdCommands {
         case unlock, lock, trunkUnlock, trunkLock, search
     }
 
-    /// RKE Step 1：向车请求挑战随机数
-    static func rkeChallenge(challengeType: UInt8 = 1) -> (msgId: UInt8, cmdId: UInt8, tlv: Data, encrypted: Bool, isRequest: Bool) {
+    /// RKE Step 1：向车请求挑战随机数（官方 createRkeRndCmd：加密 + isRequest，非异步）
+    static func rkeChallenge(challengeType: UInt8 = 1) -> (msgId: UInt8, cmdId: UInt8, tlv: Data, encrypted: Bool, isRequest: Bool, isAsync: Bool) {
         let tlv = IccdFramer.tlv(tag: 0x01, hex: String(format: "%02x", challengeType))
-        return (0x02, 0x04, tlv, true, true)
+        return (0x02, 0x04, tlv, true, true, false)
     }
 
-    /// RKE Step 2：带挑战随机数执行解锁/上锁/寻车
-    static func rke(action: RKEAction, rnd: Data) -> (msgId: UInt8, cmdId: UInt8, tlv: Data, encrypted: Bool, isRequest: Bool) {
+    /// RKE Step 2：带挑战随机数执行解锁/上锁/寻车（官方 createRemoteVehicleControlCmd：加密 + isRequest + 异步）
+    static func rke(action: RKEAction, rnd: Data) -> (msgId: UInt8, cmdId: UInt8, tlv: Data, encrypted: Bool, isRequest: Bool, isAsync: Bool) {
         let hexRnd = rnd.hexString
         let tag: UInt8
         let value: String
@@ -26,7 +26,7 @@ enum IccdCommands {
         case .search:      tag = 0x03; value = hexRnd
         }
         let tlv = IccdFramer.tlv(tag: tag, hex: value)
-        return (0x02, 0x03, tlv, true, true)
+        return (0x02, 0x03, tlv, true, true, true)
     }
 
     /// 车辆信息查询：0=上次命令状态，1=门锁状态，2=发动机状态，3=车窗状态
@@ -83,6 +83,28 @@ enum IccdCommands {
     /// 0.69：不支持的测距类型响应（官方 createNotSupportCmd）：msgId=02 cmdId=01，APDU=000103，未加密
     static func rangingNotSupportResponse() -> (msgId: UInt8, cmdId: UInt8, tlv: Data, encrypted: Bool, isRequest: Bool) {
         return (0x02, 0x01, Data([0x00, 0x01, 0x03]), false, false)
+    }
+
+    /// RKE 动作的固定英文 token（仅用于摘要事件详情，不含任何内容/随机数）
+    static func rkeToken(_ action: RKEAction) -> String {
+        switch action {
+        case .unlock: return "unlock"
+        case .lock: return "lock"
+        case .trunkUnlock: return "trunkUnlock"
+        case .trunkLock: return "trunkLock"
+        case .search: return "search"
+        }
+    }
+
+    /// RKE 动作的中文名（仅用于界面/日志固定文案）
+    static func rkeLabel(_ action: RKEAction) -> String {
+        switch action {
+        case .unlock: return "解锁"
+        case .lock: return "上锁"
+        case .trunkUnlock: return "后备箱解锁"
+        case .trunkLock: return "后备箱上锁"
+        case .search: return "寻车"
+        }
     }
 
     /// 离线次数查询

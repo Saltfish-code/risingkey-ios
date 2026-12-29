@@ -80,14 +80,14 @@ struct AdvancedView: View {
                                     .disabled(!model.linkUp && !model.connecting)
                             }
                             .secondaryAction()
-                            DisclosureGroup("手动车控实验（未经实车验证）") {
+                            DisclosureGroup("手动车控实验（已禁用，请用引导页受控 RKE 测试）") {
                                 Button("发状态通知") { model.sendAppStatus() }
                                 Button("RKE 挑战") { model.sendRkeChallenge() }
                                 Button("解锁") { model.sendRKE(.unlock) }
                                 Button("上锁") { model.sendRKE(.lock) }
                             }
                             .secondaryAction()
-                            .disabled(!model.canRKE || model.armed || model.probing)
+                            .disabled(true)
                         }
                         .padding(.vertical, Design.compact)
                     }
@@ -390,6 +390,9 @@ final class PresenceModel: ObservableObject {
     @Published private(set) var queryPrepIdentity: String?
     private var didFinishInit = false
     @Published private(set) var authDone = false
+    @Published private(set) var rkeStatus = "未测试"
+    @Published private(set) var rkeBusy = false
+    @Published private(set) var rkeActionUsed = false
     @Published private(set) var linkUp = false
     @Published private(set) var targetFresh = false
     @Published private(set) var everSawTarget = false
@@ -439,7 +442,11 @@ final class PresenceModel: ObservableObject {
                                 hasTarget: targetPeripheral != nil, ended: fieldSnap.ended,
                                 keyReady: currentKeyReady)
     }
-    var canRKE: Bool { linkUp && authDone && !authFailed && !connecting && !fieldSnap.ended }
+    /// 0.71：RKE 仅允许在车端明确返回 03/02 value=00（认证成功）之后测试。
+    var canRKE: Bool {
+        linkUp && authDone && !authFailed && !connecting && !fieldSnap.ended
+            && fieldSnap.carAuthNotify?.hasPrefix("成功") == true
+    }
     var fieldSummaryText: String { field.exportSummary() }
 
     @Published var resumeScan = false {
@@ -1430,16 +1437,63 @@ final class PresenceModel: ObservableObject {
 
     func sendRkeChallenge() {
         guard canRKE, let iccd, let vrnd = handshake?.vrnd else {
-            return append("请先连接并完成蓝牙认证（本地响应已发送且未失败）")
+            return append("需先收到车端认证成功通知（03/02 value=00）后才能测试 RKE")
         }
-        iccd.startRKE(nil, authenticationRandom: vrnd)
+        if iccd.startRKE(nil, authenticationRandom: vrnd) {
+            append("已发起 RKE 挑战（只取随机数，不发送门锁动作）")
+        } else {
+            append("RKE 暂不可发：已有在途请求、本轮已动作或需重新连接")
+        }
     }
 
     func sendRKE(_ action: IccdCommands.RKEAction) {
         guard canRKE, let iccd, let vrnd = handshake?.vrnd else {
-            return append("请先连接并完成蓝牙认证（本地响应已发送且未失败）")
+            return append("需先收到车端认证成功通知（03/02 value=00）后才能测试 RKE")
         }
-        iccd.startRKE(action, authenticationRandom: vrnd)
+        if iccd.startRKE(action, authenticationRandom: vrnd) {
+            append("已发起受控 RKE（\(IccdCommands.rkeLabel(action))）：先挑战后动作，只发一次")
+        } else {
+            append("RKE 暂不可发：已有在途请求、本轮已动作或需重新连接")
+        }
+    }
+
+    /// 0.71：受控 RKE 流程事件 → 本地日志/摘要/界面状态；不包含随机数、密文或结果外的内容。
+    private func handleRKEEvent(_ event: RKEFlow.Event) {
+        switch event {
+        case .started(let action):
+            rkeBusy = true
+            rkeStatus = action == nil ? "已发 RKE 挑战（不动作），等待车端随机数…" : "已发 RKE 挑战，等待车端随机数…"
+            field.noteProtocol("rkeStarted", detail: action.map { "action=\(IccdCommands.rkeToken($0))" } ?? "action=none")
+        case .challengeOk(let action):
+            if let action {
+                rkeStatus = "挑战成功，正在发送\(IccdCommands.rkeLabel(action))…"
+                field.noteProtocol("rkeChallengeOk", detail: "action=\(IccdCommands.rkeToken(action))")
+            } else {
+                rkeBusy = false
+                rkeStatus = "挑战成功（仅挑战，未发送任何门锁动作）"
+                field.noteProtocol("rkeChallengeOk", detail: "action=none")
+            }
+        case .actionSent(let action):
+            rkeBusy = true
+            rkeActionUsed = true
+            rkeStatus = "\(IccdCommands.rkeLabel(action))动作已发送一次，等待车端执行结果…"
+            field.noteProtocol("rkeActionSent", detail: IccdCommands.rkeToken(action))
+        case .result(let ok, let valueHex):
+            rkeBusy = false
+            rkeStatus = ok ? "车端返回执行成功（00）；请以车灯/门锁实际动作为准" : "车端返回失败（value=\(valueHex)）；请以车灯/门锁实际动作为准"
+            field.noteProtocol("rkeResult", detail: ok ? "value=ok" : "value=fail")
+            append(rkeStatus)
+        case .timedOut(let stage):
+            rkeBusy = false
+            rkeStatus = "RKE 超时（stage=\(stage)），已停止；需断开重连后再试"
+            field.noteProtocol("rkeTimeout", detail: "stage=\(stage)")
+            append(rkeStatus)
+        case .failed(let stage):
+            rkeBusy = false
+            rkeStatus = "RKE 失败（stage=\(stage)），已停止；需断开重连后再试"
+            field.noteProtocol("rkeFailed", detail: "stage=\(stage)")
+            append(rkeStatus)
+        }
     }
 
     // MARK: - 后台蓝牙扫描 + Live Activity
@@ -1536,11 +1590,20 @@ final class PresenceModel: ObservableObject {
                     self.linkUp = up
                     if up {
                         self.connecting = false
+                        self.rkeStatus = "未测试"
+                        self.rkeBusy = false
+                        self.rkeActionUsed = false
                         self.field.linkReady()
                     } else {
                         self.connecting = false
                         self.authDone = false
+                        self.rkeBusy = false
+                        self.rkeActionUsed = false
+                        self.rkeStatus = "连接已断开，未测试"
                     }
+                }
+                client.onRKE = { [weak self] event in
+                    self?.handleRKEEvent(event)
                 }
                 client.onFailure = { [weak self] phase, domain, code in
                     self?.handleIccdFailure(phase: phase, domain: domain, code: code)
@@ -1663,6 +1726,16 @@ final class PresenceModel: ObservableObject {
             } catch {
                 append("测距响应发送失败 错误域 本地 错误码 \((error as NSError).code)")
                 field.asyncFailure(domain: "本地", code: (error as NSError).code)
+            }
+            return
+        }
+        // 0.71：02/03 RKE 执行结果（正常由 RKEFlow 在等待结果时消费；此处兜底记录迟到/主动结果，只读不改状态）。
+        if payload.count >= 4, payload[0] == 0x02, payload[1] == 0x03 {
+            let fields = IccdFramer.parseTLV(Data(payload.dropFirst(2)))
+            if let first = fields.first {
+                let ok = first.value == Data([0])
+                append("收到车端 RKE 结果: \(ok ? "成功" : "失败")")
+                field.noteProtocol("rkeResultObserved", detail: ok ? "value=ok" : "value=fail")
             }
             return
         }
@@ -1895,6 +1968,7 @@ struct UnlockGuideView: View {
     @State private var authSuccessAt: Date?
     @State private var quickSummaryCopied = false
     @State private var quickRawCopied = false
+    @State private var rkeConfirm = false
 
     var body: some View {
         ScrollView {
@@ -2039,16 +2113,25 @@ struct UnlockGuideView: View {
                         .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                 }
                 Divider()
-                DisclosureGroup("高级：RKE 车控（本次不要点，保持禁用）") {
+                DisclosureGroup("受控 RKE 单次测试（需车端认证成功；可选）") {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("当前是认证观察流程：即使按钮曾亮起，也不要发送 RKE/门锁命令。解锁测试要单独准备受控版本，并在安全条件下进行。")
+                        Text("只在车已停稳挂 P、你站在车旁安全位置、实体钥匙随身时测试。先等横幅显示「车端认证成功，已回执」。每点一次只发一次命令、不自动重试；每轮连接只允许发送一次门锁动作，要再测请断开重连。结果以车灯/门锁实际动作为准。")
                             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                        HStack {
-                            Button("RKE 挑战") { model.sendRkeChallenge() }
-                            Button("解锁") { model.sendRKE(.unlock) }
-                            Button("上锁") { model.sendRKE(.lock) }
+                        Text("RKE 状态：\(model.rkeStatus)")
+                            .font(.caption).foregroundStyle(model.rkeActionUsed ? Color.orange : Color.gray)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if model.fieldSnap.carAuthNotify?.hasPrefix("成功") != true {
+                            Text("尚未收到车端认证成功通知（03/02 value=00）：按钮保持禁用。")
+                                .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                         }
-                        .disabled(true)
+                        Toggle("我确认现场安全，允许发送一次 RKE 命令", isOn: $rkeConfirm)
+                            .font(.caption)
+                        HStack {
+                            Button("仅 RKE 挑战（不动作）") { model.sendRkeChallenge() }
+                            Button("解锁一次") { model.sendRKE(.unlock) }
+                            Button("上锁一次") { model.sendRKE(.lock) }
+                        }
+                        .disabled(!rkeConfirm || !model.canRKE || model.rkeBusy || model.rkeActionUsed)
                     }
                     .padding(.top, 4)
                 }
