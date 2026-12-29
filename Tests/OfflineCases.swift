@@ -1615,6 +1615,127 @@ do {
     expect(sum2.contains("本地响应已发 否") && sum2.contains("失败来源 写入失败"), "E17B", "异步失败单列且不保留已发")
 }
 
+// E16C 订阅结果未返回：请求后未收到结果 / 先收数据再收到订阅结果 / 两者都无结果；重启不误判且保留首因。
+do {
+    // 场景1：其他来源先订阅成功，FFE1 仅请求未返回结果即 CB/7。
+    let fs = MemoryFieldFileSystem()
+    let store = FieldReportStore(directory: "/offline/e16c1", fs: fs)
+    var clock: Int64 = 0
+    let s = FieldSession(info: info, store: store, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
+    clock = 10; s.startRound(keyMaterialReady: true)
+    let token = s.currentRoundId ?? ""
+    clock = 20; s.markTargetSeen()
+    clock = 30; expect(s.requestConnect(), "E16C", "连接请求应受理")
+    clock = 40; s.linkReady()
+    s.noteNotify(.subscribeRequested(source: "FFE1"), roundToken: token)
+    s.noteNotify(.subscribeRequested(source: "其他来源"), roundToken: token)
+    s.noteNotify(.subscribeOK(source: "其他来源"), roundToken: token)
+    clock = 50; s.iccdFailure(phase: "断开", domain: "CB", code: 7)
+    let sum1 = s.exportSummary()
+    expect(sum1.contains("通知诊断 FFE1: 请求订阅后未收到结果 · 订阅请求未返回 · 回调 0 次(1字节 0/其他长度 0)"), "E16C", "FFE1 请求后无结果状态不符：\(sum1)")
+    expect(sum1.contains("通知诊断 其他来源: 订阅后未收到 · 订阅成功 · 回调 0 次"), "E16C", "其他来源先成功应为订阅后未收到")
+    expect(!sum1.contains("通知诊断 FFE1: 未订阅") && sum1.contains("错误域 CB") && sum1.contains("码 7"), "E16C", "请求后无结果不得误判未订阅且保留首因")
+    let r1 = FieldSession(info: info, store: store, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
+    let lr1 = r1.recoverOnLaunch()
+    if case .loaded = lr1 {} else { expect(false, "E16C", "重启应读取报告") }
+    for text in [r1.exportSummary(), r1.latestStoredSummary()] {
+        expect(text.contains("通知诊断 FFE1: 请求订阅后未收到结果 · 订阅请求未返回 · 回调 0 次") && text.contains("通知诊断 其他来源: 订阅后未收到 · 订阅成功") && text.contains("错误域 CB") && text.contains("码 7"), "E16C", "重启后两份摘要不得误判且保留首因")
+    }
+    // 场景2：先收到数据（1 字节）再收到订阅成功结果，接收计数独立。
+    let fs2 = MemoryFieldFileSystem()
+    let store2 = FieldReportStore(directory: "/offline/e16c2", fs: fs2)
+    clock = 110; let s2 = FieldSession(info: info, store: store2, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
+    s2.startRound(keyMaterialReady: true)
+    let t2 = s2.currentRoundId ?? ""
+    clock = 120; s2.markTargetSeen()
+    clock = 130; expect(s2.requestConnect(), "E16C", "连接请求应受理")
+    clock = 140; s2.linkReady()
+    clock = 145; s2.noteNotify(.subscribeRequested(source: "FFE1"), roundToken: t2)
+    clock = 150; s2.noteNotify(.received(source: "FFE1", length: 1, parse: .failed), roundToken: t2)
+    let beforeResult = s2.exportSummary()
+    expect(beforeResult.contains("通知诊断 FFE1: 收到但含义未知 · 订阅请求未返回 · 回调 1 次(1字节 1/其他长度 0)"), "E16C", "先收数据时应显示收到但含义未知/请求未返回：\(beforeResult)")
+    expect(!beforeResult.contains("通知诊断 FFE1: 未订阅"), "E16C", "先收数据不得显示未订阅")
+    clock = 160; s2.noteNotify(.subscribeOK(source: "FFE1"), roundToken: t2)
+    let afterResult = s2.exportSummary()
+    expect(afterResult.contains("通知诊断 FFE1: 收到但含义未知 · 订阅成功 · 回调 1 次(1字节 1/其他长度 0)"), "E16C", "收到订阅结果后计数保持独立：\(afterResult)")
+    clock = 170; s2.iccdFailure(phase: "断开", domain: "CB", code: 7)
+    let r2 = FieldSession(info: info, store: store2, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
+    let lr2 = r2.recoverOnLaunch()
+    if case .loaded = lr2 {} else { expect(false, "E16C", "重启应读取报告") }
+    expect(r2.exportSummary().contains("通知诊断 FFE1: 收到但含义未知 · 订阅成功 · 回调 1 次(1字节 1/其他长度 0)"), "E16C", "重启后先数据后结果状态保持")
+    // 场景3：两个来源都只发请求、都无结果即 CB/7。
+    let fs3 = MemoryFieldFileSystem()
+    let store3 = FieldReportStore(directory: "/offline/e16c3", fs: fs3)
+    clock = 210; let s3 = FieldSession(info: info, store: store3, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
+    s3.startRound(keyMaterialReady: true)
+    let t3 = s3.currentRoundId ?? ""
+    clock = 220; s3.markTargetSeen()
+    clock = 230; expect(s3.requestConnect(), "E16C", "连接请求应受理")
+    clock = 240; s3.linkReady()
+    s3.noteNotify(.subscribeRequested(source: "FFE1"), roundToken: t3)
+    s3.noteNotify(.subscribeRequested(source: "其他来源"), roundToken: t3)
+    clock = 250; s3.iccdFailure(phase: "断开", domain: "CB", code: 7)
+    let sum3 = s3.exportSummary()
+    expect(sum3.contains("通知诊断 FFE1: 请求订阅后未收到结果 · 订阅请求未返回 · 回调 0 次") && sum3.contains("通知诊断 其他来源: 请求订阅后未收到结果 · 订阅请求未返回 · 回调 0 次"), "E16C", "两来源都无结果应都显示请求后未收到结果：\(sum3)")
+    let r3 = FieldSession(info: info, store: store3, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
+    let lr3 = r3.recoverOnLaunch()
+    if case .loaded = lr3 {} else { expect(false, "E16C", "重启应读取报告") }
+    for text in [r3.exportSummary(), r3.latestStoredSummary()] {
+        expect(text.contains("通知诊断 FFE1: 请求订阅后未收到结果") && text.contains("通知诊断 其他来源: 请求订阅后未收到结果") && text.contains("错误域 CB") && text.contains("码 7"), "E16C", "两来源无结果重启后不误判且保留首因")
+    }
+}
+
+// E16D 临时日志正式格式化入口 + 旧报告缺字段兼容：只含来源/长度类别/解析类别，不输出原始字节或具体长度。
+do {
+    let l1 = FieldSession.notifyLogLine(source: "FFE1", length: 1, parse: .failed)
+    expect(l1 == "FFE1 帧校验失败或格式不符，忽略（1 字节）", "E16D", "1 字节通知日志不符：\(l1)")
+    let l2 = FieldSession.notifyLogLine(source: "其他来源", length: 15, parse: .buffered)
+    expect(l2 == "其他来源 分片已缓存，等待后续分片（其他长度）", "E16D", "分片缓存日志不符：\(l2)")
+    let l3 = FieldSession.notifyLogLine(source: "其他来源", length: 15, parse: .complete)
+    expect(l3 == "其他来源 收到完整帧（其他长度）", "E16D", "完整帧日志不符：\(l3)")
+    expect(!l1.contains("41") && !l2.contains("15") && !l3.contains("15"), "E16D", "临时日志不得含原始字节或具体长度")
+    let l4 = FieldSession.notifyLogLine(source: "SECRET-TOKEN", length: 7, parse: .failed)
+    expect(!l4.contains("SECRET") && l4.contains("其他来源"), "E16D", "日志来源必须固定类别")
+    // 旧报告缺 notifyDiag/subscribeRequested 字段仍可解码并按未知处理。
+    let fs = MemoryFieldFileSystem()
+    let store = FieldReportStore(directory: "/offline/e16d", fs: fs)
+    var clock: Int64 = 0
+    let s = FieldSession(info: info, store: store, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
+    clock = 10; s.startRound(keyMaterialReady: true)
+    let token = s.currentRoundId ?? ""
+    clock = 20; s.markTargetSeen()
+    clock = 30; expect(s.requestConnect(), "E16D", "连接请求应受理")
+    clock = 40; s.linkReady()
+    s.noteNotify(.subscribeRequested(source: "FFE1"), roundToken: token)
+    s.noteNotify(.subscribeOK(source: "FFE1"), roundToken: token)
+    clock = 50; s.noteNotify(.received(source: "FFE1", length: 1, parse: .failed), roundToken: token)
+    clock = 60; s.iccdFailure(phase: "断开", domain: "CB", code: 7)
+    for (path, data) in fs.files {
+        if var obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+           var diag = obj["notifyDiag"] as? [[String: Any]] {
+            for i in diag.indices { diag[i].removeValue(forKey: "subscribeRequested") }
+            obj["notifyDiag"] = diag
+            if let nd = try? JSONSerialization.data(withJSONObject: obj) { fs.files[path] = nd }
+        }
+    }
+    let recovered = FieldSession(info: info, store: store, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
+    let lr = recovered.recoverOnLaunch()
+    if case .loaded = lr {} else { expect(false, "E16D", "缺 subscribeRequested 的报告应可读") }
+    let sum = recovered.exportSummary()
+    expect(sum.contains("通知诊断 FFE1: 收到但含义未知 · 订阅成功 · 回调 1 次(1字节 1/其他长度 0)") && sum.contains("通知诊断 其他来源: 未订阅"), "E16D", "缺可选字段时已订阅/未订阅状态仍正确")
+    for (path, data) in fs.files {
+        if var obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            obj.removeValue(forKey: "notifyDiag")
+            if let nd = try? JSONSerialization.data(withJSONObject: obj) { fs.files[path] = nd }
+        }
+    }
+    let older = FieldSession(info: info, store: store, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
+    let lr2 = older.recoverOnLaunch()
+    if case .loaded = lr2 {} else { expect(false, "E16D", "缺 notifyDiag 的旧报告应可读") }
+    let oldSum = older.exportSummary()
+    expect(!oldSum.contains("恢复受限") && !oldSum.contains("通知诊断") && oldSum.contains("错误域 CB") && oldSum.contains("码 7"), "E16D", "旧报告缺 notifyDiag 应按未知处理且保留首因")
+}
+
 let eventTotal = vectors.cases.reduce(0) { $0 + $1.events.count }
 print("------------------------------------------------------------")
 print("OFFLINE CASES: \(passCount)/\(vectors.cases.count) cases passed, \(eventTotal) events, \(failures.count) failures")

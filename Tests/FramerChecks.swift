@@ -102,4 +102,9 @@ check(pieces[0][3] == 0x01 && pieces[1][3] == 0x02 && pieces[2][3] == 0x03, "fra
 check(IccdFramer.parse(pieces[0]) == nil && IccdFramer.parse(pieces[1]) == nil, "big fragments buffered")
 check(IccdFramer.parse(pieces[2])?.payload == big, "big payload reassembled")
 
+// 7. E16：短于 5 字节的原始数据不得当作帧头输出（1 字节不原样打印）
+check(IccdFramer.headerHex(Data([0xAB])) == "", "short 1-byte data has no header hex")
+check(IccdFramer.headerHex(Data([1, 2, 3, 4])) == "", "short 4-byte data has no header hex")
+check(IccdFramer.headerHex(Data([1, 2, 3, 4, 5, 6, 7])) == "0102030405", "5-byte header only for 7-byte frame")
+
 print("Framer checks passed: \(checks)")

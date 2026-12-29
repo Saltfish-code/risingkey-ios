@@ -1581,7 +1581,10 @@ final class PresenceModel: ObservableObject {
     }
 
     private func handleIccdFrame(flags: UInt8, seq: UInt8, payload: Data) {
-        append("收到 ICCE 帧 flags=0x\(String(flags, radix: 16)) seq=\(seq) 字节数=\(payload.count)")
+        // E16：完整帧临时日志不记 flags/seq/帧头/原始字节，仅记解析类别。
+        _ = flags
+        _ = seq
+        append("收到 ICCE 完整帧")
         guard running, linkUp, !authFailed, !fieldSnap.ended,
               payload.count >= 2, payload[0] == 0x01, payload[1] == 0x01,
               let handshake else { return }
@@ -1839,6 +1842,8 @@ struct UnlockGuideView: View {
                         Button(model.connecting ? "取消连接" : "断开连接") { model.disconnect() }
                     }
                 }
+                Text("「取消连接 / 断开连接」只结束本次连接尝试并重置尝试计数，不代表本轮结束；要结束本轮并保存摘要，请点页面顶部「停止扫描并保存」。")
+                    .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if !model.currentKeyReady {
                     Text("本机钥匙尚未就绪：请先等第 1 步完成，或回前台自动准备；单纯浏览广播仍可用，连接请求不会被受理。")
                         .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)

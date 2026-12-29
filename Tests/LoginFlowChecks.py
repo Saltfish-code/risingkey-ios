@@ -515,16 +515,24 @@ class LoginFlowChecks(unittest.TestCase):
                       ".receiveFailed(source: source, domain: ns.domain, code: ns.code)"):
             self.assertIn(token, ble)
         self.assertNotIn("headerHex(data)", ble)
-        self.assertIn('onLog("分片已缓存，等待后续分片 (\\(data.count) 字节)")', ble)
-        self.assertIn('onLog("帧校验失败或格式不符，忽略 \\(data.count) 字节")', ble)
+        self.assertIn("onNotifyDiag?(.subscribeRequested(source: notifySource(c)), notifyRoundToken)", ble)
+        self.assertIn("onLog(FieldSession.notifyLogLine(source: source, length: data.count, parse: outcome))", ble)
+        self.assertIn("onLog(FieldSession.notifyLogLine(source: source, length: data.count, parse: .complete))", ble)
+        self.assertNotIn('onLog("分片已缓存', ble)
+        self.assertNotIn('onLog("帧校验失败', ble)
         self.assertIn('guard raw.count >= 5 else { return "" }', framer)
         for token in ("enum NotifyParseOutcome", "struct NotifySourceDiag", "var notifyDiag: [NotifySourceDiag]?",
                       "func noteNotify(_ event: NotifyDiagEvent, roundToken: String? = nil)",
                       "var currentRoundId: String?", "通知诊断 \\(d.source): \\(status)", "收到但含义未知",
-                      "订阅后未收到", "未订阅", "接收错误"):
+                      "订阅后未收到", "未订阅", "接收错误", "请求订阅后未收到结果", "请求未返回",
+                      "static func notifyLogLine(source: String, length: Int, parse: NotifyParseOutcome) -> String",
+                      "subscribeRequested", "firstParsed", "firstBuffered", "firstFailed"):
             self.assertIn(token, session)
         self.assertIn("client.onNotifyDiag = { [weak self] event, token in self?.field.noteNotify(event, roundToken: token) }", SOURCE)
         self.assertIn("client.notifyRoundToken = field.currentRoundId", SOURCE)
+        self.assertIn('append("收到 ICCE 完整帧")', SOURCE)
+        self.assertNotIn("收到 ICCE 帧 flags=", SOURCE)
+        self.assertIn("「取消连接 / 断开连接」只结束本次连接尝试并重置尝试计数", SOURCE)
         # E17 userStop keeps historical localResponseSent; live snapshot still terminal-zeroed; asyncFailure still revokes.
         ustart = session.index("func userStop()")
         uend = session.index("func cancelRound()", ustart)

@@ -308,6 +308,8 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
             if !notifyChars.contains(where: { $0 === c }) {
                 notifyChars.append(c)
                 onLog("订阅通知 \(c.uuid.uuidString)")
+                // E16C：订阅请求发出即记诊断（请求后未等到结果就断开也能看到“请求后未收到结果”）。
+                onNotifyDiag?(.subscribeRequested(source: notifySource(c)), notifyRoundToken)
                 peripheral.setNotifyValue(true, for: c)
             }
         }
@@ -363,15 +365,12 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         guard let parsed = IccdFramer.parse(data) else {
             let outcome: NotifyParseOutcome = IccdFramer.lastParseBuffered ? .buffered : .failed
             onNotifyDiag?(.received(source: source, length: data.count, parse: outcome), notifyRoundToken)
-            // E16：临时日志只写长度与解析类别，不输出原始内容或短数据字节（含 1 字节通知）。
-            if outcome == .buffered {
-                onLog("分片已缓存，等待后续分片 (\(data.count) 字节)")
-            } else {
-                onLog("帧校验失败或格式不符，忽略 \(data.count) 字节")
-            }
+            // E16：临时日志统一经正式格式化入口，只含来源类别/长度类别/解析类别，不输出原始字节、帧头或内容。
+            onLog(FieldSession.notifyLogLine(source: source, length: data.count, parse: outcome))
             return
         }
         onNotifyDiag?(.received(source: source, length: data.count, parse: .complete), notifyRoundToken)
+        onLog(FieldSession.notifyLogLine(source: source, length: data.count, parse: .complete))
         deliver(parsed.flags, parsed.seq, parsed.payload)
     }
 }

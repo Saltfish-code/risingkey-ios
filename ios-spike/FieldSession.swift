@@ -113,6 +113,7 @@ enum NotifyParseOutcome: String, Codable {
 }
 
 enum NotifyDiagEvent {
+    case subscribeRequested(source: String)
     case subscribeOK(source: String)
     case subscribeFailed(source: String, domain: String?, code: Int?)
     case received(source: String, length: Int, parse: NotifyParseOutcome)
@@ -121,6 +122,8 @@ enum NotifyDiagEvent {
 
 struct NotifySourceDiag: Codable, Equatable {
     var source: String
+    /// E16C：是否观察到订阅请求（可选，旧报告缺字段按未观察到请求处理）。
+    var subscribeRequested: Bool?
     var subscribeAttempted: Bool = false
     var subscribed: Bool = false
     var subscribeError: String?
@@ -802,7 +805,7 @@ final class FieldSession {
         if let roundToken, roundToken != r.roundId { return }
         let source: String
         switch event {
-        case .subscribeOK(let s), .subscribeFailed(let s, _, _), .received(let s, _, _), .receiveFailed(let s, _, _):
+        case .subscribeRequested(let s), .subscribeOK(let s), .subscribeFailed(let s, _, _), .received(let s, _, _), .receiveFailed(let s, _, _):
             source = s
         }
         guard source == "FFE1" || source == "其他来源" else { return }
@@ -812,11 +815,17 @@ final class FieldSession {
         let t = elapsed()
         var persistNeeded = true
         switch event {
+        case .subscribeRequested:
+            let firstRequest = d.subscribeRequested != true
+            d.subscribeRequested = true
+            persistNeeded = firstRequest
         case .subscribeOK:
+            d.subscribeRequested = true
             d.subscribeAttempted = true
             d.subscribed = true
             d.subscribeError = nil
         case .subscribeFailed(_, let domain, let code):
+            d.subscribeRequested = true
             d.subscribeAttempted = true
             d.subscribed = false
             d.subscribeError = FieldSession.notifyErrorLabel(domain, code)
@@ -824,6 +833,10 @@ final class FieldSession {
             let isFirst = d.count == 0
             let firstOne = length == 1 && d.oneByte == 0
             let firstOther = length != 1 && d.otherLen == 0
+            // 每个首次解析类别额外落盘一次（有界），避免连续缓存/完整后异常退出只留首次缓存。
+            let firstParsed = parse == .complete && d.parsedFrames == 0
+            let firstBuffered = parse == .buffered && d.bufferedFragments == 0
+            let firstFailed = parse == .failed && d.unparsedCallbacks == 0
             d.count = min(9999, d.count + 1)
             if length == 1 { d.oneByte = min(9999, d.oneByte + 1) } else { d.otherLen = min(9999, d.otherLen + 1) }
             switch parse {
@@ -833,8 +846,8 @@ final class FieldSession {
             }
             if d.firstMs == nil { d.firstMs = t }
             d.lastMs = t
-            // 限量聚合：仅首次收到、首个某长度类别时落盘；其余回调只在内存聚合，避免每包写盘。
-            persistNeeded = isFirst || firstOne || firstOther
+            // 限量聚合：仅首次收到、首个某长度类别、首次某解析类别时落盘；其余回调只在内存聚合，避免每包写盘。
+            persistNeeded = isFirst || firstOne || firstOther || firstParsed || firstBuffered || firstFailed
         case .receiveFailed(_, let domain, let code):
             let label = FieldSession.notifyErrorLabel(domain, code)
             let firstError = d.errorCount == 0
@@ -851,6 +864,21 @@ final class FieldSession {
 
     static func notifyErrorLabel(_ domain: String?, _ code: Int?) -> String {
         "\(FieldPrivacy.domain(domain))/\(FieldPrivacy.codeText(code))"
+    }
+
+    /// E16：通知临时日志的正式格式化入口（只含固定来源类别、长度类别与解析类别；不输出字节、帧头、flags/seq 或内容）。
+    static func notifyLengthLabel(_ length: Int) -> String {
+        length == 1 ? "1 字节" : "其他长度"
+    }
+
+    static func notifyLogLine(source: String, length: Int, parse: NotifyParseOutcome) -> String {
+        let src = (source == "FFE1" || source == "其他来源") ? source : "其他来源"
+        let len = notifyLengthLabel(length)
+        switch parse {
+        case .buffered: return "\(src) 分片已缓存，等待后续分片（\(len)）"
+        case .complete: return "\(src) 收到完整帧（\(len)）"
+        case .failed: return "\(src) 帧校验失败或格式不符，忽略（\(len)）"
+        }
     }
 
     func noteOfficialUnknown() {
@@ -1116,15 +1144,25 @@ final class FieldSession {
         lines.append("钥匙准备: 连接时 \(r.keyReadyAtConnect.map { $0 ? "已载入" : "未就绪" } ?? "未尝试") · 当前内存 \(r.keyMaterialReady ? "已载入" : "未载入")")
         if let diag = r.notifyDiag {
             for d in diag {
+                let requested = d.subscribeRequested == true
                 let status: String
                 if let e = d.subscribeError {
                     status = "订阅失败(\(e))"
                 } else if d.subscribed {
                     status = d.count == 0 ? "订阅后未收到" : "收到但含义未知"
+                } else if d.subscribeAttempted {
+                    status = "订阅结果未确认"
+                } else if requested {
+                    status = d.count == 0 ? "请求订阅后未收到结果" : "收到但含义未知"
+                } else if d.count > 0 {
+                    status = "收到但含义未知"
                 } else {
-                    status = d.subscribeAttempted ? "订阅结果未确认" : "未订阅"
+                    status = "未订阅"
                 }
-                let sub = d.subscribed ? "成功" : (d.subscribeError != nil ? "失败" : (d.subscribeAttempted ? "未确认" : "无"))
+                let sub = d.subscribed ? "成功"
+                    : (d.subscribeError != nil ? "失败"
+                    : (d.subscribeAttempted ? "未确认"
+                    : (requested ? "请求未返回" : (d.count > 0 ? "未知" : "无"))))
                 let first = d.firstMs.map { "\($0)ms" } ?? "无"
                 let last = d.lastMs.map { "\($0)ms" } ?? "无"
                 let err = d.lastError.map { " 最近 \($0)" } ?? ""
