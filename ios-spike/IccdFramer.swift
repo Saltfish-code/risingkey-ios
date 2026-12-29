@@ -115,13 +115,11 @@ enum IccdFramer {
         let bit1 = (flags & Flags.more) != 0
 
         if !bit0 && !bit1 {
-            // 单帧：载荷区从 5 开始。
+            // 单帧：载荷区从 5 开始。必须返回从 0 开始的新 Data（Data 切片会保留原下标，
+            // 上层 handleIccdFrame 直接访问 payload[0]/payload[1] 会越界崩溃）。
             reset()
-            if encrypted {
-                return (flags, seq, raw[5..<end])
-            }
             guard raw.count >= 9 else { return nil }
-            return (flags, seq, raw[5..<end])
+            return (flags, seq, Data(raw[5..<end]))
         }
 
         // 分片只在未加密路径支持（认证握手阶段）。
@@ -132,7 +130,7 @@ enum IccdFramer {
             guard raw.count >= 9 else { return nil }
             fragMsgId = raw[5]
             fragCmdId = raw[6]
-            fragPayload = Data(raw[7..<end])
+            fragPayload = Data(raw[7..<end])   // 重新基于 0 的 Data
             fragActive = true
             lastParseBuffered = true
             return nil
@@ -140,13 +138,13 @@ enum IccdFramer {
         if !bit0 && bit1 {
             // 中间片：正文从 5 开始。
             guard fragActive else { return nil }
-            fragPayload.append(raw[5..<end])
+            fragPayload.append(Data(raw[5..<end]))
             lastParseBuffered = true
             return nil
         }
-        // 末片：正文从 5 开始，拼接后输出完整帧。
+        // 末片：正文从 5 开始，拼接后输出完整帧（新 Data，下标从 0 开始）。
         guard fragActive else { return nil }
-        fragPayload.append(raw[5..<end])
+        fragPayload.append(Data(raw[5..<end]))
         let payload = Data([fragMsgId, fragCmdId]) + fragPayload
         reset()
         return (flags, seq, payload)

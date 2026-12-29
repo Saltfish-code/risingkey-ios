@@ -32,6 +32,9 @@ let crcCalc = IccdFramer.crc16CCITTFalse(f[0..<10])
 check(f[10] == UInt8(crcCalc >> 8) && f[11] == UInt8(crcCalc & 0xFF), "single crc position")
 let parsedSingle = IccdFramer.parse(f)
 check(parsedSingle?.payload == singlePayload && parsedSingle?.flags == 0 && parsedSingle?.seq == 0, "parse single")
+// 0.61 修复：单帧 payload 必须是下标从 0 开始的新 Data，上层才能安全访问 payload[0]/[1]。
+check(parsedSingle?.payload.startIndex == 0, "single payload zero-based")
+check(parsedSingle?.payload.first == 0x01 && parsedSingle?.payload.dropFirst().first == 0x01, "single payload prefix 01 01")
 
 // 加密单帧：载荷区为密文（flag bit3=1），parse 原样返回密文交给上层解密。
 let cipher = Data(repeating: 0xAB, count: 16)
@@ -40,6 +43,7 @@ let encFrames = IccdFramer.frames(msgId: 2, cmdId: 4, payload: cipher,
 check(encFrames.count == 1 && encFrames[0][3] == 0x18, "encrypted frame flags")
 let parsedEnc = IccdFramer.parse(encFrames[0])
 check(parsedEnc?.payload == cipher && parsedEnc?.flags == 0x18, "parse encrypted single")
+check(parsedEnc?.payload.startIndex == 0, "encrypted payload zero-based")
 
 // 3. 合成车端 GetProcessDataRequest：三片 × 15 字节（与现场 21:52:01/02/03 的 15 字节通知同尺寸）
 //    外层 [01][14] + APDU(20) = 22 字节；加 [msgId,cmdId] 共 24 字节，切成 8+8+8。
@@ -71,6 +75,7 @@ check(IccdFramer.parse(frag0) == nil && IccdFramer.lastParseBuffered, "first fra
 check(IccdFramer.parse(frag1) == nil && IccdFramer.lastParseBuffered, "middle fragment buffered")
 let reassembled = IccdFramer.parse(frag2)
 check(reassembled?.payload == region, "third fragment reassembles full region")
+check(reassembled?.payload.startIndex == 0, "reassembled payload zero-based")
 check(reassembled?.flags == 0x13 && reassembled?.seq == 2, "reassembled flags seq")
 check(!IccdFramer.lastParseBuffered, "buffered flag cleared after complete")
 
