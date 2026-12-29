@@ -660,6 +660,10 @@ class LoginFlowChecks(unittest.TestCase):
         self.assertIn("guard inner.count <= 255 else { throw IccdError.noSessionKey }", hs)
         self.assertIn("guard tail.count <= 255 else { throw IccdError.noSessionKey }", hs)
         self.assertIn("let payload = try Self.buildGetProcessDataResponse(keyId: keyId, prnd: prnd, krHex: krHex, s1: s1)", hs)
+        # 0.67: official getK2 AESUtils(data, iv=zero16, key=ks)
+        self.assertIn("let zeroIV = Data(repeating: 0, count: 16)", hs)
+        self.assertIn("CryptoUtils.aesCBCCryptICCE(vrnd + prnd, key: ks, iv: zeroIV, encrypt: true)", hs)
+        self.assertNotIn("CryptoUtils.aesCBCCryptICCE(vrnd + prnd, key: zeroKey, iv: ks, encrypt: true)", hs)
 
     def test_review_raw_diag(self):
         base = Path(__file__).resolve().parents[1]

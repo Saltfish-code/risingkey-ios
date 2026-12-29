@@ -113,11 +113,14 @@ final class IccdHandshake {
         return Data(bytes)
     }
 
-    /// k2 = AES(zeroKey16, iv=ks, vrnd||prnd with 80/00 padding) 的最后 16 字节
+    /// k2 = AES-128-CBC/NoPadding+80 填充(key=ks, iv=全零 16 字节, data=vrnd||prnd) 的最后 16 字节。
+    /// 官方 DigitalKeySDK.getK2 调用 AESUtils.aes128_cbc_encrypt(vrnd||prnd, new byte[16], ks)；
+    /// AESUtils 的方法签名参数顺序为 (data, iv, key)，所以 key=ks、iv=zero16（0.66 之前 key/iv 写反，
+    /// 导致 step1 回包 s1 错、车端不继续发 Step2）。0.67 修正。
     static func deriveK2(ksHex: String, vrnd: Data, prnd: Data) throws -> Data {
         guard let ks = Data(hexStr: ksHex), ks.count == 16 else { throw IccdError.noSessionKey }
-        let zeroKey = Data(repeating: 0, count: 16)
-        let enc = try CryptoUtils.aesCBCCryptICCE(vrnd + prnd, key: zeroKey, iv: ks, encrypt: true)
+        let zeroIV = Data(repeating: 0, count: 16)
+        let enc = try CryptoUtils.aesCBCCryptICCE(vrnd + prnd, key: ks, iv: zeroIV, encrypt: true)
         return Data(enc.suffix(16))
     }
 
