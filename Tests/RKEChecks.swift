@@ -93,6 +93,15 @@ enum RKEChecks {
         flow.reset()
         flow.receive(response(10))
         check(sent.count == 23 && !flow.waiting)
+        // 0.65：ICCE 版本咨询响应（02/08）按官方 createObtainPhoneICCECmd：APDU = 000100 + 01 02 01 00
+        let ver = IccdCommands.icceVersionResponse()
+        check(ver.msgId == 0x02 && ver.cmdId == 0x08 && !ver.encrypted && !ver.isRequest)
+        check(Array(ver.tlv) == [0x00, 0x01, 0x00, 0x01, 0x02, 0x01, 0x00])
+        let verFrame = IccdFramer.frames(msgId: ver.msgId, cmdId: ver.cmdId, payload: Data([ver.msgId, ver.cmdId]) + ver.tlv,
+                                         encrypted: ver.encrypted, isRequest: ver.isRequest, isAsync: false)[0]
+        check(verFrame.count == 16 && verFrame[0] == 0x5A && verFrame[1] == 0 && verFrame[2] == 0x0B && verFrame[3] == 0 && verFrame[4] == 0)
+        let verParsed = IccdFramer.parse(verFrame)
+        check(verParsed?.payload == Data([0x02, 0x08, 0x00, 0x01, 0x00, 0x01, 0x02, 0x01, 0x00]))
         print("RKE checks passed: \(count)")
     }
 }
