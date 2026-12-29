@@ -146,17 +146,32 @@ enum RKEChecks {
         check(flow.handle(flags: IccdFramer.Flags.encrypted, payload: block) { _ in response(14) })
         check(sent.last!.tlv == Data([1, 3, 0, 1, 14]) && sent.last!.isAsync)
         check(flow.handle(flags: 0, payload: resultOK) { _ in nil })
-        // 0.77：实车 02/04 响应 flags=0x18（带 isRequest 位）也必须由 RKE 消费；非 02/03 帧在等待结果时不被当作结果。
-        flow.reset()
-        start(.lock)
+        // 0.77：实车 02/04 响应 flags=0x18（带 isRequest 位）也必须由 RKE 消费；生产用无 tag/len 约束的 RKEFlow。
+        // 非 02/03 帧在等待结果时不被当作结果。
+        var realMessages = [String]()
+        var realSent = [RKEFlow.Command]()
+        var realEvents = [String]()
+        let realFlow = RKEFlow(now: { time }, onEvent: { event in
+            switch event {
+            case .started(let action): realEvents.append("started:\(action.map { IccdCommands.rkeToken($0) } ?? "none")")
+            case .challengeOk(let action): realEvents.append("challengeOk:\(action.map { IccdCommands.rkeToken($0) } ?? "none")")
+            case .actionSent(let action): realEvents.append("actionSent:\(IccdCommands.rkeToken(action))")
+            case .result(let ok, _): realEvents.append(ok ? "result:ok" : "result:fail")
+            case .timedOut(let stage): realEvents.append("timeout:\(stage)")
+            case .failed(let stage): realEvents.append("failed:\(stage)")
+            }
+        }) { realMessages.append($0) }
         let realChallenge = Data([2, 4, 0, 1, 0, 1, 4, 0x95, 0xE3, 0x28, 0x83])
-        check(flow.handle(flags: IccdFramer.Flags.encrypted | IccdFramer.Flags.isRequest, payload: block) { _ in realChallenge })
-        check(sent.last!.cmdId == 3 && sent.last!.tlv == Data([1, 5, 1, 0x95, 0xE3, 0x28, 0x83]))
-        check(!flow.handle(flags: 0, payload: Data([2, 5, 1, 1, 0])) { _ in nil })
-        check(flow.hasPendingResult)
-        check(flow.handle(flags: 0, payload: Data([2, 3])) { _ in nil })
-        check(!flow.hasPendingResult && events.last! == "failed:result")
-        flow.reset()
+        realFlow.start(.lock, authenticationRandom: Data([9, 9])) { realSent.append($0) }
+        check(realFlow.waiting && realSent.count == 1)
+        let realBlock = Data(repeating: 0, count: 16)
+        check(realFlow.handle(flags: IccdFramer.Flags.encrypted | IccdFramer.Flags.isRequest, payload: realBlock) { _ in realChallenge })
+        check(realSent.count == 2 && realSent.last!.cmdId == 3 && realSent.last!.tlv == Data([1, 5, 1, 0x95, 0xE3, 0x28, 0x83]))
+        check(realEvents.last! == "actionSent:lock" && realFlow.hasPendingResult)
+        check(!realFlow.handle(flags: 0, payload: Data([2, 5, 1, 1, 0])) { _ in nil })
+        check(realFlow.hasPendingResult)
+        check(realFlow.handle(flags: 0, payload: Data([2, 3])) { _ in nil })
+        check(!realFlow.hasPendingResult && realEvents.last! == "failed:result")
         // 发送抛错：挑战失败 / 动作发送失败均要求重连。
         enum Failure: Error { case transport }
         flow.start(.search, authenticationRandom: auth) { _ in throw Failure.transport }
