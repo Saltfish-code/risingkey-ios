@@ -392,6 +392,18 @@ final class FieldSession {
 
     @discardableResult
     func requestConnect(keyReady: Bool = true) -> Bool {
+        beginConnectAttempt(keyReady: keyReady, requireFreshTarget: true)
+    }
+
+    /// 0.88：常驻无感按已记住的车辆外设 UUID 发起挂起连接时，允许广播不新鲜（锁屏后广播扫描停止）。
+    /// 仍校验轮次、钥匙、冲突与逻辑尝试；只有实际受理才消耗本次逻辑尝试/连接请求计数。
+    @discardableResult
+    func requestPassiveConnect(keyReady: Bool = true) -> Bool {
+        beginConnectAttempt(keyReady: keyReady, requireFreshTarget: false)
+    }
+
+    @discardableResult
+    private func beginConnectAttempt(keyReady: Bool, requireFreshTarget: Bool) -> Bool {
         guard let r = report, !isTerminal(r) else { return false }
         if r.linkState == "连接中" || r.linkState == "已就绪" || r.linkState == "本地已发送" {
             recordEvent("connectTapIgnored", detail: "inProgress", persist: false) { rr, _, _ in
@@ -412,8 +424,8 @@ final class FieldSession {
             }
             return false
         }
-        guard r.targetFresh, !r.conflict else {
-            recordEvent("connectRejected", detail: "noFreshTarget", persist: false) { rr, _, _ in
+        guard !r.conflict, r.targetFresh || !requireFreshTarget else {
+            recordEvent("connectRejected", detail: r.conflict ? "conflict" : "noFreshTarget", persist: false) { rr, _, _ in
                 rr.logicalAttempts += 1
             }
             return false

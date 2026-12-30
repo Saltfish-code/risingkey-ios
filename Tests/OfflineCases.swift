@@ -1774,6 +1774,94 @@ do {
     expect(diskF?.count == 1 && diskF?.parsedFrames == 1, "E16R", "未落盘的重复回调暂不在磁盘中")
 }
 
+// 0.88：常驻已知车辆挂起连接允许广播不新鲜；被拒绝不计连接请求，实际受理才消耗一次逻辑尝试。
+do {
+    let store = FieldReportStore(directory: "/offline/e18p", fs: fs)
+    var clock: Int64 = 0
+    let normal = FieldSession(info: info, store: store, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
+    clock = 10; normal.startRound(keyMaterialReady: true)
+    clock = 20; expect(normal.requestConnect() == false, "E18P", "普通连接仍要求目标新鲜")
+    let passive = FieldSession(info: info, store: store, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
+    clock = 30; passive.startRound(keyMaterialReady: true)
+    clock = 40
+    expect(passive.report?.targetFresh == false, "E18P", "新轮开始尚未看到目标")
+    expect(passive.requestPassiveConnect(keyReady: true) == true, "E18P", "常驻已知车辆连接应受理")
+    expect(passive.report?.logicalAttempts == 1 && passive.report?.connectRequests == 1, "E18P", "受理后只消耗一次")
+    clock = 50; passive.userCancelledConnection()
+    expect(passive.requestPassiveConnect(keyReady: true) == true, "E18P", "本地取消后常驻可再次受理")
+    passive.iccdFailure(phase: "连接", domain: "CB", code: 7)
+    clock = 60
+    expect(passive.requestPassiveConnect(keyReady: true) == false, "E18P", "终态轮次不得再发起连接")
+}
+
+// 0.88（E21/E23）：蓝牙开关切换、长时间后台空窗、连续多轮失败的正式状态机回归（FieldSession + PassivePolicy）。
+do {
+    let store = FieldReportStore(directory: "/offline/e18p2", fs: fs)
+    var clock: Int64 = 0
+    func makeSession() -> FieldSession {
+        FieldSession(info: info, store: store, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
+    }
+    // 1) 已连接后蓝牙关闭：旧轮 logicalAttempts 已用尽，蓝牙恢复后由新轮重新挂起连接。
+    let s = makeSession()
+    clock = 10; s.startRound(keyMaterialReady: true)
+    clock = 20; expect(s.requestPassiveConnect(keyReady: true), "E18P2", "首轮无广播也应受理常驻挂起连接")
+    clock = 30; s.linkReady(); clock = 40; s.localResponseReturned()
+    clock = 50; s.appBackground(); clock = 70_000; s.appForeground()
+    expect(s.report?.recheckGapMs == 69_950, "E18P2", "长时间后台返回记录空窗并待复核")
+    expect(s.report?.targetFresh == false, "E18P2", "长空窗后目标不保持新鲜")
+    clock = 70_010; s.bluetooth(available: false)
+    expect(s.report?.linkState == "未连接" && s.report?.targetFresh == false, "E18P2", "蓝牙关闭清链路与目标新鲜度")
+    clock = 70_020; expect(s.requestPassiveConnect(keyReady: true) == false, "E18P2", "旧轮逻辑尝试已用尽，不能复用")
+    clock = 70_030; s.bluetooth(available: true)
+    clock = 70_040; s.startRound(keyMaterialReady: true)
+    clock = 70_050; expect(s.requestPassiveConnect(keyReady: true), "E18P2", "重建新轮后可按已知车辆挂起连接")
+    clock = 70_060; s.linkReady()
+    expect(s.report?.logicalAttempts == 1 && s.report?.connectRequests == 1, "E18P2", "蓝牙切换重建只计一次连接请求")
+
+    // 2) 连续三轮实际失败：只有请求受理才计失败；退避未到不重建，5/15 秒后可重建，第三次后停止。
+    var failures = 0
+    var acceptedRounds = 0
+    var immediateRestart: [Bool] = []
+    var afterBackoffRestart: [Bool] = []
+    var nextRoundClock: Int64 = 100_000
+    for _ in 1...3 {
+        let f = makeSession()
+        clock = nextRoundClock
+        f.startRound(keyMaterialReady: true)
+        clock += 10
+        let accepted = f.requestPassiveConnect(keyReady: true)
+        if accepted { acceptedRounds += 1; failures += 1 }
+        clock += 10
+        f.iccdFailure(phase: "连接", domain: "CB", code: 7)
+        clock += 10
+        let since = Double(clock - nextRoundClock) / 1000.0
+        immediateRestart.append(PassivePolicy.canRestartRound(passiveEnabled: true, running: true, ended: true,
+                                                              keyReady: true, failures: failures,
+                                                              secondsSinceLastAttempt: since))
+        let delay = PassivePolicy.backoffDelay(afterFailures: failures)
+        afterBackoffRestart.append(PassivePolicy.canRestartRound(passiveEnabled: true, running: true, ended: true,
+                                                                 keyReady: true, failures: failures,
+                                                                 secondsSinceLastAttempt: delay))
+        nextRoundClock += Int64(delay * 1000) + 1_000
+    }
+    expect(acceptedRounds == 3 && failures == 3, "E18P2", "三轮均受理并各计一次")
+    expect(immediateRestart == [false, false, false], "E18P2", "退避时间未到不得重建")
+    expect(afterBackoffRestart == [true, true, false], "E18P2", "前两次退避后可重建，第三次失败后停止")
+    expect(PassivePolicy.backoffDelay(afterFailures: 1) == 5 && PassivePolicy.backoffDelay(afterFailures: 2) == 15
+           && PassivePolicy.backoffDelay(afterFailures: 3) == 30, "E18P2", "退避梯度保持 5/15/30 秒")
+
+    // 3) 用户取消不终态、可立即重连；系统断开终态并标记来源，二者互不混淆。
+    let u = makeSession()
+    clock = 200_000; u.startRound(keyMaterialReady: true)
+    clock = 200_010; expect(u.requestPassiveConnect(keyReady: true), "E18P2", "用户取消前请求受理")
+    clock = 200_020; u.userCancelledConnection()
+    expect(u.report?.ended == false && u.report?.logicalAttempts == 0, "E18P2", "用户取消不是失败，不终态并重置尝试")
+    clock = 200_030; expect(u.requestPassiveConnect(keyReady: true), "E18P2", "用户取消后可立即重新受理")
+    clock = 200_040; u.iccdFailure(phase: "断开", domain: "CB", code: 7)
+    expect(u.report?.ended == true && u.report?.firstCause?.source == "系统断开", "E18P2", "系统断开终态且来源明确")
+    clock = 200_050; expect(u.requestPassiveConnect(keyReady: true) == false, "E18P2", "终态后不再受理")
+}
+
 let eventTotal = vectors.cases.reduce(0) { $0 + $1.events.count }
 print("------------------------------------------------------------")
 print("OFFLINE CASES: \(passCount)/\(vectors.cases.count) cases passed, \(eventTotal) events, \(failures.count) failures")

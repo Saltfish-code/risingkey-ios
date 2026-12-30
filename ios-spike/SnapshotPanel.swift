@@ -72,6 +72,16 @@ struct GarageRoot: View {
                         Text(model.keyPrepStatusText).font(Design.caption).foregroundStyle(Design.secondaryText)
                         Spacer()
                     }.accessibilityElement(children: .combine)
+                    if model.passiveEnabled {
+                        HStack(spacing: Design.compact) {
+                            Image(systemName: model.passiveHealthOK ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                                .foregroundStyle(model.passiveHealthOK ? Design.accent : Design.warning)
+                            Text("常驻无感：\(model.passiveDisplayStatus)")
+                                .font(Design.caption).foregroundStyle(Design.secondaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer()
+                        }.accessibilityElement(children: .combine)
+                    }
                     Button {
                         fieldGuide = true
                     } label: {
@@ -249,6 +259,7 @@ struct GarageRoot: View {
             if value == .background && keyLink.state != .connected { keyLink.stop() }
             session.phase(value)
             model.recordPhase(value)
+            if value == .active { model.passiveHealthCheck(reason: "foreground") }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { selection in
             do {

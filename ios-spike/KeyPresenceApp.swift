@@ -69,6 +69,15 @@ struct AdvancedView: View {
                                     .primaryAction()
                                 Text(model.stateText)
                                     .font(Design.caption).foregroundStyle(Design.secondaryText)
+                                Text("常驻无感：\(model.passiveDisplayStatus)")
+                                    .font(Design.caption)
+                                    .foregroundStyle(model.passiveEnabled ? (model.passiveHealthOK ? Color.green : Color.orange) : Design.secondaryText)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                if model.passiveEnabled {
+                                    Text(model.passiveHealthSummary)
+                                        .font(.caption2.monospaced()).foregroundStyle(Design.secondaryText)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
                             }
                             Button("车旁解锁引导") { unlockGuide = true }
                                 .secondaryAction()
@@ -437,12 +446,77 @@ final class PresenceModel: ObservableObject {
     /// 0.86：常驻无感（日常模式）开关与状态；开启状态持久化，冷启动/系统回收后自动恢复。
     @Published private(set) var passiveEnabled = UserDefaults.standard.bool(forKey: "passive.enabled")
     @Published private(set) var passiveStatus = "未开启"
+    /// 0.88：首页/调试页与引导页共用同一状态文案，避免开启开关后不同页面显示矛盾。
+    var passiveDisplayStatus: String { passiveEnabled ? passiveStatus : "未开启" }
+    var passiveLoopAlive: Bool {
+        guard let task = passiveLoopTask else { return false }
+        return !task.isCancelled
+    }
+    var passivePaused: Bool {
+        passiveEnabled && passiveFailures >= PassivePolicy.maxConsecutiveFailures && !linkUp && !connecting
+    }
+    var passiveHealthOK: Bool {
+        passiveEnabled && currentKeyReady && passiveTargetSuffix != nil && running && passiveLoopAlive && !passivePaused
+    }
+
+    /// 0.88：脱敏常驻运行摘要（只含固定阶段、布尔、计数与时间差；不含 UUID、VIN、RSSI 数值、帧内容）。
+    var passiveHealthSummary: String {
+        let now = Date()
+        func age(_ date: Date?) -> String {
+            guard let date else { return "none" }
+            return String(format: "%.1fs", max(0, now.timeIntervalSince(date)))
+        }
+        let active = passiveHealthOK
+        let enabled = passiveEnabled ? 1 : 0
+        let loop = passiveLoopAlive ? 1 : 0
+        let round = running ? 1 : 0
+        let link = linkUp ? 1 : 0
+        let auth = fieldSnap.carAuthNotify?.hasPrefix("成功") == true ? 1 : 0
+        let ranging = connectionRangingStarted ? 1 : 0
+        let known = knownPeripheralID != nil ? 1 : 0
+        let bluetooth = bluetoothWasUnavailable ? 0 : 1
+        let failures = passiveFailures
+        let reconnects = autoRearmCount
+        return "常驻健康: phase=\(passivePhaseToken(at: now)) active=\(active ? 1 : 0) enabled=\(enabled) loop=\(loop) round=\(round) link=\(link) auth=\(auth) ranging=\(ranging) knownCar=\(known) bt=\(bluetooth) failures=\(failures) reconnects=\(reconnects) loopRestarts=\(passiveLoopRestarts) tickAge=\(age(lastPassiveTickAt)) frameAge=\(age(lastCarFrameAt)) rssiAge=\(age(lastConnRSSIAt))"
+    }
+
+    /// 0.88：实际运行阶段 token；界面状态、健康摘要和健康检查都从同一组真实状态推导。
+    private func passivePhaseToken(at now: Date = Date()) -> String {
+        guard passiveEnabled else { return "off" }
+        guard currentKeyReady else { return "waitingKey" }
+        guard passiveTargetSuffix != nil else { return "needVehicle" }
+        if bluetoothWasUnavailable { return "bluetoothOff" }
+        if passiveFailures >= PassivePolicy.maxConsecutiveFailures && !linkUp && !connecting && !autoRearmDisconnecting {
+            return "paused"
+        }
+        if autoRearmDisconnecting { return "reconnecting" }
+        if connecting { return "connecting" }
+        if linkUp {
+            guard fieldSnap.carAuthNotify?.hasPrefix("成功") == true else { return "linkedWaitingAuth" }
+            guard connectionRangingStarted else { return "linkedWaitingRanging" }
+            if let frame = lastCarFrameAt, now.timeIntervalSince(frame) > 15 { return "staleLink" }
+            return "ready"
+        }
+        if fieldSnap.ended { return "backoff" }
+        if let retry = passiveStartRetryAt, now < retry { return "retryThrottle" }
+        if !running { return "stoppedRound" }
+        return "waitingVehicle"
+    }
     private var passiveLoopTask: Task<Void, Never>?
     private var passiveGeneration = 0
     private var passiveInternalRestart = false
     private var passiveFailures = 0
     private var passiveLastAttemptAt: Date?
     private var passiveConnectedAt: Date?
+    private var passiveStartRetryAt: Date?
+    /// 0.88（E18–E25）：常驻健康检查用时间戳与循环任务令牌；只在本机内存，不写摘要中任何标识或信号值。
+    private var passiveLoopToken: UUID?
+    private var lastPassiveTickAt: Date?
+    private var lastCarFrameAt: Date?
+    private var lastConnRSSIAt: Date?
+    private var passiveLoopRestarts = 0
+    private var passiveStaleNoticeShown = false
+    private var passiveNeedsFreshRound = false
     private var passiveQuotaNoticeShown = false
     private var passiveBooted = false
     private var personalizedSentForConnection = false
@@ -1629,6 +1703,7 @@ final class PresenceModel: ObservableObject {
     private func handleConnectionRSSI(_ rssi: Int) {
         guard running, linkUp, !fieldSnap.ended else { return }
         let now = Date()
+        lastConnRSSIAt = now
         if now.timeIntervalSince(lastConnRSSILogAt) >= 2.0 {
             lastConnRSSILogAt = now
             recordRawDiag("RSSI conn=\(rssi) bg=\(inBackground ? 1 : 0) link=1")
@@ -1656,6 +1731,7 @@ final class PresenceModel: ObservableObject {
                 do { try await Task.sleep(nanoseconds: 500_000_000) } catch { return }
                 self?.requestConnectionRSSIIfNeeded()
                 self?.maybeSendAppStatus()
+                self?.passiveHealthCheck(reason: "appStatus")
             }
         }
     }
@@ -1823,9 +1899,9 @@ final class PresenceModel: ObservableObject {
         }
         field.noteProtocol("autoRearmConnect", detail: "n=\(count)")
         if hasFreshScan {
-            connectIccd()
+            _ = startIccdConnect()
         } else {
-            connectIccdByKnownPeripheral()
+            _ = connectIccdByKnownPeripheral()
         }
         refreshRearmStatus()
     }
@@ -1834,8 +1910,8 @@ final class PresenceModel: ObservableObject {
     /// 命中本车广播且目标新鲜后自动发起一次 connectIccd；认证/回包自动进行。首次需先手动扫描并确认本车一次。
     func oneTapScanConnect() {
         guard currentKeyReady else { return append("本机钥匙未就绪，请先等第 1 步准备钥匙") }
-        guard !running, !connecting, !linkUp, !conflict, !fieldSnap.ended else {
-            return append("当前已有扫描/连接或本轮已结束，未发起一键连接")
+        guard !running, !connecting, !linkUp, !conflict else {
+            return append("当前已有扫描/连接或标识冲突，未发起一键连接")
         }
         let current = ScanPolicy.suffix(suffix) == suffix && !suffix.isEmpty ? suffix : ""
         let remembered = lastConfirmedSuffix
@@ -1870,6 +1946,8 @@ final class PresenceModel: ObservableObject {
     }
 
     func disconnect() {
+        // 0.88：常驻无感开启时，用户点「取消连接/断开连接」视为停止常驻，避免后台循环立刻再次重连。
+        if passiveEnabled { markPassiveDisabled(reason: "userDisconnect") }
         autoConnectTask?.cancel()
         autoConnectTask = nil
         let notifyVehicle = noteBleDisconnectAppStatus()
@@ -1897,18 +1975,31 @@ final class PresenceModel: ObservableObject {
         append("已断开连接")
     }
 
+    private enum PassiveConnectOutcome {
+        case rejected
+        case started
+        case failedToStart
+
+        /// 已被轮次状态机受理（实际尝试发出或立即失败），与“请求未受理”区分。
+        var consumedAttempt: Bool { self != .rejected }
+    }
+
     func connectIccd() {
+        _ = startIccdConnect()
+    }
+
+    private func startIccdConnect() -> PassiveConnectOutcome {
         guard canConnectIccd, ScanPolicy.fresh(Date().timeIntervalSince(lastSeen)), let p = targetPeripheral else {
             append("先开始扫描并靠近车辆，等发现车广播后再连接")
-            return
+            return .rejected
         }
         guard let client = iccd, !connecting, !linkUp, !fieldSnap.ended, currentKeyReady else {
             append("本机钥匙未就绪，或已有连接请求/本轮已结束；未消耗本轮连接次数")
-            return
+            return .rejected
         }
         guard field.requestConnect(keyReady: currentKeyReady) else {
             append("连接请求未受理（未消耗本轮连接次数）")
-            return
+            return .rejected
         }
         rememberConfirmedSuffix(suffix)
         // 0.72/0.78：把本轮内存中的辅助/标定数据状态、采用的机型 token 与尝试轨迹写入脱敏事件（不含数据内容），便于实车后判断 02/06 是否可用。
@@ -1927,20 +2018,23 @@ final class PresenceModel: ObservableObject {
             authDone = false
             field.userCancelledConnection()
             append("连接未能发起")
+            return .failedToStart
         }
+        return .started
     }
 
     /// 0.87：锁屏后台不依赖广播扫描，按已记住的车辆外设 UUID 发起挂起连接（无超时）；车辆进入范围由系统完成连接。
-    private func connectIccdByKnownPeripheral() {
-        guard let identifier = knownPeripheralID else { return }
+    /// 0.88：走 FieldSession.requestPassiveConnect（允许广播不新鲜），区分“请求未受理/实际尝试/发起即失败”。
+    private func connectIccdByKnownPeripheral() -> PassiveConnectOutcome {
+        guard let identifier = knownPeripheralID else { return .rejected }
         guard running, !connecting, !linkUp, !conflict, !armed, !probing, !fieldSnap.ended, currentKeyReady else {
             append("本机钥匙未就绪、已有连接请求或本轮已结束；未发起已知车辆连接")
-            return
+            return .rejected
         }
-        guard let client = iccd else { return }
-        guard field.requestConnect(keyReady: currentKeyReady) else {
+        guard let client = iccd else { return .rejected }
+        guard field.requestPassiveConnect(keyReady: currentKeyReady) else {
             append("连接请求未受理（未消耗本轮连接次数）")
-            return
+            return .rejected
         }
         if !suffix.isEmpty { rememberConfirmedSuffix(suffix) }
         let calibrationTrace = calibrationAttemptLog.isEmpty ? "none" : calibrationAttemptLog.joined(separator: ",")
@@ -1957,7 +2051,9 @@ final class PresenceModel: ObservableObject {
             authDone = false
             field.userCancelledConnection()
             append("连接未能发起")
+            return .failedToStart
         }
+        return .started
     }
 
     func sendAppStatus() {
@@ -2081,6 +2177,7 @@ final class PresenceModel: ObservableObject {
         recordRawDiag("APP launch passive=\(passiveEnabled ? 1 : 0) keyReady=\(currentKeyReady ? 1 : 0) session=\(stage == .ready ? 1 : 0)")
         guard passiveEnabled else { return }
         resumePassive(reason: "launch")
+        passiveHealthCheck(reason: "boot")
     }
 
     private func resumePassive(reason: String) {
@@ -2111,6 +2208,13 @@ final class PresenceModel: ObservableObject {
             passiveQuotaNoticeShown = false
             passiveLastAttemptAt = nil
             passiveConnectedAt = nil
+            passiveStartRetryAt = nil
+            passiveLoopRestarts = 0
+            lastPassiveTickAt = nil
+            lastCarFrameAt = nil
+            lastConnRSSIAt = nil
+            passiveStaleNoticeShown = false
+            passiveNeedsFreshRound = false
             passiveStatus = "已开启，准备扫描"
             append("常驻无感：已开启")
             if didFinishInit { field.noteProtocol("passiveOn", detail: "mode=user") }
@@ -2130,10 +2234,17 @@ final class PresenceModel: ObservableObject {
         passiveGeneration += 1
         passiveLoopTask?.cancel()
         passiveLoopTask = nil
+        passiveLoopToken = nil
         passiveInternalRestart = false
         passiveFailures = 0
         passiveLastAttemptAt = nil
         passiveConnectedAt = nil
+        passiveStartRetryAt = nil
+        lastPassiveTickAt = nil
+        lastCarFrameAt = nil
+        lastConnRSSIAt = nil
+        passiveStaleNoticeShown = false
+        passiveNeedsFreshRound = false
         passiveQuotaNoticeShown = false
         autoRearmEnabled = false
         passiveStatus = "已停止"
@@ -2162,14 +2273,40 @@ final class PresenceModel: ObservableObject {
     }
 
     private func ensurePassiveLoop() {
-        guard passiveEnabled, passiveLoopTask == nil else { return }
+        guard passiveEnabled else { return }
+        if let task = passiveLoopTask, !task.isCancelled { return }
+        passiveLoopTask?.cancel()
+        passiveLoopTask = nil
         let generation = passiveGeneration
+        let token = UUID()
+        passiveLoopToken = token
         passiveLoopTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                guard let self, self.passiveEnabled, self.passiveGeneration == generation else { return }
+                guard let self, self.passiveEnabled, self.passiveGeneration == generation else { break }
                 self.passiveTick()
-                do { try await Task.sleep(nanoseconds: 400_000_000) } catch { return }
+                do { try await Task.sleep(nanoseconds: 400_000_000) } catch { break }
             }
+            guard let self, self.passiveLoopToken == token else { return }
+            self.passiveLoopTask = nil
+            self.passiveLoopToken = nil
+        }
+    }
+
+    /// 0.88（E20/E22）：常驻健康检查。循环任务丢失/取消就重建；不改变被动失败计数，不重复启动定时器。
+    func passiveHealthCheck(reason: String) {
+        guard passiveEnabled, currentKeyReady, passiveTargetSuffix != nil else { return }
+        if passiveLoopTask == nil || !passiveLoopAlive {
+            passiveLoopRestarts += 1
+            passiveLoopTask = nil
+            passiveLoopToken = nil
+            append("常驻健康：循环任务不在运行，已重启（第 \(passiveLoopRestarts) 次）")
+            if didFinishInit { field.noteProtocol("passiveLoopRestart", detail: "n=\(passiveLoopRestarts) reason=\(reason)") }
+            ensurePassiveLoop()
+        }
+        if !running {
+            startPassiveRuntimeIfNeeded(reason: "health")
+        } else {
+            ensurePassiveLoop()
         }
     }
 
@@ -2186,8 +2323,33 @@ final class PresenceModel: ObservableObject {
             return
         }
         let now = Date()
-        if linkUp {
+        lastPassiveTickAt = now
+        if bluetoothWasUnavailable {
+            passiveConnectedAt = nil
+            setPassiveStatus("蓝牙不可用，等待恢复")
+            return
+        }
+        if passiveNeedsFreshRound {
+            passiveNeedsFreshRound = false
+            if running && !linkUp && !connecting {
+                append("常驻无感：蓝牙恢复，重建本轮并挂起连接")
+                restartPassiveRound()
+                return
+            }
+        }
+        // 0.88：只有车端认证成功且测距广播已启动才算业务就绪；仅链路 connected 不重置失败，也不显示“已连接”。
+        let businessReady = linkUp && fieldSnap.carAuthNotify?.hasPrefix("成功") == true && connectionRangingStarted
+        if businessReady {
             requestConnectionRSSIIfNeeded()
+            if let frame = lastCarFrameAt, now.timeIntervalSince(frame) > 15 {
+                if !passiveStaleNoticeShown {
+                    passiveStaleNoticeShown = true
+                    append("常驻健康：已连接但超过 15 秒无车端帧，标记为超时")
+                    field.noteProtocol("passiveStaleLink", detail: "noFrame>15s")
+                }
+            } else {
+                passiveStaleNoticeShown = false
+            }
             if passiveConnectedAt == nil { passiveConnectedAt = now }
             if let connected = passiveConnectedAt,
                PassivePolicy.shouldResetFailures(linkUp: true, stableSeconds: now.timeIntervalSince(connected)) {
@@ -2206,12 +2368,7 @@ final class PresenceModel: ObservableObject {
                                              secondsSinceLastAttempt: since) {
                 restartPassiveRound()
             } else if passiveFailures >= PassivePolicy.maxConsecutiveFailures {
-                if !passiveQuotaNoticeShown {
-                    passiveQuotaNoticeShown = true
-                    setPassiveStatus("已暂停：连续失败 \(passiveFailures) 次，请重新开启")
-                    append("常驻无感：连续失败达到上限，已停止自动重试")
-                    field.noteProtocol("passiveLimit", detail: "failures=\(passiveFailures)")
-                }
+                showPassiveQuotaPause()
             } else if !passiveQuotaNoticeShown {
                 let wait = max(1, Int(PassivePolicy.backoffDelay(afterFailures: max(1, passiveFailures))))
                 setPassiveStatus("等待重试（约 \(wait) 秒）")
@@ -2219,7 +2376,15 @@ final class PresenceModel: ObservableObject {
             return
         }
         if linkUp {
-            setPassiveStatus("已连接")
+            if fieldSnap.carAuthNotify?.hasPrefix("成功") != true {
+                setPassiveStatus("已连接（等待车端认证）")
+            } else if !connectionRangingStarted {
+                setPassiveStatus("已连接（等待测距广播）")
+            } else if let frame = lastCarFrameAt, now.timeIntervalSince(frame) > 15 {
+                setPassiveStatus("已连接（车端事件超时）")
+            } else {
+                setPassiveStatus("已连接（无感就绪）")
+            }
             return
         }
         if connecting {
@@ -2230,8 +2395,16 @@ final class PresenceModel: ObservableObject {
             setPassiveStatus("正在重连")
             return
         }
+        if passiveFailures >= PassivePolicy.maxConsecutiveFailures {
+            showPassiveQuotaPause()
+            return
+        }
         let fresh = !conflict && targetFresh && ScanPolicy.fresh(now.timeIntervalSince(lastSeen))
         let hasKnown = knownPeripheralID != nil
+        if let retry = passiveStartRetryAt, now < retry {
+            setPassiveStatus(hasKnown ? "等待车辆蓝牙" : "扫描中")
+            return
+        }
         let sinceAttempt = passiveLastAttemptAt.map { now.timeIntervalSince($0) }
         let canConnectByScan = fresh && targetPeripheral != nil && canConnectIccd
         let canConnectByKnown = hasKnown && iccd != nil && !armed && !probing && !conflict && !fieldSnap.ended
@@ -2242,20 +2415,42 @@ final class PresenceModel: ObservableObject {
                                        targetFresh: policyFresh, lastSeenAge: policySeenAge,
                                        failures: passiveFailures, secondsSinceLastAttempt: sinceAttempt),
            canConnectByScan || canConnectByKnown {
-            passiveLastAttemptAt = now
-            passiveFailures += 1
-            field.noteProtocol("passiveConnectAttempt", detail: "n=\(passiveFailures)")
-            if canConnectByScan {
+            let scanAttempt = canConnectByScan
+            if scanAttempt {
                 append("常驻无感：命中本车广播，自动连接 ICCE")
-                connectIccd()
             } else {
                 append("常驻无感：按已知车辆蓝牙标识发起挂起连接")
-                connectIccdByKnownPeripheral()
             }
-            setPassiveStatus("连接中")
+            let outcome = scanAttempt ? startIccdConnect() : connectIccdByKnownPeripheral()
+            switch outcome {
+            case .rejected:
+                // 0.88：请求未受理不消耗失败次数；短暂退避避免每 0.4 秒重复拒绝刷日志。
+                field.noteProtocol("passiveConnectRejected", detail: "source=\(scanAttempt ? "scan" : "knownCar")")
+                passiveStartRetryAt = now.addingTimeInterval(2)
+                setPassiveStatus(scanAttempt ? "已命中本车，连接暂未受理" : (hasKnown ? "等待车辆蓝牙" : "扫描中"))
+            case .started, .failedToStart:
+                // 0.88：只有轮次状态机实际受理后才记录尝试次数、消耗失败预算。
+                passiveStartRetryAt = nil
+                passiveLastAttemptAt = now
+                passiveFailures += 1
+                field.noteProtocol("passiveConnectAttempt", detail: "n=\(passiveFailures)")
+                if case .failedToStart = outcome {
+                    setPassiveStatus("连接发起失败，等待重试")
+                } else {
+                    setPassiveStatus("连接中")
+                }
+            }
         } else {
             setPassiveStatus(conflict ? "标识冲突，暂停" : (fresh ? "已命中本车，准备连接" : (hasKnown ? "等待车辆蓝牙" : "扫描中")))
         }
+    }
+
+    private func showPassiveQuotaPause() {
+        setPassiveStatus("已暂停：连续失败 \(passiveFailures) 次，请重新开启")
+        guard !passiveQuotaNoticeShown else { return }
+        passiveQuotaNoticeShown = true
+        append("常驻无感：连续失败达到上限，已停止自动重试")
+        field.noteProtocol("passiveLimit", detail: "failures=\(passiveFailures)")
     }
 
     private func restartPassiveRound() {
@@ -2355,7 +2550,12 @@ final class PresenceModel: ObservableObject {
             targetFresh = false
             computedPairingCode = nil
             targetManufacturerData = nil
-            field.userStop()
+            if passiveInternalRestart {
+                // 0.88：常驻内部重建轮（失败恢复/蓝牙恢复）不是用户停止，不写“用户已停止”。
+                if !fieldSnap.ended { field.userCancelledConnection() }
+            } else {
+                field.userStop()
+            }
             iccd?.disconnect(notifyingVehicle: notifyVehicle)
             localDisconnect = false
             scanner?.stop()
@@ -2433,6 +2633,9 @@ final class PresenceModel: ObservableObject {
                     self.rearm.reset()
                     self.lastRearmSampleAt = nil
                     self.lastConnRSSIRequestAt = nil
+                    self.lastCarFrameAt = nil
+                    self.lastConnRSSIAt = nil
+                    self.passiveStaleNoticeShown = false
                     self.connectionRangingStarted = false
                     self.lastAppStatusAt = nil
                     self.lastAppStatusValue = nil
@@ -2448,6 +2651,7 @@ final class PresenceModel: ObservableObject {
                         self.requestConnectionRSSIIfNeeded(force: true)
                     } else {
                         self.connecting = false
+                        self.passiveConnectedAt = nil
                         self.authDone = false
                         self.rkeBusy = false
                         self.rkeActionUsed = false
@@ -2456,6 +2660,7 @@ final class PresenceModel: ObservableObject {
                         self.appStatusText = "连接断开，暂停上报"
                     }
                     self.refreshRearmStatus()
+                    self.passiveHealthCheck(reason: up ? "linkUp" : "linkDown")
                 }
                 client.onRKE = { [weak self] event in
                     self?.handleRKEEvent(event)
@@ -2517,14 +2722,21 @@ final class PresenceModel: ObservableObject {
                     self.candidateEpoch += 1
                     self.targetFresh = false
                     self.authDone = false
+                    self.passiveConnectedAt = nil
                     if status.contains("授权") {
                         self.field.permissionLost()
                     } else {
                         self.field.bluetooth(available: false)
                     }
+                    if self.passiveEnabled { self.setPassiveStatus("蓝牙不可用，等待恢复") }
                 } else if self.bluetoothWasUnavailable {
                     self.bluetoothWasUnavailable = false
                     self.field.bluetooth(available: true)
+                    if self.passiveEnabled {
+                        // 0.88：蓝牙恢复后由 passiveTick 重建新轮，避免沿用旧轮 logicalAttempts 导致永久“请求未受理”。
+                        self.passiveNeedsFreshRound = true
+                        self.setPassiveStatus("蓝牙已恢复，准备重建连接")
+                    }
                 }
                 self.updateLiveActivity(status, force: true)
             }
@@ -2545,6 +2757,10 @@ final class PresenceModel: ObservableObject {
             autoRearmDisconnecting = false
             lastConnRSSIRequestAt = nil
             lastConnRSSILogAt = .distantPast
+            lastCarFrameAt = nil
+            lastConnRSSIAt = nil
+            passiveStaleNoticeShown = false
+            passiveNeedsFreshRound = false
             connectionRangingStarted = false
             autoRearmCount = 0
             refreshRearmStatus()
@@ -2569,6 +2785,19 @@ final class PresenceModel: ObservableObject {
         } else if phase == "写入" && fieldSnap.localResponseSent {
             append("异步写入失败，已撤回本地完成标记")
         }
+        if passiveEnabled && didFinishInit {
+            let token: String
+            switch phase {
+            case "连接": token = "connect"
+            case "超时": token = "timeout"
+            case "断开": token = "disconnect"
+            case "写入": token = "write"
+            case "蓝牙状态": token = "bluetooth"
+            default: token = "other"
+            }
+            field.noteProtocol("passiveLinkLost", detail: "phase=\(token)")
+        }
+        passiveConnectedAt = nil
         field.iccdFailure(phase: phase, domain: domain, code: code)
         if fieldSnap.ended { authDone = false }
     }
@@ -2580,6 +2809,9 @@ final class PresenceModel: ObservableObject {
         let headHex = payload.count > 2 ? payload.dropFirst(2).prefix(6).map { String(format: "%02x", $0) }.joined() : ""
         append("收到 ICCE 完整帧 msg=\(msgHex) cmd=\(cmdHex) flags=\(String(format: "%02x", flags)) seq=\(String(format: "%02x", seq)) len=\(payload.count) head=\(headHex)")
         guard running, linkUp, !fieldSnap.ended else { return }
+        lastCarFrameAt = Date()
+        // 0.88：任何车端通知（含约 2 秒一次的心跳）都顺带请求一次连接 RSSI；锁屏被挂起时由 BLE 通知唤醒，不依赖 Swift 定时任务。
+        requestConnectionRSSIIfNeeded()
         // 0.65：车端 ICCE 版本咨询（02/08）——按官方 CommandCenter.createObtainPhoneICCECmd 回发版本 0100。
         if payload.count >= 2, payload[0] == 0x02, payload[1] == 0x08 {
             field.noteProtocol("icceVersionRequest", detail: "msg=2/8")
@@ -2738,7 +2970,6 @@ final class PresenceModel: ObservableObject {
             } else {
                 guard fieldSnap.localResponseSent else { return }
                 append("收到车端心跳")
-                requestConnectionRSSIIfNeeded()
             }
             do {
                 guard let iccd else { throw IccdError.notConnected }
@@ -3055,7 +3286,7 @@ struct UnlockGuideView: View {
                 }
                 Divider()
                 step(2, "扫描并选中车辆", ok: model.targetFresh && !model.conflict, text: model.searchText)
-                if model.currentKeyReady && !model.running && !model.linkUp && !model.connecting && !model.fieldSnap.ended {
+                if model.currentKeyReady && !model.running && !model.linkUp && !model.connecting {
                     Button("一键扫描并连接 ICCE（自动）") { model.oneTapScanConnect() }
                         .buttonStyle(.borderedProminent)
                     Text("首次需先手动扫描并确认本车一次；之后自动完成「扫描→命中本车→连接 ICCE」，认证与后续回包全自动。若 iOS 弹出系统配对提示，仍需手动确认/输入一次。")
@@ -3068,13 +3299,19 @@ struct UnlockGuideView: View {
                 }
                 Divider()
                 Text("常驻无感（日常模式）").font(.headline)
-                Text("常驻无感状态：\(model.passiveStatus)")
+                Text("常驻无感状态：\(model.passiveDisplayStatus)")
                     .font(.caption)
-                    .foregroundStyle(model.passiveEnabled ? Color.green : Color.gray)
+                    .foregroundStyle(model.passiveEnabled ? (model.passiveHealthOK ? Color.green : Color.orange) : Color.gray)
                     .fixedSize(horizontal: false, vertical: true)
                 if model.passiveEnabled {
                     Text("已开启：锁屏/后台尽量保持 ICCE 连接、FFFD 广播、03/01 与心跳；走远后返回用已连接 RSSI 判定，自动重连一次触发车端解锁；不依赖关屏广播扫描，不发送 RKE。")
                         .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Text(model.passiveHealthSummary)
+                        .font(.caption2.monospaced()).foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("复制常驻健康摘要") { UIPasteboard.general.string = model.passiveHealthSummary }
+                        .font(.caption)
                     Button("停止常驻无感") { model.setPassiveEnabled(false) }
                         .buttonStyle(.borderedProminent)
                 } else {
@@ -3149,7 +3386,7 @@ struct UnlockGuideView: View {
                         Button(model.connecting ? "取消连接" : "断开连接") { model.disconnect() }
                     }
                 }
-                Text("「取消连接 / 断开连接」只结束本次连接尝试并重置尝试计数，不代表本轮结束；要结束本轮并保存摘要，请点页面顶部「停止扫描并保存」。")
+                Text("「取消连接 / 断开连接」只结束本次连接尝试并重置尝试计数，不代表本轮结束；常驻无感开启时点它还会同时关闭常驻无感，避免后台立刻自动重连。要结束本轮并保存摘要，请点页面顶部「停止扫描并保存」。")
                     .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if !model.currentKeyReady {
                     Text("本机钥匙尚未就绪：请先等第 1 步完成，或回前台自动准备；单纯浏览广播仍可用，连接请求不会被受理。")
