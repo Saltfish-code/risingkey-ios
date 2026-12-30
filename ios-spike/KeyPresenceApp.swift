@@ -461,9 +461,6 @@ final class PresenceModel: ObservableObject {
         guard let task = passiveLoopTask else { return false }
         return !task.isCancelled
     }
-    var passivePaused: Bool {
-        passiveEnabled && passiveFailures >= PassivePolicy.longBackoffThreshold && !linkUp && !connecting
-    }
     var passiveHealthOK: Bool {
         // 0.91：连续失败只进入退避，不再算暂停；循环在跑就继续健康。
         passiveEnabled && currentKeyReady && passiveTargetSuffix != nil && running && passiveLoopAlive
@@ -1904,7 +1901,7 @@ final class PresenceModel: ObservableObject {
     /// 0.91：车端确认上锁（0b 或心跳 b14=23）且本连接此前解锁过时，开始等手机走远；走远后提前重建新连接，
     /// 让返回时由车端按原厂同连接逻辑在靠近时解锁，而不是走到车边再等 4–5 秒重连。
     private func noteCarLocked(reason: String) {
-        carInUseGuard = false
+        // 0.91 审查：不清 carInUseGuard，避免挂挡自动落锁（0b/b14=23）提前解除 0d 行车保护；rebuild 不依赖该标志。
         guard passiveEnabled, autoRearmEnabled, connectionUnlockedOnce,
               linkUp, connectionRangingStarted, autoRearmEligible,
               knownPeripheralID != nil, !awayRebuildArmed else { return }
@@ -3487,8 +3484,8 @@ final class PresenceModel: ObservableObject {
         }
         lastSeen = now
         field.noteTargetRefresh()
-        if passiveEnabled && (passiveFailures > 0 || passiveStartRetryAt != nil) {
-            // 0.91：广播重新命中说明车就在附近；清掉后台/走远期间累积的失败退避，立刻恢复连接。
+        if passiveEnabled, !wasFresh, (passiveFailures > 0 || passiveStartRetryAt != nil) {
+            // 0.91：广播从陈旧重新命中（车刚回到附近）才清零失败退避；持续在范围内但连不上时保留退避，避免快速重连循环。
             resetPassiveFailureBudget(reason: "targetSeen", clearAttempt: !connecting)
         }
         if observed == nil { observed = peripheral.identifier; remember() }

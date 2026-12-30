@@ -1062,6 +1062,7 @@ class LoginFlowChecks(unittest.TestCase):
         self.assertNotIn("passiveLimit", SOURCE)
         self.assertIn("resetPassiveFailureBudget(reason: \"foreground\", clearAttempt: false)", SOURCE)
         self.assertIn("passiveForegroundRebuild", SOURCE)
+        self.assertIn("if passiveEnabled, !wasFresh, (passiveFailures > 0 || passiveStartRetryAt != nil) {", SOURCE)
         self.assertIn("resetPassiveFailureBudget(reason: \"targetSeen\", clearAttempt: !connecting)", SOURCE)
         self.assertIn("resetPassiveFailureBudget(reason: \"bluetoothOn\")", SOURCE)
         self.assertIn("if !wasBusinessReady {", SOURCE)
