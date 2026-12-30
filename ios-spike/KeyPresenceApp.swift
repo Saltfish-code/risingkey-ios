@@ -567,13 +567,13 @@ final class PresenceModel: ObservableObject {
     /// 0.92：锁车离开后的短暂活跃窗口（默认 2 分钟）；窗口结束后进入后台静默，只保留系统 BLE 回调与挂起连接。
     private static let postLeaveActiveWindow: TimeInterval = 120.0
     private static let quietRSSIInterval: TimeInterval = 15.0
-    private static let driveRSSIInterval: TimeInterval = 5.0
-    private static let driveGuardIdle: TimeInterval = 45.0
+    private static let driveRSSIInterval: TimeInterval = 3.0
+    private static let driveGuardIdle: TimeInterval = 60.0
     private var postLeaveActiveUntil: TimeInterval?
     private var postLeaveQuiet = false
     private var awaitingFreshConnectionAfterLock = false
     private var freshConnectionAfterLock = false
-    /// 0.92：最近一次收到 0d 的时间；0d 停发超过 45 秒视为行车结束，解除 20 秒走远保护。
+    /// 0.92：最近一次收到 0d 的时间；0d 停发超过 60 秒视为行车结束，解除 20 秒走远保护。
     private var lastCarInUseAt: Date?
     private var autoRearmEligible: Bool {
         running && autoRearmEnabled && linkUp && fieldSnap.localResponseSent && !fieldSnap.authFailed && !connecting
@@ -1998,7 +1998,8 @@ final class PresenceModel: ObservableObject {
         beginAutoRearm(requireFreshSample: false, trigger: "passiveOn")
     }
 
-    private func beginAutoRearm(requireFreshSample: Bool, trigger: String) {
+    @discardableResult
+    private func beginAutoRearm(requireFreshSample: Bool, trigger: String) -> Bool {
         let isPassiveOn = trigger == "passiveOn"
         let isLockRebuild = trigger == "lockAway"
         guard autoRearmEligible, !connecting, let iccd else {
@@ -2006,14 +2007,14 @@ final class PresenceModel: ObservableObject {
             field.noteProtocol("autoRearmSkipped", detail: "notEligible")
             rearm.reset()
             refreshRearmStatus()
-            return
+            return false
         }
         guard autoRearmCount < Self.maxAutoRearmsPerRound else {
             append("无感循环：本轮自动重连已达上限 \(Self.maxAutoRearmsPerRound) 次")
             field.noteProtocol("autoRearmLimit", detail: "max=\(Self.maxAutoRearmsPerRound)")
             rearm.reset()
             refreshRearmStatus()
-            return
+            return false
         }
         let nowUptime = ProcessInfo.processInfo.systemUptime
         guard currentKeyReady, knownPeripheralID != nil || targetPeripheral != nil else {
@@ -2021,7 +2022,7 @@ final class PresenceModel: ObservableObject {
             field.noteProtocol("autoRearmSkipped", detail: "noFreshRSSI")
             rearm.reset()
             refreshRearmStatus()
-            return
+            return false
         }
         if requireFreshSample {
             guard let lastSample = lastRearmSampleAt, nowUptime - lastSample <= 6.0 else {
@@ -2029,7 +2030,7 @@ final class PresenceModel: ObservableObject {
                 field.noteProtocol("autoRearmSkipped", detail: "noFreshRSSI")
                 rearm.reset()
                 refreshRearmStatus()
-                return
+                return false
             }
         }
         autoRearmDisconnecting = true
@@ -2077,6 +2078,7 @@ final class PresenceModel: ObservableObject {
         } else {
             autoRearmStatus = "已靠近，正在自动重连（第 \(n) 次）"
         }
+        return true
     }
 
     private func finishAutoRearmDisconnect(token: Int, count: Int) {
@@ -2553,13 +2555,15 @@ final class PresenceModel: ObservableObject {
               !autoRearmDisconnecting, !connecting else { return }
         // 0.92：静默前保证当前连接是锁车后新建的；若仍是旧连接，先在远处补一次受控重建，再进入静默。
         if linkUp, !freshConnectionAfterLock, autoRearmEligible, !autoRearmDisconnecting, !connecting,
-           autoRearmCount < Self.maxAutoRearmsPerRound, knownPeripheralID != nil || targetPeripheral != nil {
+           currentKeyReady, iccd != nil, autoRearmCount < Self.maxAutoRearmsPerRound,
+           knownPeripheralID != nil || targetPeripheral != nil {
             awayRebuildArmed = false
             awayRebuildPolicy.reset()
+            // 0.92 审查：先清已过期窗口，避免 beginAutoRearm 提前返回时每 0.5 秒重复触发；启动成功由新连接重开窗口。
+            postLeaveActiveUntil = nil
             append("常驻无感：活跃窗口结束，补一次受控重建后进入后台静默")
             field.noteProtocol("passiveQuietRebuild", detail: "beforeQuiet")
-            beginAutoRearm(requireFreshSample: false, trigger: "lockAway")
-            return
+            if beginAutoRearm(requireFreshSample: false, trigger: "lockAway") { return }
         }
         postLeaveActiveUntil = nil
         postLeaveQuiet = true
@@ -3091,7 +3095,7 @@ final class PresenceModel: ObservableObject {
                         self.connectionUnlockedOnce = false
                         self.awayRebuildArmed = false
                         self.awayRebuildPolicy.reset()
-                        // 0.92：新连接退出后台静默；若这是锁车走远后的提前重建，保留原活跃窗口以便到期再静默。
+                        // 0.92：新连接退出后台静默；若这是锁车后的新连接，重新起算 2 分钟活跃窗口，到期再静默。
                         self.postLeaveQuiet = false
                         if self.awaitingFreshConnectionAfterLock {
                             self.awaitingFreshConnectionAfterLock = false

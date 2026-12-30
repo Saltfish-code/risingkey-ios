@@ -1089,8 +1089,8 @@ class LoginFlowChecks(unittest.TestCase):
         # 0.92: post-leave active window -> quiet mode, driving guard, lower-power RSSI, export APIs
         self.assertIn("private static let postLeaveActiveWindow: TimeInterval = 120.0", SOURCE)
         self.assertIn("private static let quietRSSIInterval: TimeInterval = 15.0", SOURCE)
-        self.assertIn("private static let driveRSSIInterval: TimeInterval = 5.0", SOURCE)
-        self.assertIn("private static let driveGuardIdle: TimeInterval = 45.0", SOURCE)
+        self.assertIn("private static let driveRSSIInterval: TimeInterval = 3.0", SOURCE)
+        self.assertIn("private static let driveGuardIdle: TimeInterval = 60.0", SOURCE)
         self.assertIn("private var postLeaveActiveUntil: TimeInterval?", SOURCE)
         self.assertIn("private var postLeaveQuiet = false", SOURCE)
         self.assertIn("private var awaitingFreshConnectionAfterLock = false", SOURCE)
