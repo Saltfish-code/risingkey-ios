@@ -235,6 +235,22 @@ enum RKEChecks {
             body: "{\"code\":0,\"data\":{\"commonCalibrationData\":[{\"sensitivityLevel\":\"3\",\"signature\":\"33\"}]}}", base: aux)
         check(calFallback?.signature == "33" && calFallback?.calibrationData == "010203" && calFallback?.mobileTerminalReady == true)
         check(AuxiliaryInfo.fromCalibrationResponse(body: "{\"code\":0,\"data\":{}}", base: nil) == nil)
+        // 0.87：云端 personalizedData 可能是十六进制字节（"27"），80/10 与标定请求需要 8 位二进制串（"00100111"）。
+        let hexAux = AuxiliaryInfo.from(dict: [
+            "signature": "aabb", "personalizedData": "27",
+            "phoneBrand": "4170706c65", "phoneModel": "6950686f6e6531372c31",
+            "calibrationData": "010203"
+        ], source: "test")!
+        check(hexAux.mobileTerminalReady == true)
+        check(hexAux.personalizedDataText == "00100111")
+        check(AuxiliaryInfo.binaryPersonalized("00100111") == "00100111")
+        check(AuxiliaryInfo.binaryPersonalized("27") == "00100111")
+        check(AuxiliaryInfo.binaryPersonalized("zz") == nil)
+        let personalized = IccdCommands.personalizedRequest(hexAux.personalizedDataText)
+        check(personalized != nil && personalized!.msgId == 0x80 && personalized!.cmdId == 0x10)
+        check(personalized!.encrypted && personalized!.isRequest && !personalized!.isAsync)
+        check(personalized!.tlv.hexString == "010127")
+        check(IccdCommands.personalizedRequest("27") == nil)
         // 0.76：车端 RTC/白名单响应 03/04 同步 ACK 与 03/05 异步响应
         let rtcAck3 = IccdCommands.rtcResSync(type: 3)
         check(rtcAck3.msgId == 3 && rtcAck3.cmdId == 4 && rtcAck3.encrypted && !rtcAck3.isRequest && !rtcAck3.isAsync)

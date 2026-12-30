@@ -43,7 +43,8 @@ enum IccdCommands {
     }
 
     /// 0.86：官方个性化/灵敏度设置（createPersonalizedRequestCmd）：80/10，加密 + isRequest，非异步。
-    /// personalizedData 为 8 位二进制字符串（如 00100111），官方按二进制转 1 字节后发 TLV 01 01 <byte>。
+    /// 0.87：入参只接受 8 位二进制字符串（如 00100111）；调用前用 AuxiliaryInfo.personalizedDataText 把十六进制字节（如 27）转成 8 位二进制。
+    /// 官方按二进制转 1 字节后发 TLV 01 01 <byte>。
     static func personalizedRequest(_ bits: String) -> (msgId: UInt8, cmdId: UInt8, tlv: Data, encrypted: Bool, isRequest: Bool, isAsync: Bool)? {
         let text = bits.trimmingCharacters(in: .whitespacesAndNewlines)
         guard text.count == 8, text.allSatisfy({ $0 == "0" || $0 == "1" }),

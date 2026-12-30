@@ -447,6 +447,14 @@ final class PresenceModel: ObservableObject {
     private var passiveBooted = false
     private var personalizedSentForConnection = false
     private static let passiveEnabledKey = "passive.enabled"
+    /// 0.87：记住本车 CBPeripheral UUID（不写日志/摘要），用于锁屏后台不依赖广播扫描的挂起连接。
+    private static let knownPeripheralKey = "passive.peripheralID"
+    private var knownPeripheralID: UUID? {
+        UserDefaults.standard.string(forKey: Self.knownPeripheralKey).flatMap { UUID(uuidString: $0) }
+    }
+    private var autoRearmDisconnecting = false
+    private var lastConnRSSIRequestAt: TimeInterval?
+    private var lastConnRSSILogAt = Date.distantPast
     @Published private(set) var appStatusText = "未开始"
     private let motionManager = CMMotionManager()
     private var motionMoving = false
@@ -454,7 +462,8 @@ final class PresenceModel: ObservableObject {
     private var lastAppStatusAt: Date?
     private var lastAppStatusValue: AppStatusPolicy.Status?
     private var connectionRangingStarted = false
-    private var rearm = RearmPolicy()
+    /// 0.87：自动重连改用已连接 RSSI 采样（不依赖关屏后停止的广播扫描）；近门限放宽到 -70 dBm，采样间隔上限 6 秒。
+    private var rearm = RearmPolicy(farThreshold: -80, nearThreshold: -70, gapReset: 6.0)
     private var lastRearmSampleAt: TimeInterval?
     private var rearmGeneration = 0
     private var autoRearmCount = 0
@@ -827,8 +836,10 @@ final class PresenceModel: ObservableObject {
     /// 0.64：全量原始收发诊断只写本机 Documents/RisingKeyRawDiag.log，保留上次崩溃前内容；不进入安全摘要。
     func recordRawDiag(_ line: String) {
         let stamped = "\(Date().formatted(date: .omitted, time: .standard)) \(line)"
-        if rawNotifyText.count < 400_000 {
-            rawNotifyText += (rawNotifyText.isEmpty ? "" : "\n") + stamped
+        rawNotifyText += (rawNotifyText.isEmpty ? "" : "\n") + stamped
+        // 0.87：只保留最近约 40 万字符，避免满 40 万后界面“复制原始诊断”停止更新。
+        if rawNotifyText.count > 450_000 {
+            rawNotifyText = String(rawNotifyText.suffix(400_000))
         }
         guard let data = (stamped + "\n").data(using: .utf8) else { return }
         if FileManager.default.fileExists(atPath: rawDiagFileURL.path),
@@ -932,6 +943,7 @@ final class PresenceModel: ObservableObject {
         let wasPassive = passiveEnabled
         if wasPassive { markPassiveDisabled(reason: "vehicleChanged") }
         KeyVault.clear()
+        clearKnownPeripheral()
         if wasPassive && running { toggle() }
     }
 
@@ -1194,6 +1206,7 @@ final class PresenceModel: ObservableObject {
         api.session.vin = ""
         clearHandshake()
         KeyVault.clear()
+        clearKnownPeripheral()
     }
 
     private var countdown: Task<Void, Never>?
@@ -1592,6 +1605,37 @@ final class PresenceModel: ObservableObject {
         lastConfirmedSuffix = picked
     }
 
+    /// 0.87：只在本机记住车辆 CBPeripheral UUID，供锁屏后台挂起连接使用；不进入日志、摘要或 Keychain。
+    private func rememberKnownPeripheral(_ identifier: UUID) {
+        let text = identifier.uuidString
+        if UserDefaults.standard.string(forKey: Self.knownPeripheralKey) != text {
+            UserDefaults.standard.set(text, forKey: Self.knownPeripheralKey)
+        }
+    }
+
+    private func clearKnownPeripheral() {
+        UserDefaults.standard.removeObject(forKey: Self.knownPeripheralKey)
+    }
+
+    /// 0.87：已认证/已连接阶段定期读取连接 RSSI（由心跳、0.5 秒任务和 passiveTick 触发；系统挂起时由心跳唤醒）。
+    private func requestConnectionRSSIIfNeeded(force: Bool = false) {
+        guard running, linkUp, let iccd else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if !force, let last = lastConnRSSIRequestAt, now - last < 1.0 { return }
+        lastConnRSSIRequestAt = now
+        iccd.requestConnectionRSSI()
+    }
+
+    private func handleConnectionRSSI(_ rssi: Int) {
+        guard running, linkUp, !fieldSnap.ended else { return }
+        let now = Date()
+        if now.timeIntervalSince(lastConnRSSILogAt) >= 2.0 {
+            lastConnRSSILogAt = now
+            recordRawDiag("RSSI conn=\(rssi) bg=\(inBackground ? 1 : 0) link=1")
+        }
+        observeAutoRearm(rssi: rssi)
+    }
+
     /// 0.83：按原厂 UAES SDK 的 DigitalKeyService.b.onSensorChanged 逻辑，认证成功后每 5 秒最多上报一次 03/01：
     /// 线性加速度三轴均 < 1 m/s² → APP_STOP_MOVE(04)，否则 APP_MOVE(05)；仅在车端认证成功且连接中发送。
     private func startMotionReporting() {
@@ -1610,6 +1654,7 @@ final class PresenceModel: ObservableObject {
         appStatusTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 do { try await Task.sleep(nanoseconds: 500_000_000) } catch { return }
+                self?.requestConnectionRSSIIfNeeded()
                 self?.maybeSendAppStatus()
             }
         }
@@ -1720,13 +1765,16 @@ final class PresenceModel: ObservableObject {
             refreshRearmStatus()
             return
         }
-        guard Date().timeIntervalSince(lastSeen) <= 2.0, targetPeripheral != nil, currentKeyReady else {
-            append("无感循环：最近 2 秒未命中本车广播或钥匙未就绪，取消本次自动重连")
-            field.noteProtocol("autoRearmSkipped", detail: "noFreshTarget")
+        let nowUptime = ProcessInfo.processInfo.systemUptime
+        guard currentKeyReady, knownPeripheralID != nil || targetPeripheral != nil,
+              let lastSample = lastRearmSampleAt, nowUptime - lastSample <= 6.0 else {
+            append("无感循环：连接 RSSI 不新鲜、无已知车辆标识或钥匙未就绪，取消本次自动重连")
+            field.noteProtocol("autoRearmSkipped", detail: "noFreshRSSI")
             rearm.reset()
             refreshRearmStatus()
             return
         }
+        autoRearmDisconnecting = true
         autoRearmCount += 1
         let n = autoRearmCount
         rearmGeneration += 1
@@ -1758,20 +1806,27 @@ final class PresenceModel: ObservableObject {
     private func finishAutoRearmDisconnect(token: Int, count: Int) {
         guard token == rearmGeneration else { return }
         rearmGeneration += 1
+        autoRearmDisconnecting = false
         guard running, autoRearmEnabled, !fieldSnap.ended, !linkUp, !connecting, currentKeyReady else {
             append("无感循环：重连条件已变化，取消第 \(count) 次自动重连")
             field.noteProtocol("autoRearmCancelled", detail: "n=\(count)")
             refreshRearmStatus()
             return
         }
-        guard Date().timeIntervalSince(lastSeen) <= 2.0, targetPeripheral != nil, canConnectIccd else {
-            append("无感循环：未命中本车广播或状态不允许，取消第 \(count) 次自动重连")
+        let hasKnown = knownPeripheralID != nil
+        let hasFreshScan = Date().timeIntervalSince(lastSeen) <= 2.0 && targetPeripheral != nil
+        guard hasKnown || hasFreshScan else {
+            append("无感循环：无已知车辆标识且未命中本车广播，取消第 \(count) 次自动重连")
             field.noteProtocol("autoRearmSkipped", detail: "noFreshTarget")
             refreshRearmStatus()
             return
         }
         field.noteProtocol("autoRearmConnect", detail: "n=\(count)")
-        connectIccd()
+        if hasFreshScan {
+            connectIccd()
+        } else {
+            connectIccdByKnownPeripheral()
+        }
         refreshRearmStatus()
     }
 
@@ -1820,6 +1875,8 @@ final class PresenceModel: ObservableObject {
         let notifyVehicle = noteBleDisconnectAppStatus()
         rearmGeneration += 1
         rearm.reset()
+        autoRearmDisconnecting = false
+        lastConnRSSIRequestAt = nil
         connectionRangingStarted = false
         cancelProbe()
         manual = false
@@ -1866,6 +1923,36 @@ final class PresenceModel: ObservableObject {
         authFailed = false
         connecting = true
         if !client.connect(to: p) {
+            connecting = false
+            authDone = false
+            field.userCancelledConnection()
+            append("连接未能发起")
+        }
+    }
+
+    /// 0.87：锁屏后台不依赖广播扫描，按已记住的车辆外设 UUID 发起挂起连接（无超时）；车辆进入范围由系统完成连接。
+    private func connectIccdByKnownPeripheral() {
+        guard let identifier = knownPeripheralID else { return }
+        guard running, !connecting, !linkUp, !conflict, !armed, !probing, !fieldSnap.ended, currentKeyReady else {
+            append("本机钥匙未就绪、已有连接请求或本轮已结束；未发起已知车辆连接")
+            return
+        }
+        guard let client = iccd else { return }
+        guard field.requestConnect(keyReady: currentKeyReady) else {
+            append("连接请求未受理（未消耗本轮连接次数）")
+            return
+        }
+        if !suffix.isEmpty { rememberConfirmedSuffix(suffix) }
+        let calibrationTrace = calibrationAttemptLog.isEmpty ? "none" : calibrationAttemptLog.joined(separator: ",")
+        field.noteProtocol("auxiliaryState", detail: "state=\(auxiliaryInfo?.mobileTerminalReady == true ? "ready" : "notReady") src=\(auxiliaryInfo?.source ?? "none") model=\(calibrationModelToken ?? "none") trace=\(calibrationTrace)")
+        client.notifyRoundToken = field.currentRoundId
+        manual = true
+        attemptToken += 1
+        suppressIccdFailure = false
+        authDone = false
+        authFailed = false
+        connecting = true
+        if !client.connect(peripheralID: identifier, timeout: nil) {
             connecting = false
             authDone = false
             field.userCancelledConnection()
@@ -2100,6 +2187,7 @@ final class PresenceModel: ObservableObject {
         }
         let now = Date()
         if linkUp {
+            requestConnectionRSSIIfNeeded()
             if passiveConnectedAt == nil { passiveConnectedAt = now }
             if let connected = passiveConnectedAt,
                PassivePolicy.shouldResetFailures(linkUp: true, stableSeconds: now.timeIntervalSince(connected)) {
@@ -2136,21 +2224,35 @@ final class PresenceModel: ObservableObject {
             setPassiveStatus("连接中")
             return
         }
+        if autoRearmDisconnecting {
+            setPassiveStatus("正在重连")
+            return
+        }
         let fresh = !conflict && targetFresh && ScanPolicy.fresh(now.timeIntervalSince(lastSeen))
+        let hasKnown = knownPeripheralID != nil
         let sinceAttempt = passiveLastAttemptAt.map { now.timeIntervalSince($0) }
+        let canConnectByScan = fresh && targetPeripheral != nil && canConnectIccd
+        let canConnectByKnown = hasKnown && iccd != nil && !armed && !probing && !conflict && !fieldSnap.ended
+        let policyFresh = fresh || hasKnown
+        let policySeenAge = fresh ? now.timeIntervalSince(lastSeen) : 0
         if PassivePolicy.shouldConnect(passiveEnabled: passiveEnabled, running: running, ended: fieldSnap.ended,
                                        linkUp: linkUp, connecting: connecting, keyReady: currentKeyReady,
-                                       targetFresh: fresh, lastSeenAge: now.timeIntervalSince(lastSeen),
+                                       targetFresh: policyFresh, lastSeenAge: policySeenAge,
                                        failures: passiveFailures, secondsSinceLastAttempt: sinceAttempt),
-           canConnectIccd, targetPeripheral != nil {
+           canConnectByScan || canConnectByKnown {
             passiveLastAttemptAt = now
             passiveFailures += 1
             field.noteProtocol("passiveConnectAttempt", detail: "n=\(passiveFailures)")
-            append("常驻无感：命中本车广播，自动连接 ICCE")
-            connectIccd()
+            if canConnectByScan {
+                append("常驻无感：命中本车广播，自动连接 ICCE")
+                connectIccd()
+            } else {
+                append("常驻无感：按已知车辆蓝牙标识发起挂起连接")
+                connectIccdByKnownPeripheral()
+            }
             setPassiveStatus("连接中")
         } else {
-            setPassiveStatus(conflict ? "标识冲突，暂停" : (fresh ? "已命中本车，准备连接" : "扫描中"))
+            setPassiveStatus(conflict ? "标识冲突，暂停" : (fresh ? "已命中本车，准备连接" : (hasKnown ? "等待车辆蓝牙" : "扫描中")))
         }
     }
 
@@ -2198,7 +2300,11 @@ final class PresenceModel: ObservableObject {
     private func sendPersonalizedIfPossible() {
         guard linkUp, !personalizedSentForConnection, let iccd else { return }
         let bits = auxiliaryInfo?.personalizedDataText ?? AuxiliaryInfo.defaultPersonalizedData
-        guard let cmd = IccdCommands.personalizedRequest(bits) else { return }
+        guard let cmd = IccdCommands.personalizedRequest(bits) else {
+            append("个性化设置参数无效，未发送（80/10）")
+            field.noteProtocol("personalizedFailed", detail: "cmd=80/10")
+            return
+        }
         personalizedSentForConnection = true
         do {
             try iccd.send(msgId: cmd.msgId, cmdId: cmd.cmdId, tlv: cmd.tlv,
@@ -2224,6 +2330,9 @@ final class PresenceModel: ObservableObject {
             let notifyVehicle = noteBleDisconnectAppStatus()
             rearmGeneration += 1
             rearm.reset()
+            autoRearmDisconnecting = false
+            lastConnRSSIRequestAt = nil
+            lastConnRSSILogAt = .distantPast
             connectionRangingStarted = false
             autoRearmCount = 0
             cancelProbe()
@@ -2314,16 +2423,19 @@ final class PresenceModel: ObservableObject {
                 client.onNotifyDiag = { [weak self] event, token in self?.field.noteNotify(event, roundToken: token) }
                 client.onPairingCodeHint = { [weak self] in self?.refreshPairingCode() }
                 client.onRawDiag = { [weak self] line in self?.recordRawDiag(line) }
+                client.onConnectionRSSI = { [weak self] rssi in self?.handleConnectionRSSI(rssi) }
                 client.onLinkChange = { [weak self] up in
                     guard let self else { return }
                     self.linkUp = up
                     self.personalizedSentForConnection = false
                     self.rearm.reset()
                     self.lastRearmSampleAt = nil
+                    self.lastConnRSSIRequestAt = nil
                     self.connectionRangingStarted = false
                     self.lastAppStatusAt = nil
                     self.lastAppStatusValue = nil
                     if up {
+                        if let identifier = self.iccd?.peripheralIdentifier { self.rememberKnownPeripheral(identifier) }
                         self.connecting = false
                         self.rkeStatus = "未测试"
                         self.rkeBusy = false
@@ -2331,6 +2443,7 @@ final class PresenceModel: ObservableObject {
                         self.rangingAdvertiseStatus = "未开始"
                         self.appStatusText = "等待车端认证成功后上报"
                         self.field.linkReady()
+                        self.requestConnectionRSSIIfNeeded(force: true)
                     } else {
                         self.connecting = false
                         self.authDone = false
@@ -2427,6 +2540,9 @@ final class PresenceModel: ObservableObject {
             running = true
             rearmGeneration += 1
             rearm.reset()
+            autoRearmDisconnecting = false
+            lastConnRSSIRequestAt = nil
+            lastConnRSSILogAt = .distantPast
             connectionRangingStarted = false
             autoRearmCount = 0
             refreshRearmStatus()
@@ -2620,6 +2736,7 @@ final class PresenceModel: ObservableObject {
             } else {
                 guard fieldSnap.localResponseSent else { return }
                 append("收到车端心跳")
+                requestConnectionRSSIIfNeeded()
             }
             do {
                 guard let iccd else { throw IccdError.notConnected }
@@ -2676,11 +2793,7 @@ final class PresenceModel: ObservableObject {
         targetFresh = false
         authDone = false
         field.markTargetStale()
-        if autoRearmEligible {
-            if let event = rearm.forceAway() { handleRearmEvent(event) }
-        } else {
-            rearm.reset()
-        }
+        // 0.87：自动重连改由已连接 RSSI 驱动，广播过期不再强制记为走远，避免锁屏时扫描停止造成误判。
         updateLiveActivity("15 秒未收到目标广播", force: true)
     }
 
@@ -2757,9 +2870,10 @@ final class PresenceModel: ObservableObject {
         }
         let first = targetPeripheral == nil
         targetPeripheral = peripheral
+        rememberKnownPeripheral(peripheral.identifier)
         if let manufacturerData { targetManufacturerData = manufacturerData }
         refreshPairingCode()
-        observeAutoRearm(rssi: rssi)
+        // 0.87：广播 RSSI 只用于扫描/测距显示，自动重连改由 handleConnectionRSSI 喂入已连接 RSSI。
         updateLiveActivity((band == nil ? "命中车辆广播" : zoneText) + " · " + ScanPolicy.signal(rssi), force: first)
     }
 
@@ -2957,7 +3071,7 @@ struct UnlockGuideView: View {
                     .foregroundStyle(model.passiveEnabled ? Color.green : Color.gray)
                     .fixedSize(horizontal: false, vertical: true)
                 if model.passiveEnabled {
-                    Text("已开启：锁屏/后台保持 ICCE 连接、FFFD 广播、03/01 与心跳；走远后返回自动重连一次触发车端解锁；不发送 RKE。")
+                    Text("已开启：锁屏/后台尽量保持 ICCE 连接、FFFD 广播、03/01 与心跳；走远后返回用已连接 RSSI 判定，自动重连一次触发车端解锁；不依赖关屏广播扫描，不发送 RKE。")
                         .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     Button("停止常驻无感") { model.setPassiveEnabled(false) }
                         .buttonStyle(.borderedProminent)
@@ -2969,7 +3083,7 @@ struct UnlockGuideView: View {
                         Text("暂不可开启：\(blocker)").font(.caption2).foregroundStyle(.orange)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    Text("开启后无需手动打开 App：首次启动后由本机 Keychain 恢复钥匙；系统回收后由蓝牙事件或重新打开 App 自动恢复。用户上滑强杀后 iOS 不会因蓝牙事件自动拉起；免费签名 7 天过期需重签。")
+                    Text("开启后无需手动打开 App：首次启动后由本机 Keychain 恢复钥匙；系统回收后由蓝牙事件或重新打开 App 自动恢复。注意：iOS 在屏幕熄灭时会停止普通广播扫描和 App 定时器，本模式靠保持现有连接、连接 RSSI 与系统挂起连接工作；若连接被系统断开、蓝牙关闭或用户上滑强杀，可能仍需解锁手机并打开 App 恢复。免费签名 7 天过期需重签。")
                         .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 if !model.candidates.isEmpty {
@@ -3024,7 +3138,7 @@ struct UnlockGuideView: View {
                     .font(.caption)
                     .foregroundStyle(model.autoRearmStatus.contains("自动重连（") ? Color.orange : Color.gray)
                     .fixedSize(horizontal: false, vertical: true)
-                Text("原厂 App 不会按锁车状态重连，默认关闭本开关用于验证纯同连接无感：连接后保持同一条 ICCE 连接与 FFFD 广播，走远上锁再走回，由车端根据测距与 03/01 状态自行解锁。若纯同连接仍不解锁，可打开本开关作实验兜底（走远约 6 秒低信号或广播消失 15 秒，再走近约 1.5 秒时自动断开并重连一次 ICCE；使用过 RKE 动作后本轮不再自动重连，失败/超时按原规则停止）。")
+                Text("原厂 App 不会按锁车状态重连，默认关闭本开关用于验证纯同连接无感：连接后保持同一条 ICCE 连接与 FFFD 广播，走远上锁再走回，由车端根据测距与 03/01 状态自行解锁。若纯同连接仍不解锁，可打开本开关作实验兜底（用已连接 RSSI：走远约 6 秒低信号，再走近约 1.5 秒时自动断开并重连一次 ICCE；优先用已记住的车辆蓝牙标识挂起重连，不依赖关屏扫描；使用过 RKE 动作后本轮不再自动重连，失败/超时按原规则停止）。")
                     .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 HStack {
                     Button("连接 ICCE") { model.connectIccd() }

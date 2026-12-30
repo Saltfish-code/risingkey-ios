@@ -149,7 +149,21 @@ struct AuxiliaryInfo: Equatable {
 
     var phoneBrandText: String? { Self.textFromHexOrASCII(phoneBrand) }
     var phoneModelText: String? { Self.textFromHexOrASCII(phoneModel) }
-    var personalizedDataText: String { personalizedData.isEmpty ? Self.defaultPersonalizedData : personalizedData }
+    /// 0.87：标定/钥匙资料里的 personalizedData 是十六进制字节（如 "27"），而原厂标定请求与 80/10 需要 8 位二进制串（"00100111"）。
+    /// 兼容两种输入：8 位 0/1 或 2 位十六进制；无法识别时回退原厂默认值。
+    static func binaryPersonalized(_ raw: String) -> String? {
+        let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.count == 8, t.allSatisfy({ $0 == "0" || $0 == "1" }) { return t }
+        if t.count == 2, let byte = UInt8(t, radix: 16) {
+            let bits = String(byte, radix: 2)
+            return String(repeating: "0", count: 8 - bits.count) + bits
+        }
+        return nil
+    }
+
+    var personalizedDataText: String {
+        Self.binaryPersonalized(personalizedData) ?? Self.defaultPersonalizedData
+    }
 
     var mobileTerminalMissingReason: String? {
         if signature.isEmpty { return "no_signature" }

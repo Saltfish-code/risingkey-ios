@@ -35,6 +35,8 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     var onRKE: ((RKEFlow.Event) -> Void)?
     /// 0.73：车端测距广播状态（started/failed/stopped；仅固定 token）。
     var onRangingAdvertise: ((String) -> Void)?
+    /// 0.87：已连接状态下的 readRSSI 回调（用于锁屏后台不依赖广播扫描的走远→返回判定）。
+    var onConnectionRSSI: ((Int) -> Void)?
 
     private func notifySource(_ characteristic: CBCharacteristic) -> String {
         characteristic.uuid == Self.notifyUUID ? "FFE1" : "其他来源"
@@ -61,6 +63,11 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     private var cancelFallback: Timer?
     // 0.83 (94)：断开前先发 03/01 APP_BLE_DISCONNECT(03)，延迟 0.15 秒再真正断开。
     private var pendingAppDisconnectGeneration = 0
+    // 0.87：连接 RSSI 与最近一次连接过的外设标识（仅内存/由上层持久化 UUID，不写日志）。
+    private var rssiRequestPending = false
+    private(set) var lastPeripheralID: UUID?
+
+    var peripheralIdentifier: UUID? { peripheral?.identifier ?? lastPeripheralID }
 
     enum Link: String {
         case starting = "准备中", scanning = "扫描中", connecting = "连接中"
@@ -97,7 +104,14 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     }
 
     @discardableResult
-    func connect(to candidate: CBPeripheral) -> Bool {
+    func connect(to candidate: CBPeripheral, timeout: TimeInterval? = 20) -> Bool {
+        connect(peripheralID: candidate.identifier, timeout: timeout)
+    }
+
+    /// 0.87：按系统保存的外设 UUID 发起连接/挂起重连（不需要扫描）；timeout=nil 时依赖 CoreBluetooth 的挂起连接，
+    /// 在锁屏后台由系统在车辆广播出现时完成连接。
+    @discardableResult
+    func connect(peripheralID: UUID, timeout: TimeInterval? = 20) -> Bool {
         guard central.state == .poweredOn else {
             onLog("连接端蓝牙未就绪")
             onFailure?("蓝牙状态", nil, nil)
@@ -108,22 +122,36 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
             return false
         }
         // CBPeripheral 必须由发起连接的 central 获取。
-        guard let p = central.retrievePeripherals(withIdentifiers: [candidate.identifier]).first else {
+        guard let p = central.retrievePeripherals(withIdentifiers: [peripheralID]).first else {
             fail("设备已不可用，请重新扫描", phase: "设备不可用")
             return false
         }
         pendingAppDisconnectGeneration += 1
         peripheral = p
+        lastPeripheralID = peripheralID
         connecting = true
         readiness.beginConnect()
         p.delegate = self
         onLog("正在连接，等待服务和通知订阅")
         onProgress?("连接请求已发出", "等待连接回调")
-        timeout = Timer.scheduledTimer(withTimeInterval: 20, repeats: false) { [weak self] _ in
-            self?.fail("连接或订阅超时", phase: "超时")
+        timeout?.invalidate()
+        if let timeout {
+            self.timeout = Timer.scheduledTimer(withTimeInterval: timeout, repeats: false) { [weak self] _ in
+                self?.fail("连接或订阅超时", phase: "超时")
+            }
+        } else {
+            self.timeout = nil
+            onProgress?("等待车辆蓝牙进入范围", "挂起连接（无超时）")
         }
         central.connect(p, options: nil)
         return true
+    }
+
+    /// 0.87：仅由上层在已认证连接活跃时调用；返回结果走 onConnectionRSSI。
+    func requestConnectionRSSI() {
+        guard ready, !rssiRequestPending, let p = peripheral, p.state == .connected else { return }
+        rssiRequestPending = true
+        p.readRSSI()
     }
 
     func disconnect(notifyingVehicle: Bool = false) {
@@ -303,6 +331,7 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         notifyChars = []
         pendingServices = 0
         ready = false
+        rssiRequestPending = false
         readiness.markClosed()
         connecting = false
         subscribing = false
@@ -413,6 +442,13 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     }
 
     // MARK: - CBPeripheralDelegate
+
+    func peripheral(_ peripheral: CBPeripheral, didReadRSSI RSSI: NSNumber, error: Error?) {
+        guard self.peripheral === peripheral else { return }
+        rssiRequestPending = false
+        guard error == nil else { return }
+        onConnectionRSSI?(RSSI.intValue)
+    }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         guard self.peripheral === peripheral else { return }
