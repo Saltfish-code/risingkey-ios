@@ -59,6 +59,8 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     // 0.82：无感循环自动重连时，等待系统真正断开旧连接后再发起新连接。
     private var cancelCompletion: (() -> Void)?
     private var cancelFallback: Timer?
+    // 0.83 (94)：断开前先发 03/01 APP_BLE_DISCONNECT(03)，延迟 0.15 秒再真正断开。
+    private var pendingAppDisconnectGeneration = 0
 
     enum Link: String {
         case starting = "准备中", scanning = "扫描中", connecting = "连接中"
@@ -110,6 +112,7 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
             fail("设备已不可用，请重新扫描", phase: "设备不可用")
             return false
         }
+        pendingAppDisconnectGeneration += 1
         peripheral = p
         connecting = true
         readiness.beginConnect()
@@ -123,7 +126,17 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         return true
     }
 
-    func disconnect() {
+    func disconnect(notifyingVehicle: Bool = false) {
+        if notifyingVehicle, sendAppBleDisconnectIfPossible() {
+            pendingAppDisconnectGeneration += 1
+            let generation = pendingAppDisconnectGeneration
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                guard let self, self.pendingAppDisconnectGeneration == generation else { return }
+                self.disconnect()
+            }
+            return
+        }
+        pendingAppDisconnectGeneration += 1
         cancelFallback?.invalidate()
         cancelFallback = nil
         cancelCompletion = nil
@@ -132,17 +145,47 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         if let p, central.state == .poweredOn { central.cancelPeripheralConnection(p) }
     }
 
-    /// 0.82：先本地清理并取消旧连接，等系统 didDisconnect 后再回调；带 1.5 秒兜底，保证自动重连只发起一次。
-    func disconnectForReconnect(_ completion: @escaping () -> Void) {
-        guard let p = peripheral else { completion(); return }
-        clear()
-        guard central.state == .poweredOn else { completion(); return }
-        cancelFallback?.invalidate()
-        cancelCompletion = completion
-        cancelFallback = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: false) { [weak self] _ in
-            self?.finishCancel()
+    /// 0.83 (94)：按原厂 DigitalKeyService.a()，断开 GATT 前先发 03/01 APP_BLE_DISCONNECT(03)；
+    /// 已就绪且已有会话密钥时才发送，发送失败直接按原流程断开。
+    private func sendAppBleDisconnectIfPossible() -> Bool {
+        guard ready, peripheral?.state == .connected, keyProvider?.k2 != nil, keyProvider?.iv != nil else { return false }
+        let cmd = IccdCommands.appStatusNotify(0x03)
+        do {
+            try send(msgId: cmd.msgId, cmdId: cmd.cmdId, tlv: cmd.tlv,
+                     encrypted: cmd.encrypted, isRequest: cmd.isRequest, isAsync: cmd.isAsync)
+            return true
+        } catch {
+            return false
         }
-        central.cancelPeripheralConnection(p)
+    }
+
+    /// 0.82：先本地清理并取消旧连接，等系统 didDisconnect 后再回调；带 1.5 秒兜底，保证自动重连只发起一次。
+    /// 0.83 (94)：notifyingVehicle=true 时先发 03/01 蓝牙断开(03)，延迟 0.15 秒后再清理并取消连接。
+    func disconnectForReconnect(notifyingVehicle: Bool = false, _ completion: @escaping () -> Void) {
+        guard let p = peripheral else { completion(); return }
+        let start: () -> Void = { [weak self] in
+            guard let self else { return }
+            guard self.peripheral === p else { completion(); return }
+            self.clear()
+            guard self.central.state == .poweredOn else { completion(); return }
+            self.cancelFallback?.invalidate()
+            self.cancelCompletion = completion
+            self.cancelFallback = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: false) { [weak self] _ in
+                self?.finishCancel()
+            }
+            self.central.cancelPeripheralConnection(p)
+        }
+        if notifyingVehicle, sendAppBleDisconnectIfPossible() {
+            pendingAppDisconnectGeneration += 1
+            let generation = pendingAppDisconnectGeneration
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                guard let self else { completion(); return }
+                guard self.pendingAppDisconnectGeneration == generation else { completion(); return }
+                start()
+            }
+        } else {
+            start()
+        }
     }
 
     private func finishCancel() {

@@ -1599,6 +1599,14 @@ final class PresenceModel: ObservableObject {
         }
     }
 
+    /// 0.83 (94)：本地主动断开前（且车端认证已成功）按原厂 DigitalKeyService.a() 先上报 03/01 APP_BLE_DISCONNECT(03)。
+    private func noteBleDisconnectAppStatus() -> Bool {
+        guard linkUp, fieldSnap.carAuthNotify?.hasPrefix("成功") == true else { return false }
+        append("已上报移动终端状态（03/01 蓝牙断开）")
+        field.noteProtocol("appStatusSent", detail: "status=disconnect")
+        return true
+    }
+
     /// 0.82：无感循环状态文案（仅固定文案，不含任何信号/设备数据）。
     private func refreshRearmStatus() {
         if !autoRearmEnabled { autoRearmStatus = "已关闭"; return }
@@ -1674,6 +1682,7 @@ final class PresenceModel: ObservableObject {
         let token = rearmGeneration
         rearm.reset()
         lastRearmSampleAt = nil
+        let notifyVehicle = noteBleDisconnectAppStatus()
         append("无感循环：自动断开旧连接并重连 ICCE（第 \(n) 次）")
         field.noteProtocol("autoRearmStart", detail: "n=\(n)")
         attemptToken += 1
@@ -1687,7 +1696,7 @@ final class PresenceModel: ObservableObject {
         if !conflict && !fieldSnap.ended {
             field.userCancelledConnection()
         }
-        iccd.disconnectForReconnect { [weak self] in
+        iccd.disconnectForReconnect(notifyingVehicle: notifyVehicle) { [weak self] in
             self?.finishAutoRearmDisconnect(token: token, count: n)
         }
         localDisconnect = false
@@ -1757,6 +1766,7 @@ final class PresenceModel: ObservableObject {
     func disconnect() {
         autoConnectTask?.cancel()
         autoConnectTask = nil
+        let notifyVehicle = noteBleDisconnectAppStatus()
         rearmGeneration += 1
         rearm.reset()
         connectionRangingStarted = false
@@ -1773,7 +1783,7 @@ final class PresenceModel: ObservableObject {
         if wasActive && !conflict && !fieldSnap.ended {
             field.userCancelledConnection()
         }
-        iccd?.disconnect()
+        iccd?.disconnect(notifyingVehicle: notifyVehicle)
         localDisconnect = false
         refreshRearmStatus()
         append("已断开连接")
@@ -1930,6 +1940,7 @@ final class PresenceModel: ObservableObject {
         autoConnectTask?.cancel()
         autoConnectTask = nil
         if running {
+            let notifyVehicle = noteBleDisconnectAppStatus()
             rearmGeneration += 1
             rearm.reset()
             connectionRangingStarted = false
@@ -1953,7 +1964,7 @@ final class PresenceModel: ObservableObject {
             computedPairingCode = nil
             targetManufacturerData = nil
             field.userStop()
-            iccd?.disconnect()
+            iccd?.disconnect(notifyingVehicle: notifyVehicle)
             localDisconnect = false
             scanner?.stop()
             targetPeripheral = nil

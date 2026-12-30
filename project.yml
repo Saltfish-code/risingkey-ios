@@ -72,7 +72,7 @@ targets:
         CFBundleDisplayName: 无感验证
         CFBundleIdentifier: com.risingkey.presence
         CFBundleShortVersionString: "0.83"
-        CFBundleVersion: "93"
+        CFBundleVersion: "94"
         RKShortCommit: "dev"
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
@@ -123,6 +123,6 @@ targets:
       properties:
         CFBundleDisplayName: 无感验证
         CFBundleShortVersionString: "0.83"
-        CFBundleVersion: "93"
+        CFBundleVersion: "94"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
