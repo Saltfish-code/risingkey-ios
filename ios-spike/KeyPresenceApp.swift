@@ -1116,6 +1116,8 @@ final class PresenceModel: ObservableObject {
     /// 0.72：移动终端信息/标定数据（仅内存；不写日志/摘要/磁盘）。
     private var auxiliaryInfo: AuxiliaryInfo?
     private var calibrationTask: Task<Void, Never>?
+    /// 0.90：标定任务令牌；任务结束时只清理自己，避免误清后续新任务。
+    private var calibrationTaskToken: UUID?
     /// 0.78：标定实际采用的机型 token 与每次候选尝试的固定结果（不含具体机型值/响应原文）。
     private var calibrationModelToken: String?
     private var calibrationAttemptLog: [String] = []
@@ -1228,8 +1230,17 @@ final class PresenceModel: ObservableObject {
             (brand: "iPhone", model: "iPhone16,1", token: "official15Pro")
         ]
         let personalized = base?.personalizedDataText ?? AuxiliaryInfo.defaultPersonalizedData
+        calibrationTask?.cancel()
+        let taskToken = UUID()
+        calibrationTaskToken = taskToken
         calibrationTask = Task { @MainActor [weak self] in
             guard let self else { return }
+            defer {
+                if self.calibrationTaskToken == taskToken {
+                    self.calibrationTask = nil
+                    self.calibrationTaskToken = nil
+                }
+            }
             for (index, candidate) in candidates.enumerated() {
                 guard !Task.isCancelled else { return }
                 let step = index + 1
@@ -2490,11 +2501,16 @@ final class PresenceModel: ObservableObject {
             return
         }
         let hasKnown = knownPeripheralID != nil
-        if !hasKnown, !conflict, scanner?.isRequested != true, let target = passiveTargetSuffix {
-            // 0.90 低功耗：没有已知外设可挂起连接时才恢复广播扫描；有已知外设时只挂起连接，不扫描。
-            append("常驻无感：无已知车辆标识，恢复广播扫描")
+        let shouldFallbackScan = !hasKnown || passiveFailures > 0
+        if shouldFallbackScan, !conflict, scanner?.isScanningActive != true, let target = passiveTargetSuffix {
+            // 0.90 低功耗：有已知外设且未失败时只用挂起连接不扫描；无已知外设或挂起连接失败后才恢复广播扫描。
+            append("常驻无感：恢复广播扫描（无已知车辆标识或挂起连接失败）")
             suffix = target
-            scanner?.start(suffix: target)
+            if scanner?.isRequested == true {
+                scanner?.resumeScan()
+            } else {
+                scanner?.start(suffix: target)
+            }
         }
         let fresh = !conflict && targetFresh && ScanPolicy.fresh(now.timeIntervalSince(lastSeen))
         if let retry = passiveStartRetryAt, now < retry {
@@ -2793,8 +2809,8 @@ final class PresenceModel: ObservableObject {
                     self.lastAppStatusValue = nil
                     if up {
                         if let identifier = self.iccd?.peripheralIdentifier { self.rememberKnownPeripheral(identifier) }
-                        // 0.90 低功耗：链路建立后停止广播扫描；靠近/返回用已连接 RSSI 与已知外设挂起连接，不再持续扫。
-                        self.scanner?.stop()
+                        // 0.90 低功耗：链路建立后暂停广播扫描（保留蓝牙状态回调）；靠近/返回用已连接 RSSI 与已知外设挂起连接。
+                        self.scanner?.suspendScan()
                         self.connecting = false
                         self.rkeStatus = "未测试"
                         self.rkeBusy = false
@@ -2812,6 +2828,14 @@ final class PresenceModel: ObservableObject {
                         self.rkeStatus = "连接已断开，未测试"
                         self.rangingAdvertiseStatus = "已停止（连接断开）"
                         self.appStatusText = "连接断开，暂停上报"
+                        // 0.90：手动（非常驻）模式断开后恢复扫描，避免连过一次后无法再发现车辆广播。
+                        if !self.passiveEnabled, self.running, !self.fieldSnap.ended, !self.suffix.isEmpty {
+                            if self.scanner?.isRequested == true {
+                                self.scanner?.resumeScan()
+                            } else {
+                                self.scanner?.start(suffix: self.suffix)
+                            }
+                        }
                     }
                     self.refreshRearmStatus()
                     self.passiveHealthCheck(reason: up ? "linkUp" : "linkDown")
@@ -2922,11 +2946,11 @@ final class PresenceModel: ObservableObject {
             refreshRearmStatus()
             startMotionReporting()
             startLiveActivity()
-            if passiveEnabled && knownPeripheralID != nil {
-                // 0.90 低功耗：已有已知车辆外设，直接用挂起连接等系统唤醒，不启动高占空比广播扫描。
+            let suspendScan = passiveEnabled && knownPeripheralID != nil
+            // 0.90 低功耗：已有已知车辆外设时请求扫描器但暂停实际扫描，保留蓝牙状态回调，直接走挂起连接。
+            scanner?.start(suffix: suffix, suspended: suspendScan)
+            if suspendScan {
                 append("常驻无感：使用已知车辆挂起连接（不启动扫描）")
-            } else {
-                scanner?.start(suffix: suffix)
             }
             if passiveEnabled {
                 if !autoRearmEnabled { autoRearmEnabled = true }
