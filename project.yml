@@ -53,6 +53,8 @@ targets:
           cat ios-spike/ScanPolicy.swift Tests/FreshnessChecks.swift | xcrun --sdk macosx swift -
           test -s Tests/RearmChecks.swift
           cat ios-spike/RearmPolicy.swift Tests/RearmChecks.swift | xcrun --sdk macosx swift -
+          test -s Tests/AppStatusChecks.swift
+          cat ios-spike/AppStatusPolicy.swift Tests/AppStatusChecks.swift | xcrun --sdk macosx swift -
           test -s Tests/PairingChecks.swift
           cat ios-spike/PairingCode.swift Tests/PairingChecks.swift | xcrun --sdk macosx swift -
         basedOnDependencyAnalysis: false
@@ -69,8 +71,8 @@ targets:
         CFBundleName: KeyPresence
         CFBundleDisplayName: 无感验证
         CFBundleIdentifier: com.risingkey.presence
-        CFBundleShortVersionString: "0.82"
-        CFBundleVersion: "92"
+        CFBundleShortVersionString: "0.83"
+        CFBundleVersion: "93"
         RKShortCommit: "dev"
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
@@ -120,7 +122,7 @@ targets:
       path: PresenceWidget/Info.plist
       properties:
         CFBundleDisplayName: 无感验证
-        CFBundleShortVersionString: "0.82"
-        CFBundleVersion: "92"
+        CFBundleShortVersionString: "0.83"
+        CFBundleVersion: "93"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension

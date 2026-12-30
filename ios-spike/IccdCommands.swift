@@ -35,10 +35,11 @@ enum IccdCommands {
         return (0x02, 0x05, tlv, true, true)
     }
 
-    /// 移动终端状态通知（01~07）
-    static func appStatusNotify(_ status: UInt8) -> (msgId: UInt8, cmdId: UInt8, tlv: Data, encrypted: Bool, isRequest: Bool) {
+    /// 0.83：移动终端状态通知（01~07），按官方 createAppStatsNotifyCmd：03/01、加密 + isRequest + 异步。
+    /// 原厂 SDK 自动使用 04=APP_STOP_MOVE、05=APP_MOVE（每 5 秒最多一次）；07=APP_ONLINE 等为固定码。
+    static func appStatusNotify(_ status: UInt8) -> (msgId: UInt8, cmdId: UInt8, tlv: Data, encrypted: Bool, isRequest: Bool, isAsync: Bool) {
         let tlv = IccdFramer.tlv(tag: 0x01, hex: String(format: "%02x", status))
-        return (0x03, 0x01, tlv, true, false)
+        return (0x03, 0x01, tlv, true, true, true)
     }
 
     /// 车主钥匙 K1 下发 Step 2：获取车辆激活状态

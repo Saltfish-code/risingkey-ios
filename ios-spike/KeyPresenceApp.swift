@@ -3,6 +3,7 @@ import Combine
 import UIKit
 import ActivityKit
 import CoreBluetooth
+import CoreMotion
 import Security
 
 final class KeySession: IccdSessionKeyProvider {
@@ -423,13 +424,20 @@ final class PresenceModel: ObservableObject {
     private var suppressIccdFailure = false
     private var bluetoothWasUnavailable = false
     /// 0.82：无感循环（自动重连）开关与状态；仅在本轮运行、已连接且测距广播已启动、未使用 RKE 动作时生效。
-    @Published var autoRearmEnabled = true {
+    /// 0.83：原厂 App 并没有按锁车状态重连；默认关闭，只作为实验兜底，先验证原厂 03/01 运动状态上报的纯同连接无感。
+    @Published var autoRearmEnabled = false {
         didSet {
             if !autoRearmEnabled { rearm.reset() }
             refreshRearmStatus()
         }
     }
     @Published private(set) var autoRearmStatus = "未启用"
+    @Published private(set) var appStatusText = "未开始"
+    private let motionManager = CMMotionManager()
+    private var motionMoving = false
+    private var appStatusTask: Task<Void, Never>?
+    private var lastAppStatusAt: Date?
+    private var lastAppStatusValue: AppStatusPolicy.Status?
     private var connectionRangingStarted = false
     private var rearm = RearmPolicy()
     private var lastRearmSampleAt: TimeInterval?
@@ -1533,6 +1541,64 @@ final class PresenceModel: ObservableObject {
         lastConfirmedSuffix = picked
     }
 
+    /// 0.83：按原厂 UAES SDK 的 DigitalKeyService.b.onSensorChanged 逻辑，认证成功后每 5 秒最多上报一次 03/01：
+    /// 线性加速度三轴均 < 1 m/s² → APP_STOP_MOVE(04)，否则 APP_MOVE(05)；仅在车端认证成功且连接中发送。
+    private func startMotionReporting() {
+        stopMotionReporting()
+        if motionManager.isDeviceMotionAvailable {
+            motionManager.deviceMotionUpdateInterval = 0.1
+            motionManager.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
+                guard let self, let motion else { return }
+                let a = motion.userAcceleration
+                self.motionMoving = AppStatusPolicy.status(userAccelerationX: a.x, y: a.y, z: a.z) == .move
+            }
+        } else {
+            append("本机不支持设备运动采样，03/01 将按静止上报")
+        }
+        appStatusText = "等待车端认证成功后上报"
+        appStatusTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds: 500_000_000) } catch { return }
+                self?.maybeSendAppStatus()
+            }
+        }
+    }
+
+    private func stopMotionReporting() {
+        appStatusTask?.cancel()
+        appStatusTask = nil
+        if motionManager.isDeviceMotionActive { motionManager.stopDeviceMotionUpdates() }
+        motionMoving = false
+        lastAppStatusAt = nil
+        lastAppStatusValue = nil
+        appStatusText = "未开始"
+    }
+
+    private func maybeSendAppStatus() {
+        guard running, linkUp, !connecting, !fieldSnap.ended,
+              fieldSnap.carAuthNotify?.hasPrefix("成功") == true, let iccd else { return }
+        let now = Date()
+        guard AppStatusPolicy.due(now: now.timeIntervalSinceReferenceDate,
+                                  last: lastAppStatusAt?.timeIntervalSinceReferenceDate) else { return }
+        let status: AppStatusPolicy.Status = motionMoving ? .move : .stopMove
+        let value: UInt8 = status == .move ? 0x05 : 0x04
+        let cmd = IccdCommands.appStatusNotify(value)
+        do {
+            try iccd.send(msgId: cmd.msgId, cmdId: cmd.cmdId, tlv: cmd.tlv,
+                          encrypted: cmd.encrypted, isRequest: cmd.isRequest, isAsync: cmd.isAsync)
+            lastAppStatusAt = now
+            let changed = lastAppStatusValue != status
+            lastAppStatusValue = status
+            appStatusText = status == .move ? "已上报：移动（03/01，每 5 秒）" : "已上报：静止（03/01，每 5 秒）"
+            if changed {
+                append("已上报移动终端状态（03/01 \(status == .move ? "移动" : "静止")）")
+                field.noteProtocol("appStatusSent", detail: "status=\(status == .move ? "move" : "stop")")
+            }
+        } catch {
+            append("移动终端状态上报失败 错误码 \((error as NSError).code)")
+        }
+    }
+
     /// 0.82：无感循环状态文案（仅固定文案，不含任何信号/设备数据）。
     private func refreshRearmStatus() {
         if !autoRearmEnabled { autoRearmStatus = "已关闭"; return }
@@ -1750,7 +1816,7 @@ final class PresenceModel: ObservableObject {
         let c = IccdCommands.appStatusNotify(0x07)
         run {
             _ = try self.iccd?.send(msgId: c.msgId, cmdId: c.cmdId, tlv: c.tlv,
-                                    encrypted: c.encrypted, isRequest: c.isRequest)
+                                    encrypted: c.encrypted, isRequest: c.isRequest, isAsync: c.isAsync)
         }
     }
 
@@ -1897,6 +1963,7 @@ final class PresenceModel: ObservableObject {
             activity = nil
             running = false
             stateText = "已停止"
+            stopMotionReporting()
             refreshRearmStatus()
             archive()
         } else {
@@ -1961,12 +2028,15 @@ final class PresenceModel: ObservableObject {
                     self.rearm.reset()
                     self.lastRearmSampleAt = nil
                     self.connectionRangingStarted = false
+                    self.lastAppStatusAt = nil
+                    self.lastAppStatusValue = nil
                     if up {
                         self.connecting = false
                         self.rkeStatus = "未测试"
                         self.rkeBusy = false
                         self.rkeActionUsed = false
                         self.rangingAdvertiseStatus = "未开始"
+                        self.appStatusText = "等待车端认证成功后上报"
                         self.field.linkReady()
                     } else {
                         self.connecting = false
@@ -1975,6 +2045,7 @@ final class PresenceModel: ObservableObject {
                         self.rkeActionUsed = false
                         self.rkeStatus = "连接已断开，未测试"
                         self.rangingAdvertiseStatus = "已停止（连接断开）"
+                        self.appStatusText = "连接断开，暂停上报"
                     }
                     self.refreshRearmStatus()
                 }
@@ -2066,6 +2137,7 @@ final class PresenceModel: ObservableObject {
             connectionRangingStarted = false
             autoRearmCount = 0
             refreshRearmStatus()
+            startMotionReporting()
             startLiveActivity()
             scanner?.start(suffix: suffix)
         }
@@ -2619,13 +2691,19 @@ struct UnlockGuideView: View {
                     .font(.caption)
                     .foregroundStyle(model.rangingAdvertiseStatus.hasPrefix("广播中") ? Color.green : Color.gray)
                     .fixedSize(horizontal: false, vertical: true)
-                Toggle("无感循环：走远再返回时自动重连 ICCE", isOn: $model.autoRearmEnabled)
+                Text("03/01 运动状态上报（原厂逻辑）：\(model.appStatusText)")
+                    .font(.caption)
+                    .foregroundStyle(model.appStatusText.hasPrefix("已上报") ? Color.green : Color.gray)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("按原厂 UAES SDK：车端认证成功后注册运动传感器，每 5 秒最多上报一次 03/01：去重力三轴加速度均 < 1 m/s² 上报 04（静止），否则上报 05（移动）。不加车控命令。")
+                    .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Toggle("无感循环（实验兜底）：走远再返回时自动重连 ICCE", isOn: $model.autoRearmEnabled)
                     .font(.caption)
                 Text("无感循环状态：\(model.autoRearmStatus)")
                     .font(.caption)
                     .foregroundStyle(model.autoRearmStatus.contains("自动重连（") ? Color.orange : Color.gray)
                     .fixedSize(horizontal: false, vertical: true)
-                Text("现场实测：车端只在新的 ICCE 连接/认证并启动 FFFD 广播后约 2–3 秒无感解锁；同一连接内走远上锁后再走近不会再次解锁。开启后，检测到持续走远（低信号约 6 秒或广播消失 15 秒）再持续走近（约 1.5 秒）时，App 会自动断开并重连一次 ICCE，认证、02/06、02/01、FFFD 广播、RTC 全自动。使用过 RKE 动作后本轮不再自动重连；失败/超时仍按原规则停止，不反复重试。")
+                Text("原厂 App 不会按锁车状态重连，默认关闭本开关用于验证纯同连接无感：连接后保持同一条 ICCE 连接与 FFFD 广播，走远上锁再走回，由车端根据测距与 03/01 状态自行解锁。若纯同连接仍不解锁，可打开本开关作实验兜底（走远约 6 秒低信号或广播消失 15 秒，再走近约 1.5 秒时自动断开并重连一次 ICCE；使用过 RKE 动作后本轮不再自动重连，失败/超时按原规则停止）。")
                     .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 HStack {
                     Button("连接 ICCE") { model.connectIccd() }
