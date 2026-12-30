@@ -74,10 +74,10 @@ struct GarageRoot: View {
                     }.accessibilityElement(children: .combine)
                     if model.passiveEnabled {
                         HStack(spacing: Design.compact) {
-                            Image(systemName: model.passiveHealthOK ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                                .foregroundStyle(model.passiveHealthOK ? Design.accent : Design.warning)
-                            Text("常驻无感：\(model.passiveDisplayStatus)")
-                                .font(Design.caption).foregroundStyle(Design.secondaryText)
+                            Image(systemName: model.passiveHealthSymbol)
+                                .foregroundStyle(model.passiveHealthColor)
+                            Text("常驻无感：\(model.passiveDisplayStatus) · \(model.passiveHealthLabel)")
+                                .font(Design.caption).foregroundStyle(model.passiveHealthColor)
                                 .fixedSize(horizontal: false, vertical: true)
                             Spacer()
                         }.accessibilityElement(children: .combine)
@@ -268,8 +268,8 @@ struct GarageRoot: View {
         .onChange(of: phase) { _, value in
             if value == .background && keyLink.state != .connected { keyLink.stop() }
             session.phase(value)
+            // 0.93：前台恢复只在 recordPhase(.active) 一个入口执行，避免重复清零失败/重试状态。
             model.recordPhase(value)
-            if value == .active { model.passiveHealthCheck(reason: "foreground") }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { selection in
             do {

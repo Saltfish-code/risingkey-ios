@@ -43,6 +43,8 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     }
 
     private var timeout: Timer?
+    /// 0.93（E26）：挂起连接等待车辆可无超时，但系统已连上后的服务发现/订阅初始化必须有独立超时。
+    private static let gattInitTimeout: TimeInterval = 20.0
     private var ready = false
     private var readiness = LinkReadiness()
     private var connecting = false
@@ -346,6 +348,15 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         if let phase { onFailure?(phase, domain, code) }
     }
 
+    /// 0.93（E26）：didConnect 后启动独立的 20 秒 GATT 初始化超时；服务/特征/订阅完成后由 publishReady 取消。
+    private func armGattInitTimeout() {
+        timeout?.invalidate()
+        timeout = Timer.scheduledTimer(withTimeInterval: Self.gattInitTimeout, repeats: false) { [weak self] _ in
+            self?.fail("连接或订阅超时", phase: "超时")
+        }
+        onLog("已连接，GATT 初始化超时 \(Int(Self.gattInitTimeout)) 秒")
+    }
+
     /// 发送一条 ICCE 命令；encrypted=true 时用会话密钥 AES-128-CBC 加密
     func send(msgId: UInt8, cmdId: UInt8, tlv: Data,
               encrypted: Bool = false, isRequest: Bool = false, isAsync: Bool = false) throws {
@@ -418,6 +429,7 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         readiness.connected()
         onProgress?("系统已连接", "等待服务发现")
         onLog("已连接，开始发现服务")
+        armGattInitTimeout()
         peripheral.discoverServices(nil)
     }
 

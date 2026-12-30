@@ -82,6 +82,12 @@ check(!PassivePolicy.canRestartRound(passiveEnabled: true, running: true, ended:
 check(PassivePolicy.shouldResetFailures(linkUp: true, stableSeconds: 60), "stable minute resets failures")
 check(!PassivePolicy.shouldResetFailures(linkUp: true, stableSeconds: 59), "less than a minute does not reset")
 check(!PassivePolicy.shouldResetFailures(linkUp: false, stableSeconds: 600), "disconnected does not reset")
+check(PassivePolicy.shouldResetFailures(linkUp: true, eventFresh: true, stableSeconds: 60),
+      "stable minute with fresh event resets failures")
+check(!PassivePolicy.shouldResetFailures(linkUp: true, eventFresh: false, stableSeconds: 600),
+      "stable minute with stale event does not reset failures (E30)")
+check(!PassivePolicy.shouldResetFailures(linkUp: false, eventFresh: true, stableSeconds: 600),
+      "disconnected with fresh flag still does not reset failures (E30)")
 
 // 0.91：锁车走远提前重建策略（连续 ≤ -86 dBm 满 3 秒触发一次）。
 var away = AwayRebuildPolicy()
@@ -120,5 +126,46 @@ check(!away.observe(rssi: -86, at: 0), "exact threshold starts hold")
 check(!away.observe(rssi: -86, at: 1), "exact threshold 1s")
 check(!away.observe(rssi: -86, at: 2.9), "exact threshold just before 3s")
 check(away.observe(rssi: -86, at: 3), "exact threshold triggers at 3s")
+
+// 0.93（E27/E30）：常驻健康等级纯逻辑回归（不依赖 CoreBluetooth）。
+func health(_ edit: (inout PassiveHealthInput) -> Void) -> PassiveHealthLevel {
+    var i = PassiveHealthInput()
+    i.passiveEnabled = true
+    i.keyReady = true
+    i.suffixSelected = true
+    i.running = true
+    i.loopAlive = true
+    i.linkUp = true
+    i.authOK = true
+    i.rangingStarted = true
+    i.eventFresh = true
+    edit(&i)
+    return PassiveHealthPolicy.level(i)
+}
+check(PassiveHealthPolicy.level(PassiveHealthInput()) == .off, "health off when passive disabled")
+check(health { _ in } == .normal, "health normal when linked/auth/ranging and event fresh")
+check(health { $0.eventFresh = false } == .abnormal, "E30: stale vehicle events show abnormal, not normal")
+check(health { $0.bluetoothAvailable = false } == .unavailable, "E27: bluetooth off shows unavailable even when linked")
+check(health { $0.keyReady = false } == .unavailable, "E27: missing key shows unavailable")
+check(health { $0.suffixSelected = false } == .unavailable, "E27: missing vehicle suffix shows unavailable")
+check(health { $0.loopAlive = false } == .unavailable, "E27: dead passive loop shows unavailable")
+check(health { $0.running = false; $0.linkUp = false } == .recovering, "not running yet shows recovering")
+check(health { $0.connecting = true; $0.linkUp = false; $0.authOK = false; $0.rangingStarted = false } == .recovering,
+      "connecting shows recovering")
+check(health { $0.reconnecting = true } == .recovering, "auto-rearm reconnect shows recovering")
+check(health { $0.linkUp = false; $0.authOK = false; $0.rangingStarted = false; $0.eventFresh = false; $0.running = true } == .waiting,
+      "linked down without failures shows waiting for vehicle")
+check(health { $0.linkUp = false; $0.authOK = false; $0.rangingStarted = false; $0.eventFresh = false; $0.failures = 2 } == .recovering,
+      "consecutive failures show recovering during backoff")
+check(health { $0.linkUp = false; $0.authOK = false; $0.rangingStarted = false; $0.eventFresh = false; $0.fieldEnded = true } == .recovering,
+      "ended round waiting backoff shows recovering")
+check(health { $0.linkUp = false; $0.authOK = false; $0.rangingStarted = false; $0.eventFresh = false; $0.retryScheduled = true } == .recovering,
+      "retry throttle shows recovering")
+check(health { $0.linkUp = true; $0.authOK = false } == .recovering, "linked waiting auth shows recovering")
+check(health { $0.linkUp = true; $0.rangingStarted = false } == .recovering, "linked waiting ranging shows recovering")
+check(PassiveHealthLevel.normal.label == "正常" && PassiveHealthLevel.waiting.label == "等待车辆"
+      && PassiveHealthLevel.recovering.label == "恢复中" && PassiveHealthLevel.abnormal.label == "状态异常"
+      && PassiveHealthLevel.unavailable.label == "不可用" && PassiveHealthLevel.off.label == "未开启",
+      "health labels match UI contract")
 
 print("PassiveChecks OK: \(checks) checks")

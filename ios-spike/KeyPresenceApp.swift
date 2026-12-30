@@ -69,9 +69,9 @@ struct AdvancedView: View {
                                     .primaryAction()
                                 Text(model.stateText)
                                     .font(Design.caption).foregroundStyle(Design.secondaryText)
-                                Text("常驻无感：\(model.passiveDisplayStatus)")
+                                Text("常驻无感：\(model.passiveDisplayStatus) · \(model.passiveHealthLabel)")
                                     .font(Design.caption)
-                                    .foregroundStyle(model.passiveEnabled ? (model.passiveHealthOK ? Color.green : Color.orange) : Design.secondaryText)
+                                    .foregroundStyle(model.passiveHealthColor)
                                     .fixedSize(horizontal: false, vertical: true)
                                 if model.passiveEnabled {
                                     Text(model.passiveHealthSummary)
@@ -461,10 +461,53 @@ final class PresenceModel: ObservableObject {
         guard let task = passiveLoopTask else { return false }
         return !task.isCancelled
     }
-    var passiveHealthOK: Bool {
-        // 0.91：连续失败只进入退避，不再算暂停；循环在跑就继续健康。
-        passiveEnabled && currentKeyReady && passiveTargetSuffix != nil && running && passiveLoopAlive
+    /// 0.93：首页/引导页/诊断页共用的健康等级，综合蓝牙、链路、认证、测距广播与车端事件新鲜度。
+    var passiveHealthLevel: PassiveHealthLevel {
+        let fresh: Bool
+        if let frame = lastCarFrameAt {
+            fresh = Date().timeIntervalSince(frame) <= 15
+        } else {
+            fresh = false
+        }
+        return PassiveHealthPolicy.level(PassiveHealthInput(
+            passiveEnabled: passiveEnabled,
+            keyReady: currentKeyReady,
+            suffixSelected: passiveTargetSuffix != nil,
+            running: running,
+            loopAlive: passiveLoopAlive,
+            bluetoothAvailable: !bluetoothWasUnavailable,
+            connecting: connecting,
+            reconnecting: autoRearmDisconnecting,
+            linkUp: linkUp,
+            authOK: fieldSnap.carAuthNotify?.hasPrefix("成功") == true,
+            rangingStarted: connectionRangingStarted,
+            eventFresh: fresh,
+            fieldEnded: fieldSnap.ended,
+            failures: passiveFailures,
+            retryScheduled: passiveStartRetryAt != nil))
     }
+    var passiveHealthLabel: String { passiveHealthLevel.label }
+    var passiveHealthSymbol: String {
+        switch passiveHealthLevel {
+        case .normal: return "checkmark.circle.fill"
+        case .waiting: return "clock"
+        case .recovering: return "arrow.clockwise.circle.fill"
+        case .abnormal: return "exclamationmark.triangle.fill"
+        case .unavailable: return "xmark.octagon.fill"
+        case .off: return "circle.dashed"
+        }
+    }
+    var passiveHealthColor: Color {
+        switch passiveHealthLevel {
+        case .normal: return .green
+        case .waiting: return .blue
+        case .recovering: return .yellow
+        case .abnormal: return .orange
+        case .unavailable: return .red
+        case .off: return Design.secondaryText
+        }
+    }
+    var passiveHealthOK: Bool { passiveHealthLevel == .normal }
 
     /// 0.88：脱敏常驻运行摘要（只含固定阶段、布尔、计数与时间差；不含 UUID、VIN、RSSI 数值、帧内容）。
     var passiveHealthSummary: String {
@@ -474,6 +517,7 @@ final class PresenceModel: ObservableObject {
             return String(format: "%.1fs", max(0, now.timeIntervalSince(date)))
         }
         let active = passiveHealthOK
+        let level = passiveHealthLevel
         let enabled = passiveEnabled ? 1 : 0
         let loop = passiveLoopAlive ? 1 : 0
         let round = running ? 1 : 0
@@ -486,7 +530,7 @@ final class PresenceModel: ObservableObject {
         let reconnects = autoRearmCount
         let lockFresh = awayRebuildArmed ? 1 : 0
         let quiet = postLeaveQuiet ? 1 : 0
-        return "常驻健康: phase=\(passivePhaseToken(at: now)) active=\(active ? 1 : 0) enabled=\(enabled) loop=\(loop) round=\(round) link=\(link) auth=\(auth) ranging=\(ranging) knownCar=\(known) bt=\(bluetooth) failures=\(failures) reconnects=\(reconnects) lockFresh=\(lockFresh) quiet=\(quiet) loopRestarts=\(passiveLoopRestarts) tickAge=\(age(lastPassiveTickAt)) frameAge=\(age(lastCarFrameAt)) rssiAge=\(age(lastConnRSSIAt))"
+        return "常驻健康: phase=\(passivePhaseToken(at: now)) active=\(active ? 1 : 0) level=\(level.rawValue) enabled=\(enabled) loop=\(loop) round=\(round) link=\(link) auth=\(auth) ranging=\(ranging) knownCar=\(known) bt=\(bluetooth) failures=\(failures) reconnects=\(reconnects) lockFresh=\(lockFresh) quiet=\(quiet) loopRestarts=\(passiveLoopRestarts) tickAge=\(age(lastPassiveTickAt)) frameAge=\(age(lastCarFrameAt)) rssiAge=\(age(lastConnRSSIAt))"
     }
 
     /// 0.88：实际运行阶段 token；界面状态、健康摘要和健康检查都从同一组真实状态推导。
@@ -2651,8 +2695,7 @@ final class PresenceModel: ObservableObject {
         guard passiveEnabled else { return }
         if reason == "foreground" {
             let pendingSince = passiveLastAttemptAt
-            // 0.92：回前台退出后台静默，恢复自动检查；失败退避清零并立即尝试。
-            clearPostLeaveState()
+            // 0.93：回前台只清零失败/退避并处理超过 8 秒的旧挂起连接；不打断离车活跃窗口/静默等车辆观察状态。
             resetPassiveFailureBudget(reason: "foreground", clearAttempt: false)
             if currentKeyReady, passiveTargetSuffix != nil, running, !linkUp, connecting,
                let attemptedAt = pendingSince, Date().timeIntervalSince(attemptedAt) > 8 {
@@ -2719,7 +2762,15 @@ final class PresenceModel: ObservableObject {
         if businessReady {
             // 0.92：稳定连接只随约 2 秒心跳读 RSSI；只有短暂活跃窗口内才加速到 1 秒，静默/行车时不加速。
             if shouldAccelerateConnectionRSSI() { requestConnectionRSSIIfNeeded() }
-            if let frame = lastCarFrameAt, now.timeIntervalSince(frame) > 15 {
+            // 0.93：链路存在、事件新鲜、业务稳定分开统计；车端事件超时期间不累计稳定时间、不重置自动重连计数。
+            let eventStale: Bool
+            if let frame = lastCarFrameAt {
+                eventStale = now.timeIntervalSince(frame) > 15
+            } else {
+                eventStale = true
+            }
+            if eventStale {
+                passiveConnectedAt = nil
                 if !passiveStaleNoticeShown {
                     passiveStaleNoticeShown = true
                     append("常驻健康：已连接但超过 15 秒无车端帧，标记为超时")
@@ -2727,12 +2778,13 @@ final class PresenceModel: ObservableObject {
                 }
             } else {
                 passiveStaleNoticeShown = false
-            }
-            if passiveConnectedAt == nil { passiveConnectedAt = now }
-            if let connected = passiveConnectedAt,
-               PassivePolicy.shouldResetFailures(linkUp: true, stableSeconds: now.timeIntervalSince(connected)) {
-                // 0.87：常驻稳定连接满 60 秒视为新周期，重置本轮自动重连计数，避免日常多次走远后触顶 12 次。
-                autoRearmCount = 0
+                if passiveConnectedAt == nil { passiveConnectedAt = now }
+                if let connected = passiveConnectedAt,
+                   PassivePolicy.shouldResetFailures(linkUp: true, eventFresh: true,
+                                                     stableSeconds: now.timeIntervalSince(connected)) {
+                    // 0.87：常驻稳定连接满 60 秒视为新周期，重置本轮自动重连计数，避免日常多次走远后触顶 12 次。
+                    autoRearmCount = 0
+                }
             }
         } else {
             passiveConnectedAt = nil
@@ -3833,12 +3885,12 @@ struct UnlockGuideView: View {
                 }
                 Divider()
                 Text("常驻无感（日常模式）").font(.headline)
-                Text("常驻无感状态：\(model.passiveDisplayStatus)")
+                Text("常驻无感状态：\(model.passiveDisplayStatus) · \(model.passiveHealthLabel)")
                     .font(.caption)
-                    .foregroundStyle(model.passiveEnabled ? (model.passiveHealthOK ? Color.green : Color.orange) : Color.gray)
+                    .foregroundStyle(model.passiveHealthColor)
                     .fixedSize(horizontal: false, vertical: true)
                 if model.passiveEnabled {
-                    Text("已开启：锁屏/后台尽量保持 ICCE 连接、FFFD 广播、03/01 与心跳；走远后返回用已连接 RSSI 判定，自动重连一次触发车端解锁；不依赖关屏广播扫描，不发送 RKE。")
+                    Text("已开启（省电优先）：锁车离开后约 2 分钟活跃窗口内允许提前重建/靠近重连；窗口结束进入后台静默，停止 1 秒 RSSI 轮询，只留心跳回执、FFFD、03/01 与系统蓝牙回调/挂起连接；行车保护期间不重连。不发 RKE。")
                         .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     Text(model.passiveHealthSummary)
                         .font(.caption2.monospaced()).foregroundStyle(.secondary)
@@ -3917,15 +3969,20 @@ struct UnlockGuideView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Text("按原厂 UAES SDK：车端认证成功后注册运动传感器，每 5 秒最多上报一次 03/01：去重力三轴加速度均 < 1 m/s² 上报 04（静止），否则上报 05（移动）。不加车控命令。")
                     .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                Toggle("无感循环（实验兜底）：走远再返回时自动重连 ICCE", isOn: $model.autoRearmEnabled)
+                Toggle("无感循环：走远再返回时自动重连 ICCE（常驻模式自动接管）", isOn: $model.autoRearmEnabled)
                     .font(.caption)
                     .disabled(model.passiveEnabled)
                 Text("无感循环状态：\(model.autoRearmStatus)")
                     .font(.caption)
-                    .foregroundStyle(model.autoRearmStatus.contains("自动重连（") ? Color.orange : Color.gray)
+                    .foregroundStyle(model.autoRearmStatus.contains("自动重连（") || model.autoRearmStatus.contains("重建连接（") ? Color.orange : Color.gray)
                     .fixedSize(horizontal: false, vertical: true)
-                Text("原厂 App 不会按锁车状态重连，默认关闭本开关用于验证纯同连接无感：连接后保持同一条 ICCE 连接与 FFFD 广播，走远上锁再走回，由车端根据测距与 03/01 状态自行解锁。若纯同连接仍不解锁，可打开本开关作实验兜底（用已连接 RSSI：走远约 6 秒低信号，再走近约 1.5 秒时自动断开并重连一次 ICCE；优先用已记住的车辆蓝牙标识挂起重连，不依赖关屏扫描；使用过 RKE 动作后本轮不再自动重连，失败/超时按原规则停止）。")
-                    .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if model.passiveEnabled {
+                    Text("当前处于常驻无感（日常模式）：此开关由常驻模式自动接管并禁用，不需要也不能手动打开。运行方式为 0.92 省电策略：原厂同连接靠近解锁优先；锁车离开后约 2 分钟活跃窗口内允许走远提前重建与靠近重连兜底；窗口结束进入后台静默，只留系统蓝牙回调、挂起连接与低频 RSSI。不发任何 RKE/门锁命令。")
+                        .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("当前未开启常驻无感：本开关默认关闭，用于手动调试。打开后走远再返回时自动断开并重连一次 ICCE 作为实验兜底（用已连接 RSSI：走远约 6 秒低信号，再走近约 1.5 秒时重连；优先用已记住的车辆蓝牙标识挂起连接，不依赖关屏扫描；使用过 RKE 动作后本轮不再自动重连，失败/超时按原规则恢复）。")
+                        .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
                 HStack {
                     Button("连接 ICCE") { model.connectIccd() }
                         .disabled(!model.canConnectIccd)

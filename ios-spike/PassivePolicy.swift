@@ -41,8 +41,63 @@ struct PassivePolicy {
         return true
     }
 
-    static func shouldResetFailures(linkUp: Bool, stableSeconds: TimeInterval) -> Bool {
-        linkUp && stableSeconds >= stableResetSeconds
+    static func shouldResetFailures(linkUp: Bool, eventFresh: Bool = true,
+                                    stableSeconds: TimeInterval) -> Bool {
+        linkUp && eventFresh && stableSeconds >= stableResetSeconds
+    }
+}
+
+/// 0.93：首页/引导页共用的常驻健康等级，避免“循环在跑就显示绿勾”的假健康。
+enum PassiveHealthLevel: String, Equatable {
+    case off
+    case normal
+    case waiting
+    case recovering
+    case abnormal
+    case unavailable
+
+    var label: String {
+        switch self {
+        case .off: return "未开启"
+        case .normal: return "正常"
+        case .waiting: return "等待车辆"
+        case .recovering: return "恢复中"
+        case .abnormal: return "状态异常"
+        case .unavailable: return "不可用"
+        }
+    }
+}
+
+struct PassiveHealthInput: Equatable {
+    var passiveEnabled = false
+    var keyReady = false
+    var suffixSelected = false
+    var running = false
+    var loopAlive = false
+    var bluetoothAvailable = true
+    var connecting = false
+    var reconnecting = false
+    var linkUp = false
+    var authOK = false
+    var rangingStarted = false
+    var eventFresh = false
+    var fieldEnded = false
+    var failures = 0
+    var retryScheduled = false
+}
+
+enum PassiveHealthPolicy {
+    static func level(_ i: PassiveHealthInput) -> PassiveHealthLevel {
+        guard i.passiveEnabled else { return .off }
+        guard i.keyReady, i.suffixSelected, i.loopAlive else { return .unavailable }
+        if !i.bluetoothAvailable { return .unavailable }
+        if i.reconnecting || i.connecting { return .recovering }
+        if i.linkUp {
+            guard i.authOK, i.rangingStarted else { return .recovering }
+            return i.eventFresh ? .normal : .abnormal
+        }
+        if !i.running || i.fieldEnded || i.failures > 0 || i.retryScheduled { return .recovering }
+        return .waiting
     }
 }
 
