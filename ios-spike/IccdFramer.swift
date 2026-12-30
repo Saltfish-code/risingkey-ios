@@ -175,14 +175,18 @@ enum IccdFramer {
         return tlv(tag: tag, value: v)
     }
 
+    /// 0.80：按 Data 的 startIndex/endIndex 遍历并把 value 重新包装为 0 起始的 Data，
+    /// 避免对 Data 切片（如外层 parseTLV 返回的 value 或 dropFirst 结果）再次解析时下标越界崩溃。
     static func parseTLV(_ data: Data) -> [(tag: UInt8, value: Data)] {
         var out: [(UInt8, Data)] = []
-        var i = 0
-        while i + 2 <= data.count {
+        var i = data.startIndex
+        while i + 2 <= data.endIndex {
             let len = Int(data[i + 1])
-            guard i + 2 + len <= data.count else { break }
-            out.append((data[i], data[(i + 2)..<(i + 2 + len)]))
-            i += 2 + len
+            let valueStart = i + 2
+            let valueEnd = valueStart + len
+            guard valueEnd <= data.endIndex else { break }
+            out.append((data[i], Data(data[valueStart..<valueEnd])))
+            i = valueEnd
         }
         return out
     }

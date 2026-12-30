@@ -1978,7 +1978,7 @@ final class PresenceModel: ObservableObject {
         if payload.count >= 4, payload[0] == 0x03, payload[1] == 0x04 {
             let outer = IccdFramer.parseTLV(Data(payload.dropFirst(2)))
             if let first = outer.first {
-                let inner = IccdFramer.parseTLV(first.value)
+                let inner = IccdFramer.parseTLV(Data(first.value))
                 if let request = inner.first, (1...4).contains(request.tag) {
                     let type = request.tag
                     var rndHex = request.value.hexString
