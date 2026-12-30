@@ -6,7 +6,7 @@ struct GarageRoot: View {
     @StateObject private var keyLink = HomeKeyLink()
     @AppStorage("road.target") private var rememberedTarget = ""
     @StateObject private var session = R7Session()
-    @StateObject private var model = PresenceModel()
+    @StateObject private var model = PresenceModel.shared
     @Environment(\.scenePhase) private var phase
     fileprivate enum Tab: Hashable { case controls, info, account }
     @State private var field = false
@@ -220,6 +220,7 @@ struct GarageRoot: View {
             shortcuts.open(url.absoluteString)
         }
         .task { model.triggerAutoPrepareKey() }
+        .task { model.bootPassiveRuntime() }
         .onAppear { if !guided && shortcuts.pending == nil { showingGuide = true } }
         .onChange(of: shortcuts.pending, initial: true) { _, _ in followShortcut() }
         .onChange(of: showingGuide) { _, _ in followShortcut() }

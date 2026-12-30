@@ -18,6 +18,13 @@ final class GarageShortcuts: ObservableObject {
 
 final class GarageAppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        // 0.86：后台蓝牙唤醒/冷启动时不依赖 SwiftUI 前台视图，先恢复无感运行状态。
+        Task { @MainActor in PresenceModel.shared.bootPassiveRuntime() }
+        return true
+    }
+
+    func application(_ application: UIApplication,
                      configurationForConnecting session: UISceneSession,
                      options: UIScene.ConnectionOptions) -> UISceneConfiguration {
         if let item = options.shortcutItem {

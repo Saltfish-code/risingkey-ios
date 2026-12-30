@@ -42,6 +42,16 @@ enum IccdCommands {
         return (0x03, 0x01, tlv, true, true, true)
     }
 
+    /// 0.86：官方个性化/灵敏度设置（createPersonalizedRequestCmd）：80/10，加密 + isRequest，非异步。
+    /// personalizedData 为 8 位二进制字符串（如 00100111），官方按二进制转 1 字节后发 TLV 01 01 <byte>。
+    static func personalizedRequest(_ bits: String) -> (msgId: UInt8, cmdId: UInt8, tlv: Data, encrypted: Bool, isRequest: Bool, isAsync: Bool)? {
+        let text = bits.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.count == 8, text.allSatisfy({ $0 == "0" || $0 == "1" }),
+              let value = UInt8(text, radix: 2) else { return nil }
+        let tlv = IccdFramer.tlv(tag: 0x01, hex: String(format: "%02x", value))
+        return (0x80, 0x10, tlv, true, true, false)
+    }
+
     /// 车主钥匙 K1 下发 Step 2：获取车辆激活状态
     static func obtainActiveStatus() -> (msgId: UInt8, cmdId: UInt8, tlv: Data, encrypted: Bool, isRequest: Bool) {
         let tlv = IccdFramer.tlv(tag: 0x02, hex: "F3")

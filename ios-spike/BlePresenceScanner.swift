@@ -135,7 +135,8 @@ final class BlePresenceScanner: NSObject, CBCentralManagerDelegate {
     }
 
     func centralManager(_ central: CBCentralManager, willRestoreState dict: [String : Any]) {
-        if let restored = dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral] {
+        if let restored = dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral], !restored.isEmpty {
+            onLog("系统恢复扫描器，取消旧外设连接")
             for p in restored { central.cancelPeripheralConnection(p) }
         }
         if !requested {
@@ -144,6 +145,7 @@ final class BlePresenceScanner: NSObject, CBCentralManagerDelegate {
         } else {
             scanning = central.isScanning
             if central.state == .poweredOn { startScan() }
+            onLog("系统恢复扫描器，继续查找本车广播")
         }
     }
 

@@ -370,7 +370,18 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     }
 
     func centralManager(_ central: CBCentralManager, willRestoreState dict: [String : Any]) {
-        onLog("系统恢复蓝牙管理器，需重新确认连接")
+        let restored = dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral] ?? []
+        onRawDiag?("RESTORE icce peripherals=\(restored.count)")
+        guard !restored.isEmpty else {
+            onLog("系统恢复 ICCE 蓝牙管理器，等待重新命中本车广播")
+            return
+        }
+        // 0.86：恢复出的旧 GATT 连接没有本进程的 ICCE 会话密钥；取消旧连接，交给无感循环重新扫描并认证。
+        onLog("系统恢复 ICCE 旧连接，取消后等待重新认证")
+        for p in restored {
+            p.delegate = nil
+            central.cancelPeripheralConnection(p)
+        }
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {

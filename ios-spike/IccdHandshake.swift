@@ -22,6 +22,9 @@ final class IccdHandshake {
         self.krHex = krHex
     }
 
+    /// 0.86：仅供 KeyVault 在本机 Keychain 持久化恢复，不写日志/摘要。
+    var keyMaterial: (ks: String, kr: String) { (ksHex, krHex) }
+
     /// EMV 两字节标签 9Fxx：9F <subtag> <len> <value>
     private static func tlv2(_ subtag: UInt8, _ value: Data) -> Data {
         Data([0x9F, subtag, UInt8(value.count)]) + value
