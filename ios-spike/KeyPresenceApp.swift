@@ -2193,6 +2193,8 @@ final class PresenceModel: ObservableObject {
                PassivePolicy.shouldResetFailures(linkUp: true, stableSeconds: now.timeIntervalSince(connected)) {
                 passiveFailures = 0
                 passiveQuotaNoticeShown = false
+                // 0.87：常驻稳定连接满 60 秒视为新周期，重置本轮自动重连计数，避免日常多次走远后触顶 12 次。
+                autoRearmCount = 0
             }
         } else {
             passiveConnectedAt = nil
