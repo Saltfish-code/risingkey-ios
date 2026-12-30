@@ -56,6 +56,9 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     private var lastRawRssiAt = Date.distantPast
     private var pendingServices = 0
     private var subscribing = false
+    // 0.82：无感循环自动重连时，等待系统真正断开旧连接后再发起新连接。
+    private var cancelCompletion: (() -> Void)?
+    private var cancelFallback: Timer?
 
     enum Link: String {
         case starting = "准备中", scanning = "扫描中", connecting = "连接中"
@@ -121,9 +124,33 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     }
 
     func disconnect() {
+        cancelFallback?.invalidate()
+        cancelFallback = nil
+        cancelCompletion = nil
         let p = peripheral
         clear()
         if let p, central.state == .poweredOn { central.cancelPeripheralConnection(p) }
+    }
+
+    /// 0.82：先本地清理并取消旧连接，等系统 didDisconnect 后再回调；带 1.5 秒兜底，保证自动重连只发起一次。
+    func disconnectForReconnect(_ completion: @escaping () -> Void) {
+        guard let p = peripheral else { completion(); return }
+        clear()
+        guard central.state == .poweredOn else { completion(); return }
+        cancelFallback?.invalidate()
+        cancelCompletion = completion
+        cancelFallback = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: false) { [weak self] _ in
+            self?.finishCancel()
+        }
+        central.cancelPeripheralConnection(p)
+    }
+
+    private func finishCancel() {
+        cancelFallback?.invalidate()
+        cancelFallback = nil
+        let done = cancelCompletion
+        cancelCompletion = nil
+        done?()
     }
 
     private lazy var rke = RKEFlow(onEvent: { [weak self] event in self?.onRKE?(event) },
@@ -292,6 +319,7 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         } else if central.state != .poweredOn {
             let wasConnecting = connecting
             clear()
+            if cancelCompletion != nil { finishCancel() }
             report?(.disconnected, central.state == .unauthorized ? "请在设置中允许蓝牙访问" : "蓝牙不可用，请检查系统设置")
             if wasConnecting { onFailure?("蓝牙状态", nil, nil) }
         }
@@ -311,6 +339,7 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        if cancelCompletion != nil { finishCancel(); return }
         guard self.peripheral === peripheral else { return }
         let ns = error as NSError?
         clear()
@@ -320,6 +349,7 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        if cancelCompletion != nil { finishCancel(); return }
         guard self.peripheral === peripheral else { return }
         let ns = error as NSError?
         clear()

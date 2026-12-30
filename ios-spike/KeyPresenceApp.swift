@@ -422,6 +422,25 @@ final class PresenceModel: ObservableObject {
     private var localDisconnect = false
     private var suppressIccdFailure = false
     private var bluetoothWasUnavailable = false
+    /// 0.82：无感循环（自动重连）开关与状态；仅在本轮运行、已连接且测距广播已启动、未使用 RKE 动作时生效。
+    @Published var autoRearmEnabled = true {
+        didSet {
+            if !autoRearmEnabled { rearm.reset() }
+            refreshRearmStatus()
+        }
+    }
+    @Published private(set) var autoRearmStatus = "未启用"
+    private var connectionRangingStarted = false
+    private var rearm = RearmPolicy()
+    private var lastRearmSampleAt: TimeInterval?
+    private var rearmGeneration = 0
+    private var autoRearmCount = 0
+    private static let maxAutoRearmsPerRound = 12
+    private var autoRearmEligible: Bool {
+        running && autoRearmEnabled && linkUp && fieldSnap.localResponseSent && !fieldSnap.authFailed && !connecting
+            && connectionRangingStarted && !rkeBusy && !rkeActionUsed
+            && !fieldSnap.ended && !conflict
+    }
 
     /// E13：本机内存钥匙必须属于当前账号/当前 VIN 且已载入，才允许消耗本轮连接请求。
     var currentKeyReady: Bool {
@@ -1514,6 +1533,122 @@ final class PresenceModel: ObservableObject {
         lastConfirmedSuffix = picked
     }
 
+    /// 0.82：无感循环状态文案（仅固定文案，不含任何信号/设备数据）。
+    private func refreshRearmStatus() {
+        if !autoRearmEnabled { autoRearmStatus = "已关闭"; return }
+        if !running { autoRearmStatus = "未启用"; return }
+        if rkeActionUsed { autoRearmStatus = "已使用 RKE 动作，本轮不自动重连"; return }
+        if rkeBusy { autoRearmStatus = "RKE 等待中，暂停自动重连"; return }
+        if linkUp && fieldSnap.localResponseSent && !fieldSnap.authFailed && connectionRangingStarted {
+            autoRearmStatus = rearm.away ? "已走远，等待返回自动重连" : "已就绪：走远再返回会自动重连"
+        } else if connecting {
+            autoRearmStatus = "正在连接…"
+        } else if linkUp {
+            autoRearmStatus = "已连接，等待测距广播就绪"
+        } else {
+            autoRearmStatus = "等待连接"
+        }
+    }
+
+    private func observeAutoRearm(rssi: Int) {
+        guard autoRearmEligible else {
+            rearm.reset()
+            lastRearmSampleAt = nil
+            return
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        if let last = lastRearmSampleAt, now - last > 15, let event = rearm.forceAway() {
+            handleRearmEvent(event)
+        }
+        lastRearmSampleAt = now
+        if let event = rearm.observe(rssi: rssi, at: now) {
+            handleRearmEvent(event)
+        }
+    }
+
+    private func handleRearmEvent(_ event: RearmPolicy.Event) {
+        switch event {
+        case .away:
+            append("无感循环：已走远并持续低信号，等待返回车辆")
+            field.noteProtocol("autoRearmAway", detail: "farHold=6s")
+            refreshRearmStatus()
+        case .approach:
+            append("无感循环：检测到走回车辆附近")
+            field.noteProtocol("autoRearmNear", detail: "nearHold=1.5s")
+            performAutoRearm()
+        }
+    }
+
+    /// 0.82：靠近后自动断开旧连接并重连一次；只在本轮内执行，失败/超时由原有逻辑终止，不反复重试。
+    private func performAutoRearm() {
+        guard autoRearmEligible, !connecting, let iccd else {
+            append("无感循环：当前状态不适合自动重连，已取消")
+            field.noteProtocol("autoRearmSkipped", detail: "notEligible")
+            rearm.reset()
+            refreshRearmStatus()
+            return
+        }
+        guard autoRearmCount < Self.maxAutoRearmsPerRound else {
+            append("无感循环：本轮自动重连已达上限 \(Self.maxAutoRearmsPerRound) 次")
+            field.noteProtocol("autoRearmLimit", detail: "max=\(Self.maxAutoRearmsPerRound)")
+            rearm.reset()
+            refreshRearmStatus()
+            return
+        }
+        guard Date().timeIntervalSince(lastSeen) <= 2.0, targetPeripheral != nil, currentKeyReady else {
+            append("无感循环：最近 2 秒未命中本车广播或钥匙未就绪，取消本次自动重连")
+            field.noteProtocol("autoRearmSkipped", detail: "noFreshTarget")
+            rearm.reset()
+            refreshRearmStatus()
+            return
+        }
+        autoRearmCount += 1
+        let n = autoRearmCount
+        rearmGeneration += 1
+        let token = rearmGeneration
+        rearm.reset()
+        lastRearmSampleAt = nil
+        append("无感循环：自动断开旧连接并重连 ICCE（第 \(n) 次）")
+        field.noteProtocol("autoRearmStart", detail: "n=\(n)")
+        attemptToken += 1
+        localDisconnect = true
+        suppressIccdFailure = true
+        connecting = false
+        authDone = false
+        authFailed = false
+        linkUp = false
+        connectionRangingStarted = false
+        if !conflict && !fieldSnap.ended {
+            field.userCancelledConnection()
+        }
+        iccd.disconnectForReconnect { [weak self] in
+            self?.finishAutoRearmDisconnect(token: token, count: n)
+        }
+        localDisconnect = false
+        // disconnectForReconnect 会同步回到 onLinkChange(false) 并刷新状态，因此在调用之后再写入本次进度文案。
+        autoRearmStatus = "已靠近，正在自动重连（第 \(n) 次）"
+    }
+
+    private func finishAutoRearmDisconnect(token: Int, count: Int) {
+        guard token == rearmGeneration else { return }
+        rearmGeneration += 1
+        guard running, autoRearmEnabled, !fieldSnap.ended, !linkUp, !connecting, currentKeyReady else {
+            append("无感循环：重连条件已变化，取消第 \(count) 次自动重连")
+            field.noteProtocol("autoRearmCancelled", detail: "n=\(count)")
+            refreshRearmStatus()
+            return
+        }
+        guard Date().timeIntervalSince(lastSeen) <= 2.0, targetPeripheral != nil, canConnectIccd else {
+            append("无感循环：未命中本车广播或状态不允许，取消第 \(count) 次自动重连")
+            field.noteProtocol("autoRearmSkipped", detail: "noFreshTarget")
+            refreshRearmStatus()
+            return
+        }
+        field.noteProtocol("autoRearmConnect", detail: "n=\(count)")
+        connectIccd()
+        refreshRearmStatus()
+    }
+
     /// 0.81：一键扫描并连接 ICCE。仅在未扫描/未连接时使用已记住（或当前填写）的本车后缀启动指定目标扫描，
     /// 命中本车广播且目标新鲜后自动发起一次 connectIccd；认证/回包自动进行。首次需先手动扫描并确认本车一次。
     func oneTapScanConnect() {
@@ -1556,6 +1691,9 @@ final class PresenceModel: ObservableObject {
     func disconnect() {
         autoConnectTask?.cancel()
         autoConnectTask = nil
+        rearmGeneration += 1
+        rearm.reset()
+        connectionRangingStarted = false
         cancelProbe()
         manual = false
         attemptToken += 1
@@ -1571,6 +1709,7 @@ final class PresenceModel: ObservableObject {
         }
         iccd?.disconnect()
         localDisconnect = false
+        refreshRearmStatus()
         append("已断开连接")
     }
 
@@ -1644,6 +1783,7 @@ final class PresenceModel: ObservableObject {
             rkeBusy = true
             rkeStatus = action == nil ? "已发 RKE 挑战（不动作），等待车端随机数…" : "已发 RKE 挑战，等待车端随机数…"
             field.noteProtocol("rkeStarted", detail: action.map { "action=\(IccdCommands.rkeToken($0))" } ?? "action=none")
+            refreshRearmStatus()
         case .challengeOk(let action):
             if let action {
                 rkeStatus = "挑战成功，正在发送\(IccdCommands.rkeLabel(action))…"
@@ -1653,26 +1793,32 @@ final class PresenceModel: ObservableObject {
                 rkeStatus = "挑战成功（仅挑战，未发送任何门锁动作）"
                 field.noteProtocol("rkeChallengeOk", detail: "action=none")
             }
+            refreshRearmStatus()
         case .actionSent(let action):
             rkeBusy = true
             rkeActionUsed = true
+            rearm.reset()
             rkeStatus = "\(IccdCommands.rkeLabel(action))动作已发送一次，等待车端执行结果…"
             field.noteProtocol("rkeActionSent", detail: IccdCommands.rkeToken(action))
+            refreshRearmStatus()
         case .result(let ok, let valueHex):
             rkeBusy = false
             rkeStatus = ok ? "车端返回执行成功（00）；请以车灯/门锁实际动作为准" : "车端返回失败（value=\(valueHex)）；请以车灯/门锁实际动作为准"
             field.noteProtocol("rkeResult", detail: ok ? "value=ok" : "value=fail")
             append(rkeStatus)
+            refreshRearmStatus()
         case .timedOut(let stage):
             rkeBusy = false
             rkeStatus = "RKE 超时（stage=\(stage)），已停止；需断开重连后再试"
             field.noteProtocol("rkeTimeout", detail: "stage=\(stage)")
             append(rkeStatus)
+            refreshRearmStatus()
         case .failed(let stage):
             rkeBusy = false
             rkeStatus = "RKE 失败（stage=\(stage)），已停止；需断开重连后再试"
             field.noteProtocol("rkeFailed", detail: "stage=\(stage)")
             append(rkeStatus)
+            refreshRearmStatus()
         }
     }
 
@@ -1718,6 +1864,10 @@ final class PresenceModel: ObservableObject {
         autoConnectTask?.cancel()
         autoConnectTask = nil
         if running {
+            rearmGeneration += 1
+            rearm.reset()
+            connectionRangingStarted = false
+            autoRearmCount = 0
             cancelProbe()
             resumeScan = false
             manual = false
@@ -1747,6 +1897,7 @@ final class PresenceModel: ObservableObject {
             activity = nil
             running = false
             stateText = "已停止"
+            refreshRearmStatus()
             archive()
         } else {
             guard let value = ScanPolicy.suffix(suffix) else {
@@ -1807,6 +1958,9 @@ final class PresenceModel: ObservableObject {
                 client.onLinkChange = { [weak self] up in
                     guard let self else { return }
                     self.linkUp = up
+                    self.rearm.reset()
+                    self.lastRearmSampleAt = nil
+                    self.connectionRangingStarted = false
                     if up {
                         self.connecting = false
                         self.rkeStatus = "未测试"
@@ -1822,6 +1976,7 @@ final class PresenceModel: ObservableObject {
                         self.rkeStatus = "连接已断开，未测试"
                         self.rangingAdvertiseStatus = "已停止（连接断开）"
                     }
+                    self.refreshRearmStatus()
                 }
                 client.onRKE = { [weak self] event in
                     self?.handleRKEEvent(event)
@@ -1831,13 +1986,18 @@ final class PresenceModel: ObservableObject {
                     switch event {
                     case "started":
                         self.rangingAdvertiseStatus = "广播中（FFFD）"
+                        self.connectionRangingStarted = true
+                        self.rearm.reset()
+                        self.lastRearmSampleAt = nil
                         self.field.noteProtocol("rangingAdvertiseStarted", detail: "service=FFFD")
                         self.append("车端测距广播状态：已开始")
                     case "failed":
                         self.rangingAdvertiseStatus = "启动失败"
+                        self.connectionRangingStarted = false
                         self.field.noteProtocol("rangingAdvertiseFailed", detail: "stage=start")
                         self.append("车端测距广播状态：启动失败")
                     case "stopped":
+                        self.connectionRangingStarted = false
                         if !self.linkUp { self.rangingAdvertiseStatus = "已停止（连接断开）" }
                         else { self.rangingAdvertiseStatus = "已停止" }
                         self.field.noteProtocol("rangingAdvertiseStopped", detail: "service=FFFD")
@@ -1845,6 +2005,7 @@ final class PresenceModel: ObservableObject {
                     default:
                         break
                     }
+                    self.refreshRearmStatus()
                 }
                 client.onFailure = { [weak self] phase, domain, code in
                     self?.handleIccdFailure(phase: phase, domain: domain, code: code)
@@ -1900,6 +2061,11 @@ final class PresenceModel: ObservableObject {
             }
             field.startRound(keyMaterialReady: currentKeyReady)
             running = true
+            rearmGeneration += 1
+            rearm.reset()
+            connectionRangingStarted = false
+            autoRearmCount = 0
+            refreshRearmStatus()
             startLiveActivity()
             scanner?.start(suffix: suffix)
         }
@@ -2140,6 +2306,11 @@ final class PresenceModel: ObservableObject {
         targetFresh = false
         authDone = false
         field.markTargetStale()
+        if autoRearmEligible {
+            if let event = rearm.forceAway() { handleRearmEvent(event) }
+        } else {
+            rearm.reset()
+        }
         updateLiveActivity("15 秒未收到目标广播", force: true)
     }
 
@@ -2218,6 +2389,7 @@ final class PresenceModel: ObservableObject {
         targetPeripheral = peripheral
         if let manufacturerData { targetManufacturerData = manufacturerData }
         refreshPairingCode()
+        observeAutoRearm(rssi: rssi)
         updateLiveActivity((band == nil ? "命中车辆广播" : zoneText) + " · " + ScanPolicy.signal(rssi), force: first)
     }
 
@@ -2447,6 +2619,14 @@ struct UnlockGuideView: View {
                     .font(.caption)
                     .foregroundStyle(model.rangingAdvertiseStatus.hasPrefix("广播中") ? Color.green : Color.gray)
                     .fixedSize(horizontal: false, vertical: true)
+                Toggle("无感循环：走远再返回时自动重连 ICCE", isOn: $model.autoRearmEnabled)
+                    .font(.caption)
+                Text("无感循环状态：\(model.autoRearmStatus)")
+                    .font(.caption)
+                    .foregroundStyle(model.autoRearmStatus.contains("自动重连（") ? Color.orange : Color.gray)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("现场实测：车端只在新的 ICCE 连接/认证并启动 FFFD 广播后约 2–3 秒无感解锁；同一连接内走远上锁后再走近不会再次解锁。开启后，检测到持续走远（低信号约 6 秒或广播消失 15 秒）再持续走近（约 1.5 秒）时，App 会自动断开并重连一次 ICCE，认证、02/06、02/01、FFFD 广播、RTC 全自动。使用过 RKE 动作后本轮不再自动重连；失败/超时仍按原规则停止，不反复重试。")
+                    .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 HStack {
                     Button("连接 ICCE") { model.connectIccd() }
                         .disabled(!model.canConnectIccd)
