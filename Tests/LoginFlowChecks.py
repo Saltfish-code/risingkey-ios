@@ -799,6 +799,15 @@ class LoginFlowChecks(unittest.TestCase):
         self.assertIn('let result = "\\(candidate.token):error=\\(code)"', SOURCE)
         self.assertIn('self.append("标定资料已生成（model=\\(candidate.token)，仅内存保存）")', SOURCE)
         self.assertIn('self.append("标定资料生成失败（尝试记录 \\(trace)），保留现有基础数据")', SOURCE)
+        # 0.79: stop calibration attempts on auth/risk/rate-limit/server/network errors; do not re-fetch for same key
+        self.assertIn("private var calibratedKeyId: String?", SOURCE)
+        self.assertIn("if calibratedKeyId == keyId, auxiliaryInfo?.mobileTerminalReady == true {", SOURCE)
+        self.assertIn("field.noteProtocol(\"calibrationGenerate\", detail: \"reused model=\\(calibrationModelToken ?? \"none\")\")", SOURCE)
+        self.assertIn("if r.status == 401 || r.status == 403 || r.status == 429 || (500...599).contains(r.status) {", SOURCE)
+        self.assertIn('self.append("标定尝试因 HTTP \\(r.status) 停止后续机型")', SOURCE)
+        self.assertIn("if error is URLError {", SOURCE)
+        self.assertIn('self.append("标定尝试因网络错误停止后续机型")', SOURCE)
+        self.assertIn("self.calibratedKeyId = keyId", SOURCE)
         self.assertIn("calibrationTask?.cancel()", SOURCE)
         # 0.69: 02/01 ranging response implemented
         self.assertIn("if payload.count >= 4, payload[0] == 0x02, payload[1] == 0x01 {", SOURCE)

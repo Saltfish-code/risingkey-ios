@@ -935,6 +935,7 @@ final class PresenceModel: ObservableObject {
     /// 0.78：标定实际采用的机型 token 与每次候选尝试的固定结果（不含具体机型值/响应原文）。
     private var calibrationModelToken: String?
     private var calibrationAttemptLog: [String] = []
+    private var calibratedKeyId: String?
     private var targetPeripheral: CBPeripheral?
     private var activity: Activity<KeyPresenceAttributes>?
 
@@ -989,6 +990,7 @@ final class PresenceModel: ObservableObject {
         auxiliaryInfo = nil
         calibrationModelToken = nil
         calibrationAttemptLog = []
+        calibratedKeyId = nil
         handshake = nil
         handshakeLoaded = false
         loadedKeyId = ""
@@ -1005,11 +1007,18 @@ final class PresenceModel: ObservableObject {
     /// 仅在当前钥匙仍匹配时生效；数据只存内存，日志只记固定状态/缺失原因。
     private func handleLoadedAuxiliary(_ base: AuxiliaryInfo?, vin: String, keyId: String, session: RisingKeyAPI) {
         guard loadedKeyId == keyId, loadedKeyVin == vin, currentKeyReady else { return }
+        // 0.79：同一把钥匙已取得完整标定资料时不再重复请求 btk/generate，减少云端调用与限流风险。
+        if calibratedKeyId == keyId, auxiliaryInfo?.mobileTerminalReady == true {
+            append("本机已有完整标定资料（仅内存保存），不重复请求")
+            field.noteProtocol("calibrationGenerate", detail: "reused model=\(calibrationModelToken ?? "none")")
+            return
+        }
         calibrationTask?.cancel()
         calibrationTask = nil
         auxiliaryInfo = base
         calibrationModelToken = nil
         calibrationAttemptLog = []
+        calibratedKeyId = nil
         if let base {
             let ready = base.mobileTerminalReady
             field.noteProtocol("auxiliaryInfoLoaded", detail: ready ? "base=ready" : "base=partial")
@@ -1052,6 +1061,11 @@ final class PresenceModel: ObservableObject {
                         let result = "\(candidate.token):http=\(r.status)"
                         self.calibrationAttemptLog.append(result)
                         self.append("标定尝试 \(step) model=\(candidate.token) 结果 http=\(r.status)")
+                        // 0.79：认证失败/拒绝/限流/服务端异常时立即停止，不再换机型继续请求。
+                        if r.status == 401 || r.status == 403 || r.status == 429 || (500...599).contains(r.status) {
+                            self.append("标定尝试因 HTTP \(r.status) 停止后续机型")
+                            break
+                        }
                         continue
                     }
                     if let info = AuxiliaryInfo.fromCalibrationResponse(body: r.body, base: base) {
@@ -1064,6 +1078,7 @@ final class PresenceModel: ObservableObject {
                         }
                         self.auxiliaryInfo = info
                         self.calibrationModelToken = candidate.token
+                        self.calibratedKeyId = keyId
                         self.calibrationAttemptLog.append("\(candidate.token):ok=ready")
                         self.append("标定资料已生成（model=\(candidate.token)，仅内存保存）")
                         self.field.noteProtocol("calibrationGenerate", detail: "model=\(candidate.token) ok=ready")
@@ -1078,6 +1093,11 @@ final class PresenceModel: ObservableObject {
                     let result = "\(candidate.token):error=\(code)"
                     self.calibrationAttemptLog.append(result)
                     self.append("标定尝试 \(step) model=\(candidate.token) 结果 失败 错误码 \(code)")
+                    // 0.79：网络错误/超时也立即停止，避免对后续机型连续请求或超时堆叠。
+                    if error is URLError {
+                        self.append("标定尝试因网络错误停止后续机型")
+                        break
+                    }
                 }
             }
             guard !Task.isCancelled else { return }
