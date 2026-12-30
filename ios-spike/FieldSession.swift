@@ -784,7 +784,7 @@ final class FieldSession {
     static let milestoneWhitelist: Set<String> = [
         "连接请求已发出", "系统已连接", "服务发现完成", "特征发现完成", "通知已订阅",
         "通知已订阅（写特征缺失）", "GATT完整就绪", "Step1响应已发送",
-        "本地响应已发送（车辆未确认）"
+        "本地响应已发送（车辆未确认）", "车端认证通知成功"
     ]
     static let waitingWhitelist: Set<String> = [
         "等待连接回调", "等待服务发现", "等待特征发现", "等待通知订阅结果",
@@ -808,12 +808,17 @@ final class FieldSession {
     }
 
     /// 0.69：记录车端 03/02 认证结果通知（固定文案），保留事件；不设车辆确认/不授权车控。
+    /// 0.89：认证通知成功后推进进度/清掉“等待认证完成”，避免摘要进度滞后；仍不设车辆确认或车控授权。
     func noteCarAuthNotify(ok: Bool, valueHex: String) {
         guard let r = report, r.roundIndex > 0, r.phase != "恢复受限" else { return }
         let text = ok ? "成功（车端通知 value=00）" : "失败（车端通知 value≠00）"
         let detail = "msg=3/2 value=\(ok ? "ok" : "fail")"
         recordEvent("carAuthNotify", detail: detail) { rr, _, _ in
             rr.carAuthNotify = text
+            if ok {
+                rr.lastMilestone = "车端认证通知成功"
+                rr.waitingStep = nil
+            }
         }
         _ = valueHex
     }

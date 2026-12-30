@@ -1864,6 +1864,28 @@ do {
     clock = 200_050; expect(u.requestPassiveConnect(keyReady: true) == false, "E18P2", "终态后不再受理")
 }
 
+// 0.89：车端认证通知成功后摘要进度从“等待认证完成”推进到“车端认证通知成功 / 当前等待 无”，仍不设车辆确认。
+do {
+    let fs = MemoryFieldFileSystem()
+    let store = FieldReportStore(directory: "/offline/e18p3", fs: fs)
+    var clock: Int64 = 0
+    let s = FieldSession(info: info, store: store, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
+    clock = 10; s.startRound(keyMaterialReady: true)
+    clock = 20; expect(s.requestPassiveConnect(keyReady: true), "E18P3", "常驻新轮应受理连接")
+    clock = 30; s.linkReady()
+    clock = 40; s.localResponseReturned()
+    clock = 50; s.noteProgress(milestone: "本地响应已发送（车辆未确认）", waiting: "等待认证完成")
+    expect(s.report?.lastMilestone == "本地响应已发送（车辆未确认）" && s.report?.waitingStep == "等待认证完成", "E18P3", "认证通知前仍显示等待认证完成")
+    clock = 60; s.noteCarAuthNotify(ok: true, valueHex: "00")
+    expect(s.report?.carAuthNotify?.hasPrefix("成功") == true, "E18P3", "认证通知成功应记录")
+    expect(s.report?.lastMilestone == "车端认证通知成功" && s.report?.waitingStep == nil, "E18P3", "认证通知成功后推进进度并清空等待步骤")
+    expect(s.report?.vehicleConfirmed == false, "E18P3", "认证通知成功不设车辆确认")
+    let sum = s.exportSummary()
+    expect(sum.contains("进度: 最后成功 车端认证通知成功 · 当前等待 无"), "E18P3", "摘要进度行应反映认证通知成功")
+    clock = 70; s.noteCarAuthNotify(ok: false, valueHex: "01")
+    expect(s.report?.carAuthNotify?.hasPrefix("失败") == true && s.report?.waitingStep == nil, "E18P3", "失败通知保留当前进度不发散")
+}
+
 let eventTotal = vectors.cases.reduce(0) { $0 + $1.events.count }
 print("------------------------------------------------------------")
 print("OFFLINE CASES: \(passCount)/\(vectors.cases.count) cases passed, \(eventTotal) events, \(failures.count) failures")

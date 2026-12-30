@@ -542,6 +542,11 @@ final class PresenceModel: ObservableObject {
     private var rearmGeneration = 0
     private var autoRearmCount = 0
     private static let maxAutoRearmsPerRound = 12
+    /// 0.89：行车保护。本次连接收到车端 0d（上车/P 档上高压）后，必须连续远离 20 秒才确认走远，避免车内信号抖动触发重连。
+    private var carInUseGuard = false
+    private static let carInUseFarHold: TimeInterval = 20.0
+    /// 0.89：仅用于原始诊断的心跳第 15 字节（0-based 14）变化留痕，不写摘要、不赋予控制含义。
+    private var lastHeartbeatByte14: UInt8?
     private var autoRearmEligible: Bool {
         running && autoRearmEnabled && linkUp && fieldSnap.localResponseSent && !fieldSnap.authFailed && !connecting
             && connectionRangingStarted && !rkeBusy && !rkeActionUsed
@@ -1803,11 +1808,14 @@ final class PresenceModel: ObservableObject {
             return
         }
         let now = ProcessInfo.processInfo.systemUptime
-        if let last = lastRearmSampleAt, now - last > 15, let event = rearm.forceAway() {
-            handleRearmEvent(event)
+        if !carInUseGuard {
+            if let last = lastRearmSampleAt, now - last > 15, let event = rearm.forceAway() {
+                handleRearmEvent(event)
+            }
         }
         lastRearmSampleAt = now
-        if let event = rearm.observe(rssi: rssi, at: now) {
+        let farHoldOverride: TimeInterval? = carInUseGuard ? Self.carInUseFarHold : nil
+        if let event = rearm.observe(rssi: rssi, at: now, farHoldOverride: farHoldOverride) {
             handleRearmEvent(event)
         }
     }
@@ -1815,6 +1823,7 @@ final class PresenceModel: ObservableObject {
     private func handleRearmEvent(_ event: RearmPolicy.Event) {
         switch event {
         case .away:
+            carInUseGuard = false
             append("无感循环：已走远并持续低信号，等待返回车辆")
             field.noteProtocol("autoRearmAway", detail: "farHold=6s")
             refreshRearmStatus()
@@ -1825,8 +1834,25 @@ final class PresenceModel: ObservableObject {
         }
     }
 
+    /// 0.89：收到车端解锁 0c 后清掉走远残留，避免刚解锁又因旧的 away 状态触发一次多余的重连。
+    private func clearRearmAfterUnlock() {
+        rearm.reset()
+        lastRearmSampleAt = nil
+        refreshRearmStatus()
+    }
+
     /// 0.82：靠近后自动断开旧连接并重连一次；只在本轮内执行，失败/超时由原有逻辑终止，不反复重试。
     private func performAutoRearm() {
+        beginAutoRearm(requireFreshSample: true, trigger: "approach")
+    }
+
+    /// 0.89：用户打开常驻无感时旧连接仍在，主动做一次受控断开重连，让车端重新进入“新连接 + FFFD”可解锁状态。
+    private func performPassiveArmReconnect() {
+        beginAutoRearm(requireFreshSample: false, trigger: "passiveOn")
+    }
+
+    private func beginAutoRearm(requireFreshSample: Bool, trigger: String) {
+        let isPassiveOn = trigger == "passiveOn"
         guard autoRearmEligible, !connecting, let iccd else {
             append("无感循环：当前状态不适合自动重连，已取消")
             field.noteProtocol("autoRearmSkipped", detail: "notEligible")
@@ -1842,13 +1868,21 @@ final class PresenceModel: ObservableObject {
             return
         }
         let nowUptime = ProcessInfo.processInfo.systemUptime
-        guard currentKeyReady, knownPeripheralID != nil || targetPeripheral != nil,
-              let lastSample = lastRearmSampleAt, nowUptime - lastSample <= 6.0 else {
+        guard currentKeyReady, knownPeripheralID != nil || targetPeripheral != nil else {
             append("无感循环：连接 RSSI 不新鲜、无已知车辆标识或钥匙未就绪，取消本次自动重连")
             field.noteProtocol("autoRearmSkipped", detail: "noFreshRSSI")
             rearm.reset()
             refreshRearmStatus()
             return
+        }
+        if requireFreshSample {
+            guard let lastSample = lastRearmSampleAt, nowUptime - lastSample <= 6.0 else {
+                append("无感循环：连接 RSSI 不新鲜、无已知车辆标识或钥匙未就绪，取消本次自动重连")
+                field.noteProtocol("autoRearmSkipped", detail: "noFreshRSSI")
+                rearm.reset()
+                refreshRearmStatus()
+                return
+            }
         }
         autoRearmDisconnecting = true
         autoRearmCount += 1
@@ -1858,7 +1892,12 @@ final class PresenceModel: ObservableObject {
         rearm.reset()
         lastRearmSampleAt = nil
         let notifyVehicle = noteBleDisconnectAppStatus()
-        append("无感循环：自动断开旧连接并重连 ICCE（第 \(n) 次）")
+        if isPassiveOn {
+            append("常驻无感：已有连接，主动断开并重连一次（第 \(n) 次）")
+            field.noteProtocol("passiveArmReconnect", detail: "n=\(n)")
+        } else {
+            append("无感循环：自动断开旧连接并重连 ICCE（第 \(n) 次）")
+        }
         field.noteProtocol("autoRearmStart", detail: "n=\(n)")
         attemptToken += 1
         localDisconnect = true
@@ -1876,7 +1915,7 @@ final class PresenceModel: ObservableObject {
         }
         localDisconnect = false
         // disconnectForReconnect 会同步回到 onLinkChange(false) 并刷新状态，因此在调用之后再写入本次进度文案。
-        autoRearmStatus = "已靠近，正在自动重连（第 \(n) 次）"
+        autoRearmStatus = isPassiveOn ? "已开启常驻，正在重建连接（第 \(n) 次）" : "已靠近，正在自动重连（第 \(n) 次）"
     }
 
     private func finishAutoRearmDisconnect(token: Int, count: Int) {
@@ -1953,6 +1992,8 @@ final class PresenceModel: ObservableObject {
         let notifyVehicle = noteBleDisconnectAppStatus()
         rearmGeneration += 1
         rearm.reset()
+        carInUseGuard = false
+        lastHeartbeatByte14 = nil
         autoRearmDisconnecting = false
         lastConnRSSIRequestAt = nil
         connectionRangingStarted = false
@@ -2219,7 +2260,14 @@ final class PresenceModel: ObservableObject {
             append("常驻无感：已开启")
             if didFinishInit { field.noteProtocol("passiveOn", detail: "mode=user") }
             if let target = passiveTargetSuffix { suffix = target }
+            let hadReadyLink = running && linkUp && !connecting && !fieldSnap.ended
+                && fieldSnap.localResponseSent && !fieldSnap.authFailed
+                && fieldSnap.carAuthNotify?.hasPrefix("成功") == true
+                && connectionRangingStarted && !carInUseGuard
             startPassiveRuntimeIfNeeded(reason: "user")
+            if hadReadyLink && autoRearmEnabled {
+                performPassiveArmReconnect()
+            }
         } else {
             guard passiveEnabled else { return }
             markPassiveDisabled(reason: "user")
@@ -2527,6 +2575,8 @@ final class PresenceModel: ObservableObject {
             let notifyVehicle = noteBleDisconnectAppStatus()
             rearmGeneration += 1
             rearm.reset()
+            carInUseGuard = false
+            lastHeartbeatByte14 = nil
             autoRearmDisconnecting = false
             lastConnRSSIRequestAt = nil
             lastConnRSSILogAt = .distantPast
@@ -2630,6 +2680,8 @@ final class PresenceModel: ObservableObject {
                     guard let self else { return }
                     self.linkUp = up
                     self.personalizedSentForConnection = false
+                    self.carInUseGuard = false
+                    self.lastHeartbeatByte14 = nil
                     self.rearm.reset()
                     self.lastRearmSampleAt = nil
                     self.lastConnRSSIRequestAt = nil
@@ -2754,6 +2806,8 @@ final class PresenceModel: ObservableObject {
             running = true
             rearmGeneration += 1
             rearm.reset()
+            carInUseGuard = false
+            lastHeartbeatByte14 = nil
             autoRearmDisconnecting = false
             lastConnRSSIRequestAt = nil
             lastConnRSSILogAt = .distantPast
@@ -2966,9 +3020,30 @@ final class PresenceModel: ObservableObject {
                 if valueHex == "08" {
                     field.noteProtocol("carStatusDisconnect", detail: "msg=3/2 value=08")
                     append("车端通知蓝牙断开（状态 08）")
+                } else if valueHex == "0c" {
+                    // 0.89：车端已解锁，清掉走远残留，避免刚解锁又触发一次多余 autoRearm 重连。
+                    clearRearmAfterUnlock()
+                } else if valueHex == "0d" {
+                    // 0.89：上车/P 档上高压后启用行车保护，本次连接需连续远离 20 秒才允许判走远。
+                    carInUseGuard = true
+                    rearm.reset()
+                    lastRearmSampleAt = nil
+                    if passiveEnabled {
+                        field.noteProtocol("passiveDriveGuard", detail: "value=0d")
+                        append("常驻无感：车辆使用中，已启用行车保护（走远需持续 20 秒）")
+                    }
+                    refreshRearmStatus()
                 }
             } else {
                 guard fieldSnap.localResponseSent else { return }
+                // 0.89：原始诊断仅在变化时记录心跳第 15 字节（0-based 14）；不写摘要，不赋予控制含义。
+                if payload.count > 14 {
+                    let stateByte = payload[14]
+                    if lastHeartbeatByte14 != stateByte {
+                        lastHeartbeatByte14 = stateByte
+                        recordRawDiag(String(format: "HEARTBEAT b14=%02x", Int(stateByte)))
+                    }
+                }
                 append("收到车端心跳")
             }
             do {

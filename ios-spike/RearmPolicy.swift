@@ -45,7 +45,8 @@ struct RearmPolicy {
     }
 
     /// 喂入一次车广播 RSSI；返回 `.away` 表示已确认持续走远，返回 `.approach` 表示走远后再次持续走近。
-    mutating func observe(rssi: Int, at now: TimeInterval) -> Event? {
+    /// 0.89：`farHoldOverride` 供行车保护临时延长走远确认时间；默认仍用初始化时的 farHold。
+    mutating func observe(rssi: Int, at now: TimeInterval, farHoldOverride: TimeInterval? = nil) -> Event? {
         guard (-127...20).contains(rssi) else { return nil }
         if let previous {
             let gap = now - previous
@@ -60,10 +61,11 @@ struct RearmPolicy {
         if window.count > 3 { window.removeFirst() }
         guard window.count == 3 else { return nil }
         let median = Double(window.sorted()[1])
+        let effectiveFarHold = max(farHold, farHoldOverride ?? farHold)
         if !away {
             if median <= Double(farThreshold) {
                 if farSince == nil { farSince = now }
-                if let start = farSince, now - start >= farHold {
+                if let start = farSince, now - start >= effectiveFarHold {
                     away = true
                     window = []
                     nearSince = nil

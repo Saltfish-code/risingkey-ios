@@ -111,4 +111,18 @@ check(p.away, "away after fresh sustained far following gap")
 p.reset()
 check(!p.away, "reset clears away")
 
+// 8. 0.89 行车保护：farHoldOverride 延长走远确认；未满 20 秒不判走远，满了才 away。
+p = RearmPolicy(farThreshold: -80, nearThreshold: -70, gapReset: 6.0)
+var guardedEvents: [RearmPolicy.Event] = []
+var guardedAwayAt: TimeInterval?
+for i in 0...52 {
+    let t = Double(i) * 0.5 // 0 ... 26s
+    if let e = p.observe(rssi: -85, at: t, farHoldOverride: 20.0) {
+        guardedEvents.append(e)
+        if e == .away, guardedAwayAt == nil { guardedAwayAt = t }
+    }
+}
+check(guardedEvents == [.away], "guarded far emits exactly one away")
+check(guardedAwayAt != nil && guardedAwayAt! >= 21.0 && guardedAwayAt! <= 22.0, "guarded farHold delays away until 20s sustained far")
+
 print("RearmChecks OK: \(checks) checks")
