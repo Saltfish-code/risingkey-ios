@@ -199,6 +199,7 @@ struct GarageRoot: View {
                     }
                     Section {
                         NavigationLink("诊断日志") { DiagnosticLogsView(model: model) }
+                        NavigationLink("后台运行分析") { BackgroundReportView(model: model) }
                     }
                 }.scrollContentBackground(.hidden).background(Design.background)
                 .navigationTitle("我的")

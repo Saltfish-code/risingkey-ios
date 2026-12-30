@@ -420,6 +420,11 @@ final class PresenceModel: ObservableObject {
     /// 0.64 临时全量原始诊断（仅本机文件/此属性，不进安全摘要）：所有 RX/TX 帧十六进制。
     @Published private(set) var rawNotifyText = ""
     private let rawDiagFileURL: URL
+    /// 0.96：独立后台运行记录器（只含固定 token 与数值，滚动保留最近 48 小时）。
+    private let runtimeLogURL: URL
+    private var runtimeLog = BackgroundRuntimeLog()
+    private var runtimeObservers: [NSObjectProtocol] = []
+    @Published private(set) var backgroundRuntimeRevision = 0
     /// E06 后续：扫描轮次/蓝牙中断代号；变化后旧的待确认候选必须重新点选。
     @Published private(set) var candidateEpoch = 0
     @Published private(set) var fieldSnap = FieldSnapshot.empty
@@ -684,6 +689,21 @@ final class PresenceModel: ObservableObject {
         let commit = Bundle.main.infoDictionary?["RKShortCommit"] as? String ?? "dev"
         return "RisingKey \(version) (\(build)) · \(commit) · iOS \(UIDevice.current.systemVersion)"
     }
+    /// 0.96：后台运行分析页只读文本（不含敏感信息）。
+    var backgroundRuntimeReportText: String {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
+        let commit = Bundle.main.infoDictionary?["RKShortCommit"] as? String ?? "dev"
+        let now = Date()
+        _ = backgroundRuntimeRevision
+        return runtimeLog.report(now: now.timeIntervalSince1970,
+                                 lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled)
+            .text(version: version, build: build, shortCommit: commit, generatedAt: now)
+    }
+    var backgroundRuntimeEventsText: String {
+        _ = backgroundRuntimeRevision
+        return runtimeLog.eventsText(now: Date().timeIntervalSince1970)
+    }
 
     @Published var resumeScan = false {
         didSet { remember() }
@@ -901,6 +921,7 @@ final class PresenceModel: ObservableObject {
         if lastLifecycleToken != lifecycleToken {
             lastLifecycleToken = lifecycleToken
             recordRawDiag("LIFECYCLE scene=\(lifecycleToken) appState=\(UIApplication.shared.applicationState.rawValue) bg=\(inBackground ? 1 : 0)")
+            recordRuntime("scene", detail: lifecycleToken)
         }
         if phase == .active {
             triggerAutoPrepareKey(forceRetry: true)
@@ -969,6 +990,15 @@ final class PresenceModel: ObservableObject {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
         rawDiagFileURL = docs.appendingPathComponent("RisingKeyRawDiag.log")
+        let runtimeURL = docs.appendingPathComponent("RisingKeyBackgroundRuntime.json")
+        runtimeLogURL = runtimeURL
+        var loadedRuntimeLog = BackgroundRuntimeLog()
+        if let data = try? Data(contentsOf: runtimeURL),
+           let saved = try? JSONDecoder().decode([BackgroundRuntimeEvent].self, from: data) {
+            loadedRuntimeLog = BackgroundRuntimeLog(events: saved)
+        }
+        loadedRuntimeLog.prune(now: Date().timeIntervalSince1970)
+        runtimeLog = loadedRuntimeLog
         let fieldStore = FieldReportStore(directory: docs.appendingPathComponent("RisingKeyFieldReports", isDirectory: true).path)
         let info = FieldRunInfo(
             appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?",
@@ -1008,7 +1038,28 @@ final class PresenceModel: ObservableObject {
         if let savedRaw = try? String(contentsOf: rawDiagFileURL, encoding: .utf8) {
             rawNotifyText = String(savedRaw.suffix(400_000))
         }
+        let center = NotificationCenter.default
+        runtimeObservers.append(center.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification,
+                                                    object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.recordRuntime("memoryWarning") }
+        })
+        runtimeObservers.append(center.addObserver(forName: Notification.Name.NSProcessInfoPowerStateDidChange,
+                                                    object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.recordRuntime("lowPower", detail: ProcessInfo.processInfo.isLowPowerModeEnabled ? "on" : "off")
+            }
+        })
         didFinishInit = true
+    }
+
+    /// 0.96：后台运行记录只写固定 token/数值，滚动落盘（最近 48 小时）；失败不影响主流程。
+    private func recordRuntime(_ kind: String, detail: String = "", plannedDelay: TimeInterval? = nil) {
+        let now = Date().timeIntervalSince1970
+        runtimeLog.record(kind, detail: detail, plannedDelay: plannedDelay, at: now)
+        if let data = try? JSONEncoder().encode(runtimeLog.events) {
+            try? data.write(to: runtimeLogURL, options: .atomic)
+        }
+        backgroundRuntimeRevision &+= 1
     }
 
     /// 0.64：全量原始收发诊断只写本机 Documents/RisingKeyRawDiag.log，保留上次崩溃前内容；不进入安全摘要。
@@ -2444,6 +2495,7 @@ final class PresenceModel: ObservableObject {
         passiveBooted = true
         recordRawDiag("LIFECYCLE boot state=\(UIApplication.shared.applicationState.rawValue) passive=\(passiveEnabled ? 1 : 0) keyReady=\(currentKeyReady ? 1 : 0)")
         recordRawDiag("APP launch passive=\(passiveEnabled ? 1 : 0) keyReady=\(currentKeyReady ? 1 : 0) session=\(stage == .ready ? 1 : 0)")
+        recordRuntime("boot", detail: "state=\(UIApplication.shared.applicationState.rawValue) passive=\(passiveEnabled ? 1 : 0) keyReady=\(currentKeyReady ? 1 : 0) lowPower=\(ProcessInfo.processInfo.isLowPowerModeEnabled ? 1 : 0)")
         maybeAutoEnableDailyPassive(reason: "launch")
         guard passiveEnabled else { return }
         resumePassive(reason: "launch")
@@ -2455,6 +2507,7 @@ final class PresenceModel: ObservableObject {
         let knownMatch = knownPeripheralID.map { peripheralIDs.contains($0) } ?? false
         let keyReady = currentKeyReady
         recordRawDiag("LIFECYCLE restore peripherals=\(peripheralIDs.count) matchKnown=\(knownMatch ? 1 : 0) keyReady=\(keyReady ? 1 : 0) passive=\(passiveEnabled ? 1 : 0)")
+        recordRuntime("restore", detail: "peripherals=\(peripheralIDs.count) matchKnown=\(knownMatch ? 1 : 0) keyReady=\(keyReady ? 1 : 0)")
         append("系统恢复 ICCE 状态：外设 \(peripheralIDs.count) 个，已知车辆匹配 \(knownMatch ? "是" : "否")，钥匙就绪 \(keyReady ? "是" : "否")")
         if didFinishInit {
             field.noteProtocol("icceStateRestored", detail: "peripherals=\(peripheralIDs.count) matchKnown=\(knownMatch ? "yes" : "no") keyReady=\(keyReady ? "yes" : "no")")
@@ -2684,6 +2737,7 @@ final class PresenceModel: ObservableObject {
         if had {
             append("常驻无感：已清零失败计数（\(reason)）")
             if didFinishInit { field.noteProtocol("passiveFailureReset", detail: "reason=\(reason)") }
+            recordRuntime("failureReset", detail: "reason=\(reason)")
         }
     }
 
@@ -2695,6 +2749,7 @@ final class PresenceModel: ObservableObject {
         guard ready else { return false }
         if !passiveLinkBusinessReady {
             passiveLinkBusinessReady = true
+            recordRuntime("ready")
             resetPassiveFailureBudget(reason: "ready")
         }
         return true
@@ -2738,6 +2793,7 @@ final class PresenceModel: ObservableObject {
                 if didFinishInit {
                     field.noteProtocol("passiveBackgroundRearmLimit", detail: "limit=\(backgroundRearmBudget.limit)")
                 }
+                recordRuntime("rearmLimit", detail: "limit=\(backgroundRearmBudget.limit)")
             }
             return
         }
@@ -2755,6 +2811,7 @@ final class PresenceModel: ObservableObject {
         if didFinishInit {
             field.noteProtocol("passiveBackgroundRearm", detail: "reason=\(reason) n=\(backgroundRearmBudget.count)")
         }
+        recordRuntime("rearm", detail: "reason=\(reason) n=\(backgroundRearmBudget.count)")
         passiveTick()
     }
 
@@ -2964,6 +3021,7 @@ final class PresenceModel: ObservableObject {
         passiveBackoffNoticeShown = true
         append("常驻无感：连接暂时失败，\(Int(wait)) 秒后自动重试（不会停止常驻）")
         field.noteProtocol("passiveBackoff", detail: "failures=\(passiveFailures) wait=\(Int(wait))")
+        recordRuntime("backoff", detail: "failures=\(passiveFailures)", plannedDelay: wait)
     }
 
     private func restartPassiveRound() {
@@ -3270,6 +3328,7 @@ final class PresenceModel: ObservableObject {
                         }
                     }
                     self.refreshRearmStatus()
+                    self.recordRuntime("link", detail: up ? "connected" : "disconnected")
                     self.passiveHealthCheck(reason: up ? "linkUp" : "linkDown")
                 }
                 client.onRKE = { [weak self] event in
@@ -3425,6 +3484,7 @@ final class PresenceModel: ObservableObject {
             default: token = "other"
             }
             field.noteProtocol("passiveLinkLost", detail: "phase=\(token)")
+            recordRuntime("linkLost", detail: "phase=\(token) ready=\(wasBusinessReady ? 1 : 0)")
             // 0.91：只有未到“认证成功 + 测距广播”的失败才累计；已经就绪后的正常走远断开不算连接失败。
             if !wasBusinessReady {
                 _ = recordPassiveFailure(reason: "phase=\(token)")
@@ -3801,6 +3861,7 @@ final class PresenceModel: ObservableObject {
         }
         if activity != nil {
             append("沿用已有 Live Activity")
+            recordRuntime("liveActivityAdopted")
             updateLiveActivity("等待蓝牙就绪", force: true)
             return
         }
@@ -3819,6 +3880,7 @@ final class PresenceModel: ObservableObject {
                 pushType: nil
             )
             append("Live Activity 已启动")
+            recordRuntime("liveActivityStarted")
         } catch {
             // 0.95（E38）：记录完整错误域、错误码与系统描述，便于区分权限/数量/后台限制。
             let ns = error as NSError
@@ -3827,6 +3889,7 @@ final class PresenceModel: ObservableObject {
             if didFinishInit {
                 field.noteProtocol("liveActivityStartFailed", detail: "domain=\(ns.domain) code=\(ns.code)")
             }
+            recordRuntime("liveActivityFailed", detail: "domain=\(ns.domain) code=\(ns.code)")
         }
     }
 
