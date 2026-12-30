@@ -2048,6 +2048,7 @@ final class PresenceModel: ObservableObject {
         passiveLastAttemptAt = nil
         passiveConnectedAt = nil
         passiveQuotaNoticeShown = false
+        autoRearmEnabled = false
         passiveStatus = "已停止"
         if wasEnabled {
             append("常驻无感：已关闭（\(reason)）")
