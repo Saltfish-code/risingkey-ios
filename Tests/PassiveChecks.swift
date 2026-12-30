@@ -186,4 +186,17 @@ check(backwardsBudget.allow(at: 200) && !backwardsBudget.allow(at: 200.5),
       "0.94: single attempt limit holds within window")
 check(backwardsBudget.allow(at: 199), "0.94: clock going backwards starts a fresh window")
 
+// 0.95（E37）：旧连接取消回调不能误伤刚开始的新连接。
+var attempt = LinkAttemptTracker()
+check(!attempt.acceptsDisconnect, "0.95: initial attempt has no connect")
+attempt.beginConnect()
+check(!attempt.acceptsDisconnect, "E37: stale disconnect before didConnect ignored")
+attempt.markConnected()
+check(attempt.acceptsDisconnect, "E37: disconnect after didConnect accepted")
+attempt.beginConnect()
+check(!attempt.acceptsDisconnect, "E37: new attempt ignores previous cancel callback")
+attempt.markConnected()
+attempt.reset()
+check(!attempt.acceptsDisconnect, "E37: reset clears attempt ownership")
+
 print("PassiveChecks OK: \(checks) checks")

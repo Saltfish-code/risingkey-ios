@@ -15,12 +15,7 @@ final class KeySession: IccdSessionKeyProvider {
 struct KeyPresenceApp: App {
     @UIApplicationDelegateAdaptor(GarageAppDelegate.self) private var appDelegate
 
-    init() {
-        // Neither scanner restores a previous process's session.
-        for old in Activity<KeyPresenceAttributes>.activities {
-            Task { await old.end(nil, dismissalPolicy: .immediate) }
-        }
-    }
+    // 0.95（E32）：冷启动不再结束已有 Live Activity；由常驻运行时沿用/更新它，避免后台重启时旧活动被清掉后新建失败。
 
     var body: some Scene {
         WindowGroup {
@@ -374,6 +369,8 @@ final class PresenceModel: ObservableObject {
     private var hits = 0
     private var backgroundHits = 0
     private var inBackground = false
+    /// 0.95（E36）：最近一次记录的 scenePhase token，避免重复写生命周期原始诊断。
+    private var lastLifecycleToken = ""
     private var lastCandidateLog = Date.distantPast
     private var lastRawRssiAt = Date.distantPast
     private var autoConnectTask: Task<Void, Never>?
@@ -895,6 +892,16 @@ final class PresenceModel: ObservableObject {
     }
 
     func recordPhase(_ phase: ScenePhase) {
+        // 0.95（E36）：把前后台切换写入持久原始诊断（含 App 当前状态与内部后台标志），便于还原被挂起/唤醒时间线。
+        let lifecycleToken: String
+        if phase == .active { lifecycleToken = "active" }
+        else if phase == .background { lifecycleToken = "background" }
+        else if phase == .inactive { lifecycleToken = "inactive" }
+        else { lifecycleToken = "unknown" }
+        if lastLifecycleToken != lifecycleToken {
+            lastLifecycleToken = lifecycleToken
+            recordRawDiag("LIFECYCLE scene=\(lifecycleToken) appState=\(UIApplication.shared.applicationState.rawValue) bg=\(inBackground ? 1 : 0)")
+        }
         if phase == .active {
             triggerAutoPrepareKey(forceRetry: true)
             maybeAutoEnableDailyPassive(reason: "foreground")
@@ -2435,11 +2442,26 @@ final class PresenceModel: ObservableObject {
     func bootPassiveRuntime() {
         guard !passiveBooted else { return }
         passiveBooted = true
+        recordRawDiag("LIFECYCLE boot state=\(UIApplication.shared.applicationState.rawValue) passive=\(passiveEnabled ? 1 : 0) keyReady=\(currentKeyReady ? 1 : 0)")
         recordRawDiag("APP launch passive=\(passiveEnabled ? 1 : 0) keyReady=\(currentKeyReady ? 1 : 0) session=\(stage == .ready ? 1 : 0)")
         maybeAutoEnableDailyPassive(reason: "launch")
         guard passiveEnabled else { return }
         resumePassive(reason: "launch")
         passiveHealthCheck(reason: "boot")
+    }
+
+    /// 0.95（E34）：CoreBluetooth 状态恢复的统一验证与记录（只记录是否匹配已知车辆，不记录外设 UUID）。
+    private func handleIccdRestoreState(peripheralIDs: [UUID]) {
+        let knownMatch = knownPeripheralID.map { peripheralIDs.contains($0) } ?? false
+        let keyReady = currentKeyReady
+        recordRawDiag("LIFECYCLE restore peripherals=\(peripheralIDs.count) matchKnown=\(knownMatch ? 1 : 0) keyReady=\(keyReady ? 1 : 0) passive=\(passiveEnabled ? 1 : 0)")
+        append("系统恢复 ICCE 状态：外设 \(peripheralIDs.count) 个，已知车辆匹配 \(knownMatch ? "是" : "否")，钥匙就绪 \(keyReady ? "是" : "否")")
+        if didFinishInit {
+            field.noteProtocol("icceStateRestored", detail: "peripherals=\(peripheralIDs.count) matchKnown=\(knownMatch ? "yes" : "no") keyReady=\(keyReady ? "yes" : "no")")
+        }
+        if passiveEnabled, keyReady, passiveTargetSuffix != nil {
+            schedulePassiveResume(reason: "restore")
+        }
     }
 
     private func resumePassive(reason: String) {
@@ -3114,8 +3136,11 @@ final class PresenceModel: ObservableObject {
             targetPeripheral = nil
             candidates.removeAll()
             candidateEpoch += 1
-            if let a = activity { Task { await a.end(nil, dismissalPolicy: .immediate) } }
-            activity = nil
+            // 0.95（E33）：常驻内部重建轮保留同一个 Live Activity，避免后台结束再新建时反复失败。
+            if let a = activity, !passiveInternalRestart {
+                Task { await a.end(nil, dismissalPolicy: .immediate) }
+                activity = nil
+            }
             running = false
             stateText = "已停止"
             stopMotionReporting()
@@ -3179,6 +3204,7 @@ final class PresenceModel: ObservableObject {
                 let client = IccdBleClient(onLog: { [weak self] line in self?.append(line) })
                 client.keyProvider = keySession
                 client.onNotifyDiag = { [weak self] event, token in self?.field.noteNotify(event, roundToken: token) }
+                client.onRestoreState = { [weak self] ids in self?.handleIccdRestoreState(peripheralIDs: ids) }
                 client.onPairingCodeHint = { [weak self] in self?.refreshPairingCode() }
                 client.onRawDiag = { [weak self] line in self?.recordRawDiag(line) }
                 client.onConnectionRSSI = { [weak self] rssi in self?.handleConnectionRSSI(rssi) }
@@ -3361,7 +3387,7 @@ final class PresenceModel: ObservableObject {
             clearPostLeaveState()
             refreshRearmStatus()
             startMotionReporting()
-            startLiveActivity()
+            beginLiveActivityIfNeeded()
             let suspendScan = passiveEnabled && knownPeripheralID != nil
             // 0.90 低功耗：已有已知车辆外设时请求扫描器但暂停实际扫描，保留蓝牙状态回调，直接走挂起连接。
             scanner?.start(suffix: suffix, suspended: suspendScan)
@@ -3768,6 +3794,19 @@ final class PresenceModel: ObservableObject {
         if computedPairingCode != next { computedPairingCode = next }
     }
 
+    /// 0.95（E32/E33）：冷启动或内部重建优先沿用已有 Live Activity，只有确实没有活动时才新建。
+    private func beginLiveActivityIfNeeded() {
+        if activity == nil {
+            activity = Activity<KeyPresenceAttributes>.activities.first
+        }
+        if activity != nil {
+            append("沿用已有 Live Activity")
+            updateLiveActivity("等待蓝牙就绪", force: true)
+            return
+        }
+        startLiveActivity()
+    }
+
     private func startLiveActivity() {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else {
             append("Live Activity 未启用，后台扫描可能受限")
@@ -3781,7 +3820,13 @@ final class PresenceModel: ObservableObject {
             )
             append("Live Activity 已启动")
         } catch {
-            append("Live Activity 启动失败: 错误码 \((error as NSError).code)")
+            // 0.95（E38）：记录完整错误域、错误码与系统描述，便于区分权限/数量/后台限制。
+            let ns = error as NSError
+            append("Live Activity 启动失败: 域 \(ns.domain) 码 \(ns.code) \(ns.localizedDescription)")
+            recordRawDiag("LIVEACTIVITY startFailed domain=\(ns.domain) code=\(ns.code)")
+            if didFinishInit {
+                field.noteProtocol("liveActivityStartFailed", detail: "domain=\(ns.domain) code=\(ns.code)")
+            }
         }
     }
 

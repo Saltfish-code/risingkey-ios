@@ -1,4 +1,4 @@
-# RisingKey iOS · 0.94（Build 103）
+# RisingKey iOS · 0.95（Build 104）
 
 ## 当前状态
 
@@ -11,6 +11,8 @@
 0.88 做常驻运行可靠性专项修复：已知车辆 UUID 的挂起连接走 `requestPassiveConnect`，广播不新鲜也可受理；请求未受理不再消耗失败次数，只有真实受理才计数；连续失败上限统一显示暂停；手动断开/取消连接同时关闭常驻；连接稳定以车端认证成功且测距广播已启动为准；常驻循环加令牌、退出清理与健康检查，任意车端通知都触发已连接 RSSI 读取；新增脱敏常驻健康摘要与复制入口；蓝牙关闭再恢复会重建新轮；修复上一轮结束后一键连接入口消失、首页与调试页状态不一致；保留 0.87 的 80/10 修正。
 
 0.90 做日常自动模式与低功耗：完成过一次钥匙准备和本车确认后，打开 App/回前台/钥匙就绪会自动开启常驻无感，不再需要进调试页手动启动；自动记录沿用常驻轮次自动落盘。低功耗参考凡凡车控：连接建立后停止 BLE 广播扫描，断开时优先按已知车辆 UUID 挂起连接等系统唤醒，无已知 UUID 才回退扫描；稳定连接时由约 2 秒一次心跳带动 readRSSI，只有判走远后才恢复 1 秒采样。新增原厂「感应距离」5 档（最近/较近/默认/较远/最远）：解析并安全保存 5 档标定资料，切换后用所选档回 02/06 并立即重发 80/10，默认第 3 档。用户主动停止常驻后不会自动重启，再次手动启动可恢复自动模式。
+
+0.95 按 Codex 复查修 E32–E38：冷启动不再结束已有 Live Activity（E32）；常驻内部重建轮保留并沿用同一个 Live Activity，不再结束再新建（E33）；Live Activity 启动失败记录完整错误域/错误码/系统描述并写入协议事件（E38，E36 相关诊断一并加强）；CoreBluetooth 状态恢复回调上报外设 UUID 列表给上层做体验证（是否匹配已知车辆、钥匙是否就绪，结果写入原始诊断 `LIFECYCLE restore` 与事件 `icceStateRestored`）并触发常驻恢复（E34）；`recordPhase`/启动时写入持久生命周期原始诊断 `LIFECYCLE scene=... appState=...` 与 `LIFECYCLE boot ...`（E36）；`IccdBleClient` 增加 `LinkAttemptTracker`，新连接未 `didConnect` 前忽略旧连接取消的迟到断开回调，避免同一 CBPeripheral 复用时误伤新连接（E37）。后台失败立即重挂连接（E35，0.94 实现）保留。
 
 0.94 修 0.92 长时离开后的后台回连缺口：实车 19:40 走远断链后离线 66 分钟，期间后台累计 2 次连接失败后本轮停在“已结束等退避”，而 iOS 挂起后 0.4 秒常驻循环不会继续跑，没有挂起的 `connect(peripheralID:)` 可被车辆唤醒；20:46 打开 App 才由前台检查重启轮次并在约 7 秒内自动解锁。现在进入后台或后台失败后若没有挂起连接，立即重开一轮并按已知车辆 UUID 重新挂起无超时连接（CoreBluetooth 等待车辆出现，60 秒内最多 4 次），同时修复内部重建轮时清掉真实后台状态的问题（`inBackground`/`backgroundStart` 不再被重置）。0.93 的 E26–E31 修复一并保留，详见 docs/23。
 
@@ -118,7 +120,7 @@
 
 ## 开发
 
-[工程定义](project.yml) 为 App 和扩展指定 0.94（103）。[工作流](.github/workflows/build-ios.yml) 配置了 main 推送和手动触发，在 macos-26 上检查 iOS SDK ≥ 26，用 XcodeGen 生成工程，再构建 KeyPresence Release，打包未签名 IPA，上传保留期设为 30 天。成功 Issue 通知仍待 workflow 权限落实，是否构建成功请看 Actions 运行记录。
+[工程定义](project.yml) 为 App 和扩展指定 0.95（104）。[工作流](.github/workflows/build-ios.yml) 配置了 main 推送和手动触发，在 macos-26 上检查 iOS SDK ≥ 26，用 XcodeGen 生成工程，再构建 KeyPresence Release，打包未签名 IPA，上传保留期设为 30 天。成功 Issue 通知仍待 workflow 权限落实，是否构建成功请看 Actions 运行记录。
 
 构建阶段配置了以下 [Tests](Tests/) 检查，不能替代真机验证。
 

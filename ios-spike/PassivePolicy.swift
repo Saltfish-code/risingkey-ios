@@ -178,3 +178,24 @@ struct BackgroundRearmBudget {
         return true
     }
 }
+
+/// 0.95（E37）：连接尝试归属判断（纯逻辑，离线可测）。
+/// 新连接发起后，只有当前尝试已经收到 didConnect，才接受迟到的断开回调；
+/// 避免旧连接取消回调（同一个 CBPeripheral 对象被复用时）误伤刚开始的新连接。
+struct LinkAttemptTracker {
+    private(set) var connected = false
+
+    mutating func beginConnect() {
+        connected = false
+    }
+
+    mutating func markConnected() {
+        connected = true
+    }
+
+    mutating func reset() {
+        connected = false
+    }
+
+    var acceptsDisconnect: Bool { connected }
+}

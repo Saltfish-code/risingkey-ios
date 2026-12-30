@@ -37,6 +37,8 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     var onRangingAdvertise: ((String) -> Void)?
     /// 0.87：已连接状态下的 readRSSI 回调（用于锁屏后台不依赖广播扫描的走远→返回判定）。
     var onConnectionRSSI: ((Int) -> Void)?
+    /// 0.95（E34）：系统状态恢复回调（只回传外设 UUID 列表供上层做已知车辆匹配，不写日志）。
+    var onRestoreState: (([UUID]) -> Void)?
 
     private func notifySource(_ characteristic: CBCharacteristic) -> String {
         characteristic.uuid == Self.notifyUUID ? "FFE1" : "其他来源"
@@ -48,6 +50,8 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     private var ready = false
     private var readiness = LinkReadiness()
     private var connecting = false
+    /// 0.95（E37）：当前连接尝试是否已经收到 didConnect；未收到前的迟到断开视为旧连接取消回调。
+    private var linkAttempt = LinkAttemptTracker()
     private var central: CBCentralManager!
     private var peripheral: CBPeripheral?
     private var writeChar: CBCharacteristic?
@@ -129,6 +133,7 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
             return false
         }
         pendingAppDisconnectGeneration += 1
+        linkAttempt.beginConnect()
         peripheral = p
         lastPeripheralID = peripheralID
         connecting = true
@@ -335,6 +340,7 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         ready = false
         rssiRequestPending = false
         readiness.markClosed()
+        linkAttempt.reset()
         connecting = false
         subscribing = false
         IccdFramer.reset()
@@ -412,6 +418,7 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     func centralManager(_ central: CBCentralManager, willRestoreState dict: [String : Any]) {
         let restored = dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral] ?? []
         onRawDiag?("RESTORE icce peripherals=\(restored.count)")
+        onRestoreState?(restored.map { $0.identifier })
         guard !restored.isEmpty else {
             onLog("系统恢复 ICCE 蓝牙管理器，等待重新命中本车广播")
             return
@@ -426,6 +433,7 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         guard self.peripheral === peripheral else { return }
+        linkAttempt.markConnected()
         readiness.connected()
         onProgress?("系统已连接", "等待服务发现")
         onLog("已连接，开始发现服务")
@@ -446,6 +454,13 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         if cancelCompletion != nil { finishCancel(); return }
         guard self.peripheral === peripheral else { return }
+        // 0.95（E37）：旧连接 cancel 的迟到回调可能在新连接已发起、尚未 didConnect 时到达；
+        // 此时同一 CBPeripheral 对象已被复用，不能把它当成新连接断开。
+        guard linkAttempt.acceptsDisconnect else {
+            onRawDiag?("IGNORED stale disconnect")
+            onLog("忽略旧连接取消回调（新连接尚未建立）")
+            return
+        }
         let ns = error as NSError?
         clear()
         report?(.disconnected, "连接已断开")
