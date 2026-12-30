@@ -364,6 +364,12 @@ final class PresenceModel: ObservableObject {
     private var inBackground = false
     private var lastCandidateLog = Date.distantPast
     private var lastRawRssiAt = Date.distantPast
+    private var autoConnectTask: Task<Void, Never>?
+    private static let lastConfirmedSuffixKey = "lastConfirmedSuffix"
+    private var lastConfirmedSuffix: String {
+        get { UserDefaults.standard.string(forKey: Self.lastConfirmedSuffixKey) ?? "" }
+        set { UserDefaults.standard.set(newValue, forKey: Self.lastConfirmedSuffixKey) }
+    }
     @Published private(set) var sample: SignalSample?
     @Published private(set) var elapsed = 0
     @Published private(set) var results: [String: SignalSample] = [:]
@@ -1502,7 +1508,54 @@ final class PresenceModel: ObservableObject {
 
     // MARK: - ICCE 蓝牙握手
 
+    /// 0.81：记住用户确认过的本车后缀，后续一键扫描并连接使用（仅本机 UserDefaults，不写日志/摘要）。
+    func rememberConfirmedSuffix(_ picked: String) {
+        guard ScanPolicy.suffix(picked) != nil else { return }
+        lastConfirmedSuffix = picked
+    }
+
+    /// 0.81：一键扫描并连接 ICCE。仅在未扫描/未连接时使用已记住（或当前填写）的本车后缀启动指定目标扫描，
+    /// 命中本车广播且目标新鲜后自动发起一次 connectIccd；认证/回包自动进行。首次需先手动扫描并确认本车一次。
+    func oneTapScanConnect() {
+        guard currentKeyReady else { return append("本机钥匙未就绪，请先等第 1 步准备钥匙") }
+        guard !running, !connecting, !linkUp, !conflict, !fieldSnap.ended else {
+            return append("当前已有扫描/连接或本轮已结束，未发起一键连接")
+        }
+        let current = ScanPolicy.suffix(suffix) == suffix && !suffix.isEmpty ? suffix : ""
+        let remembered = lastConfirmedSuffix
+        let legacy = saved?.suffix ?? ""
+        let candidate = [current, remembered, legacy].first { ScanPolicy.suffix($0) != nil && !$0.isEmpty } ?? ""
+        guard ScanPolicy.suffix(candidate) != nil else {
+            return append("一键连接需先确认一次本车：请先「开始扫描（留空浏览）」→ 点选本车并确认；之后即可一键扫描并连接")
+        }
+        suffix = candidate
+        rememberConfirmedSuffix(candidate)
+        append("一键扫描并连接：使用已记住本车后缀开始扫描")
+        toggle()
+        guard running else { return }
+        autoConnectTask?.cancel()
+        autoConnectTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            for _ in 0..<80 {
+                if Task.isCancelled { return }
+                if !self.running || self.fieldSnap.ended || self.conflict { return }
+                if self.linkUp || self.connecting { return }
+                if self.targetFresh, self.targetPeripheral != nil, self.canConnectIccd {
+                    self.append("一键连接：已命中本车广播，自动连接 ICCE")
+                    self.connectIccd()
+                    return
+                }
+                do { try await Task.sleep(nanoseconds: 250_000_000) } catch { return }
+            }
+            if self.running, !self.linkUp, !self.connecting {
+                self.append("一键连接超时：20 秒内未命中本车广播")
+            }
+        }
+    }
+
     func disconnect() {
+        autoConnectTask?.cancel()
+        autoConnectTask = nil
         cancelProbe()
         manual = false
         attemptToken += 1
@@ -1534,6 +1587,7 @@ final class PresenceModel: ObservableObject {
             append("连接请求未受理（未消耗本轮连接次数）")
             return
         }
+        rememberConfirmedSuffix(suffix)
         // 0.72/0.78：把本轮内存中的辅助/标定数据状态、采用的机型 token 与尝试轨迹写入脱敏事件（不含数据内容），便于实车后判断 02/06 是否可用。
         let calibrationTrace = calibrationAttemptLog.isEmpty ? "none" : calibrationAttemptLog.joined(separator: ",")
         field.noteProtocol("auxiliaryState", detail: "state=\(auxiliaryInfo?.mobileTerminalReady == true ? "ready" : "notReady") src=\(auxiliaryInfo?.source ?? "none") model=\(calibrationModelToken ?? "none") trace=\(calibrationTrace)")
@@ -1661,6 +1715,8 @@ final class PresenceModel: ObservableObject {
     // MARK: - 后台蓝牙扫描 + Live Activity
 
     func toggle() {
+        autoConnectTask?.cancel()
+        autoConnectTask = nil
         if running {
             cancelProbe()
             resumeScan = false
@@ -2341,6 +2397,12 @@ struct UnlockGuideView: View {
                 }
                 Divider()
                 step(2, "扫描并选中车辆", ok: model.targetFresh && !model.conflict, text: model.searchText)
+                if model.currentKeyReady && !model.running && !model.linkUp && !model.connecting && !model.fieldSnap.ended {
+                    Button("一键扫描并连接 ICCE（自动）") { model.oneTapScanConnect() }
+                        .buttonStyle(.borderedProminent)
+                    Text("首次需先手动扫描并确认本车一次；之后自动完成「扫描→命中本车→连接 ICCE」，认证与后续回包全自动。若 iOS 弹出系统配对提示，仍需手动确认/输入一次。")
+                        .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
                 if model.running {
                     Button("停止扫描") { model.toggle() }
                 } else {
@@ -2368,6 +2430,7 @@ struct UnlockGuideView: View {
                                     }
                                     let picked = String(pickedName.suffix(12))
                                     guard ScanPolicy.suffix(picked) != nil else { return }
+                                    model.rememberConfirmedSuffix(picked)
                                     pendingPick = nil
                                     if model.running { model.toggle() }
                                     model.suffix = picked

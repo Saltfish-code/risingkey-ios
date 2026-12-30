@@ -816,6 +816,14 @@ class LoginFlowChecks(unittest.TestCase):
         framer_checks = (base / "Tests/FramerChecks.swift").read_text()
         self.assertIn("let nestedTLV = Data([0x01, 0x06, 0x03, 0x04, 0xD3, 0x6A, 0x11, 0x23])", framer_checks)
         self.assertIn("let sliceFields = IccdFramer.parseTLV(dataSlice)", framer_checks)
+        # 0.81: one-tap scan + auto ICCE connect with remembered vehicle suffix
+        self.assertIn("func oneTapScanConnect()", SOURCE)
+        self.assertIn("func rememberConfirmedSuffix(_ picked: String)", SOURCE)
+        self.assertIn('private static let lastConfirmedSuffixKey = "lastConfirmedSuffix"', SOURCE)
+        self.assertIn('Button("一键扫描并连接 ICCE（自动）") { model.oneTapScanConnect() }', SOURCE)
+        self.assertIn('self.append("一键连接：已命中本车广播，自动连接 ICCE")', SOURCE)
+        self.assertIn("model.rememberConfirmedSuffix(picked)", SOURCE)
+        self.assertIn("private var autoConnectTask: Task<Void, Never>?", SOURCE)
         self.assertIn("calibrationTask?.cancel()", SOURCE)
         # 0.69: 02/01 ranging response implemented
         self.assertIn("if payload.count >= 4, payload[0] == 0x02, payload[1] == 0x01 {", SOURCE)

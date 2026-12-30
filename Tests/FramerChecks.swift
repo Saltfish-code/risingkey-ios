@@ -115,13 +115,13 @@ check(IccdFramer.headerHex(Data([1, 2, 3, 4, 5, 6, 7])) == "0102030405", "5-byte
 // 8. 0.80：parseTLV 支持非零 startIndex 的 Data 切片与嵌套 TLV（0.79 在 03/04 解析时因此崩溃）
 let nestedTLV = Data([0x01, 0x06, 0x03, 0x04, 0xD3, 0x6A, 0x11, 0x23])
 let nestedOuter = IccdFramer.parseTLV(nestedTLV)
-check(nestedOuter.count == 1 && nestedOuter[0].tag == 1 && nestedOuter[0].value == Data([0x03, 0x04, 0xD3, 0x6A, 0x11, 0x23]))
+check(nestedOuter.count == 1 && nestedOuter[0].tag == 1 && nestedOuter[0].value == Data([0x03, 0x04, 0xD3, 0x6A, 0x11, 0x23]), "nested outer TLV parsed")
 let nestedInner = IccdFramer.parseTLV(nestedOuter[0].value)
-check(nestedInner.count == 1 && nestedInner[0].tag == 3 && nestedInner[0].value == Data([0xD3, 0x6A, 0x11, 0x23]))
+check(nestedInner.count == 1 && nestedInner[0].tag == 3 && nestedInner[0].value == Data([0xD3, 0x6A, 0x11, 0x23]), "nested inner TLV parsed from slice")
 let rawSlice = Data([0xAA, 0xBB, 0x01, 0x02, 0x03, 0x04])
 let dataSlice: Data = rawSlice[2...]
-check(dataSlice.startIndex == 2)
+check(dataSlice.startIndex == 2, "slice startIndex preserved")
 let sliceFields = IccdFramer.parseTLV(dataSlice)
-check(sliceFields.count == 1 && sliceFields[0].tag == 1 && sliceFields[0].value == Data([0x03, 0x04]) && sliceFields[0].value.startIndex == 0)
+check(sliceFields.count == 1 && sliceFields[0].tag == 1 && sliceFields[0].value == Data([0x03, 0x04]) && sliceFields[0].value.startIndex == 0, "parseTLV handles non-zero startIndex and rebases value")
 
 print("Framer checks passed: \(checks)")
