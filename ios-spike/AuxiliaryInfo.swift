@@ -85,6 +85,33 @@ struct AuxiliaryInfo: Equatable {
         return from(dict: data, source: "keyResponse")
     }
 
+    /// 0.90：从 `car/btk/generate` 响应解析 5 档 `commonCalibrationData`（1 最近…5 最远），缺失字段用 base / 其他档补齐。
+    static func calibrationProfiles(from body: String, base: AuxiliaryInfo?) -> [Int: AuxiliaryInfo] {
+        guard let data = dataDict(from: body) else { return [:] }
+        let direct = from(dict: data, source: "generate")
+        var raw: [Int: AuxiliaryInfo] = [:]
+        if let arr = data["commonCalibrationData"] as? [Any] {
+            for item in arr {
+                if let d = item as? [String: Any], let p = from(dict: d, source: "profile"),
+                   let n = Int((p.sensitivityLevel ?? "").trimmingCharacters(in: .whitespaces)), (1...5).contains(n) {
+                    raw[n] = p
+                } else if let d = dictionary(item), let p = from(dict: d, source: "profile"),
+                          let n = Int((p.sensitivityLevel ?? "").trimmingCharacters(in: .whitespaces)), (1...5).contains(n) {
+                    raw[n] = p
+                }
+            }
+        }
+        guard !raw.isEmpty else { return [:] }
+        var completed: [Int: AuxiliaryInfo] = [:]
+        for (level, var p) in raw {
+            if let base { p.fillMissing(from: base) }
+            for other in raw.values { p.fillMissing(from: other) }
+            if let direct { p.fillMissing(from: direct) }
+            completed[level] = p
+        }
+        return completed
+    }
+
     /// 从 `car/btk/generate` 响应中取默认档位（3）标定资料；缺失字段用 base 补齐。
     static func fromCalibrationResponse(body: String, base: AuxiliaryInfo?) -> AuxiliaryInfo? {
         guard let data = dataDict(from: body) else { return nil }

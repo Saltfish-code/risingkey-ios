@@ -446,6 +446,15 @@ final class PresenceModel: ObservableObject {
     /// 0.86：常驻无感（日常模式）开关与状态；开启状态持久化，冷启动/系统回收后自动恢复。
     @Published private(set) var passiveEnabled = UserDefaults.standard.bool(forKey: "passive.enabled")
     @Published private(set) var passiveStatus = "未开启"
+    /// 0.90：原厂感应距离/灵敏度档位（1 最近 … 3 默认 … 5 最远）；按所选项选择 5 档标定资料并下发。
+    @Published private(set) var sensitivityLevel: Int
+    /// 0.90：5 档标定资料（只在内存/Keychain，不写日志/摘要/磁盘明文）。
+    private var calibrationProfiles: [Int: AuxiliaryInfo] = [:]
+    static let sensitivityLabels = ["最近", "较近", "默认", "较远", "最远"]
+    static func sensitivityLabel(_ level: Int) -> String {
+        guard (1...5).contains(level) else { return "默认" }
+        return sensitivityLabels[level - 1]
+    }
     /// 0.88：首页/调试页与引导页共用同一状态文案，避免开启开关后不同页面显示矛盾。
     var passiveDisplayStatus: String { passiveEnabled ? passiveStatus : "未开启" }
     var passiveLoopAlive: Bool {
@@ -521,6 +530,9 @@ final class PresenceModel: ObservableObject {
     private var passiveBooted = false
     private var personalizedSentForConnection = false
     private static let passiveEnabledKey = "passive.enabled"
+    /// 0.90：用户主动停止过常驻后不再自动开启；再次手动开启会清除该标记。
+    private static let passiveUserDisabledKey = "passive.userDisabled"
+    private static let sensitivityLevelKey = "passive.sensitivityLevel"
     /// 0.87：记住本车 CBPeripheral UUID（不写日志/摘要），用于锁屏后台不依赖广播扫描的挂起连接。
     private static let knownPeripheralKey = "passive.peripheralID"
     private var knownPeripheralID: UUID? {
@@ -810,6 +822,7 @@ final class PresenceModel: ObservableObject {
     func recordPhase(_ phase: ScenePhase) {
         if phase == .active {
             triggerAutoPrepareKey(forceRetry: true)
+            maybeAutoEnableDailyPassive(reason: "foreground")
             if passiveEnabled {
                 if currentKeyReady && !running {
                     startPassiveRuntimeIfNeeded(reason: "foreground")
@@ -867,6 +880,8 @@ final class PresenceModel: ObservableObject {
     private var api: RisingKeyAPI
 
     init() {
+        let storedLevel = UserDefaults.standard.integer(forKey: Self.sensitivityLevelKey)
+        sensitivityLevel = (1...5).contains(storedLevel) ? storedLevel : 3
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
         rawDiagFileURL = docs.appendingPathComponent("RisingKeyRawDiag.log")
@@ -1157,6 +1172,7 @@ final class PresenceModel: ObservableObject {
         calibrationTask?.cancel()
         calibrationTask = nil
         auxiliaryInfo = nil
+        calibrationProfiles = [:]
         calibrationModelToken = nil
         calibrationAttemptLog = []
         calibratedKeyId = nil
@@ -1180,7 +1196,7 @@ final class PresenceModel: ObservableObject {
         if calibratedKeyId == keyId, auxiliaryInfo?.mobileTerminalReady == true {
             append("本机已有完整标定资料（本机安全保存），不重复请求")
             field.noteProtocol("calibrationGenerate", detail: "reused model=\(calibrationModelToken ?? "none")")
-            if passiveEnabled { startPassiveRuntimeIfNeeded(reason: "keyReady") }
+            if passiveEnabled { startPassiveRuntimeIfNeeded(reason: "keyReady") } else { maybeAutoEnableDailyPassive(reason: "keyReady") }
             return
         }
         calibrationTask?.cancel()
@@ -1198,7 +1214,7 @@ final class PresenceModel: ObservableObject {
             field.noteProtocol("auxiliaryInfoLoaded", detail: "base=none")
             append("下载钥匙响应未含 auxiliaryInfo，将尝试生成标定资料")
         }
-        if passiveEnabled { startPassiveRuntimeIfNeeded(reason: "keyReady") }
+        if passiveEnabled { startPassiveRuntimeIfNeeded(reason: "keyReady") } else { maybeAutoEnableDailyPassive(reason: "keyReady") }
         startCalibrationFetch(vin: vin, keyId: keyId, base: base, session: session)
     }
 
@@ -1240,7 +1256,9 @@ final class PresenceModel: ObservableObject {
                         }
                         continue
                     }
-                    if let info = AuxiliaryInfo.fromCalibrationResponse(body: r.body, base: base) {
+                    let profiles = AuxiliaryInfo.calibrationProfiles(from: r.body, base: base)
+                    let chosen = profiles[self.sensitivityLevel] ?? profiles[3]
+                    if let info = chosen ?? AuxiliaryInfo.fromCalibrationResponse(body: r.body, base: base) {
                         if let reason = info.mobileTerminalMissingReason {
                             let result = "\(candidate.token):partial=\(reason)"
                             self.calibrationAttemptLog.append(result)
@@ -1248,13 +1266,18 @@ final class PresenceModel: ObservableObject {
                             self.field.noteProtocol("calibrationGenerate", detail: "model=\(candidate.token) partial=\(reason)")
                             continue
                         }
+                        if !profiles.isEmpty { self.calibrationProfiles = profiles }
                         self.auxiliaryInfo = info
                         self.calibrationModelToken = candidate.token
                         self.calibratedKeyId = keyId
                         self.persistKeyVault()
                         self.calibrationAttemptLog.append("\(candidate.token):ok=ready")
-                        self.append("标定资料已生成（model=\(candidate.token)，仅本机安全保存）")
-                        self.field.noteProtocol("calibrationGenerate", detail: "model=\(candidate.token) ok=ready")
+                        self.append("标定资料已生成（model=\(candidate.token)，档位 \(Self.sensitivityLabel(self.sensitivityLevel))，仅本机安全保存）")
+                        self.field.noteProtocol("calibrationGenerate", detail: "model=\(candidate.token) ok=ready level=\(self.sensitivityLevel)")
+                        if self.linkUp, self.fieldSnap.carAuthNotify?.hasPrefix("成功") == true, self.iccd != nil {
+                            self.personalizedSentForConnection = false
+                            self.sendPersonalizedIfPossible()
+                        }
                         return
                     }
                     let result = "\(candidate.token):parse=fail"
@@ -1734,7 +1757,8 @@ final class PresenceModel: ObservableObject {
         appStatusTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 do { try await Task.sleep(nanoseconds: 500_000_000) } catch { return }
-                self?.requestConnectionRSSIIfNeeded()
+                // 0.90 低功耗：稳定/近处不再由 0.5 秒任务强制每秒 readRSSI；只在已判走远（等待回程）时加速采样。
+                if self?.rearm.away == true { self?.requestConnectionRSSIIfNeeded() }
                 self?.maybeSendAppStatus()
                 self?.passiveHealthCheck(reason: "appStatus")
             }
@@ -2216,6 +2240,7 @@ final class PresenceModel: ObservableObject {
         guard !passiveBooted else { return }
         passiveBooted = true
         recordRawDiag("APP launch passive=\(passiveEnabled ? 1 : 0) keyReady=\(currentKeyReady ? 1 : 0) session=\(stage == .ready ? 1 : 0)")
+        maybeAutoEnableDailyPassive(reason: "launch")
         guard passiveEnabled else { return }
         resumePassive(reason: "launch")
         passiveHealthCheck(reason: "boot")
@@ -2236,6 +2261,10 @@ final class PresenceModel: ObservableObject {
     }
 
     func setPassiveEnabled(_ enabled: Bool) {
+        setPassiveEnabled(enabled, mode: "user")
+    }
+
+    private func setPassiveEnabled(_ enabled: Bool, mode: String) {
         if enabled {
             guard !passiveEnabled else { return }
             if let blocker = passiveStartBlocker {
@@ -2243,6 +2272,7 @@ final class PresenceModel: ObservableObject {
                 passiveStatus = blocker
                 return
             }
+            if mode == "user" { UserDefaults.standard.set(false, forKey: Self.passiveUserDisabledKey) }
             passiveEnabled = true
             UserDefaults.standard.set(true, forKey: Self.passiveEnabledKey)
             passiveFailures = 0
@@ -2257,14 +2287,14 @@ final class PresenceModel: ObservableObject {
             passiveStaleNoticeShown = false
             passiveNeedsFreshRound = false
             passiveStatus = "已开启，准备扫描"
-            append("常驻无感：已开启")
-            if didFinishInit { field.noteProtocol("passiveOn", detail: "mode=user") }
+            append(mode == "auto" ? "常驻无感：已自动开启" : "常驻无感：已开启")
+            if didFinishInit { field.noteProtocol("passiveOn", detail: "mode=\(mode)") }
             if let target = passiveTargetSuffix { suffix = target }
             let hadReadyLink = running && linkUp && !connecting && !fieldSnap.ended
                 && fieldSnap.localResponseSent && !fieldSnap.authFailed
                 && fieldSnap.carAuthNotify?.hasPrefix("成功") == true
                 && connectionRangingStarted && !carInUseGuard
-            startPassiveRuntimeIfNeeded(reason: "user")
+            startPassiveRuntimeIfNeeded(reason: mode == "auto" ? "auto" : "user")
             if hadReadyLink && autoRearmEnabled {
                 performPassiveArmReconnect()
             }
@@ -2275,8 +2305,19 @@ final class PresenceModel: ObservableObject {
         }
     }
 
+    /// 0.90：日常自动模式。完成过一次钥匙准备和本车确认后，打开 App/回前台/钥匙就绪即自动开启常驻；
+    /// 用户主动停止后不再自动开启，除非再次手动点「启动常驻无感」。
+    private func maybeAutoEnableDailyPassive(reason: String) {
+        guard didFinishInit, !passiveEnabled else { return }
+        guard !UserDefaults.standard.bool(forKey: Self.passiveUserDisabledKey) else { return }
+        guard passiveStartBlocker == nil else { return }
+        append("常驻无感：满足日常条件，自动开启（\(reason)）")
+        setPassiveEnabled(true, mode: "auto")
+    }
+
     private func markPassiveDisabled(reason: String) {
         let wasEnabled = passiveEnabled
+        if reason.hasPrefix("user") { UserDefaults.standard.set(true, forKey: Self.passiveUserDisabledKey) }
         passiveEnabled = false
         UserDefaults.standard.set(false, forKey: Self.passiveEnabledKey)
         passiveGeneration += 1
@@ -2388,7 +2429,8 @@ final class PresenceModel: ObservableObject {
         // 0.88：只有车端认证成功且测距广播已启动才算业务就绪；仅链路 connected 不重置失败，也不显示“已连接”。
         let businessReady = linkUp && fieldSnap.carAuthNotify?.hasPrefix("成功") == true && connectionRangingStarted
         if businessReady {
-            requestConnectionRSSIIfNeeded()
+            // 0.90 低功耗：稳定连接时由约 2 秒一次的车端心跳带动 readRSSI；只在已判走远、需要捕捉回程时用 1 秒采样。
+            if rearm.away { requestConnectionRSSIIfNeeded() }
             if let frame = lastCarFrameAt, now.timeIntervalSince(frame) > 15 {
                 if !passiveStaleNoticeShown {
                     passiveStaleNoticeShown = true
@@ -2447,8 +2489,14 @@ final class PresenceModel: ObservableObject {
             showPassiveQuotaPause()
             return
         }
-        let fresh = !conflict && targetFresh && ScanPolicy.fresh(now.timeIntervalSince(lastSeen))
         let hasKnown = knownPeripheralID != nil
+        if !hasKnown, !conflict, scanner?.isRequested != true, let target = passiveTargetSuffix {
+            // 0.90 低功耗：没有已知外设可挂起连接时才恢复广播扫描；有已知外设时只挂起连接，不扫描。
+            append("常驻无感：无已知车辆标识，恢复广播扫描")
+            suffix = target
+            scanner?.start(suffix: target)
+        }
+        let fresh = !conflict && targetFresh && ScanPolicy.fresh(now.timeIntervalSince(lastSeen))
         if let retry = passiveStartRetryAt, now < retry {
             setPassiveStatus(hasKnown ? "等待车辆蓝牙" : "扫描中")
             return
@@ -2519,10 +2567,19 @@ final class PresenceModel: ObservableObject {
     private func persistKeyVault() {
         guard stage == .ready, currentKeyReady, let key = handshake else { return }
         let material = key.keyMaterial
+        var profileFields: [String: [String: String]]?
+        if !calibrationProfiles.isEmpty {
+            var d: [String: [String: String]] = [:]
+            for (level, info) in calibrationProfiles {
+                if let f = info.vaultFields { d[String(level)] = f }
+            }
+            profileFields = d.isEmpty ? nil : d
+        }
         KeyVault.save(KeyVault.Record(userId: api.session.userId ?? "", vin: loadedKeyVin, keyId: loadedKeyId,
                                       ks: material.ks, kr: material.kr,
                                       calibrationModelToken: calibrationModelToken,
-                                      auxiliaryInfo: auxiliaryInfo?.vaultFields))
+                                      auxiliaryInfo: auxiliaryInfo?.vaultFields,
+                                      calibrationProfiles: profileFields))
     }
 
     private func restoreKeyVaultIfPossible() {
@@ -2539,7 +2596,50 @@ final class PresenceModel: ObservableObject {
             calibrationModelToken = record.calibrationModelToken
             if aux.mobileTerminalReady { calibratedKeyId = record.keyId }
         }
+        if let stored = record.calibrationProfiles {
+            var restoredProfiles: [Int: AuxiliaryInfo] = [:]
+            for (key, value) in stored {
+                guard let level = Int(key), (1...5).contains(level),
+                      let info = AuxiliaryInfo.fromVaultFields(value) else { continue }
+                restoredProfiles[level] = info
+            }
+            if !restoredProfiles.isEmpty {
+                calibrationProfiles = restoredProfiles
+                if let chosen = restoredProfiles[sensitivityLevel], chosen.mobileTerminalReady {
+                    auxiliaryInfo = chosen
+                    calibratedKeyId = record.keyId
+                }
+            }
+        }
         append("已从本机安全存储恢复钥匙与标定资料（不联网；车辆未确认）")
+    }
+
+    /// 0.90：原厂 5 档感应距离标定（1 最近…5 最远）。切换后立即更新 80/10 个性化资料（若已连接），下次连接按新档位回 02/06。
+    func setSensitivityLevel(_ level: Int) {
+        guard (1...5).contains(level) else { return }
+        sensitivityLevel = level
+        UserDefaults.standard.set(level, forKey: Self.sensitivityLevelKey)
+        if let profile = calibrationProfiles[level], profile.mobileTerminalReady {
+            auxiliaryInfo = profile
+            persistKeyVault()
+            append("感应距离档位已切换：\(Self.sensitivityLabel(level))（\(level)/5）")
+            if didFinishInit { field.noteProtocol("sensitivityLevelChanged", detail: "level=\(level)") }
+            if linkUp, fieldSnap.carAuthNotify?.hasPrefix("成功") == true, iccd != nil {
+                personalizedSentForConnection = false
+                sendPersonalizedIfPossible()
+            }
+        } else {
+            append("感应距离档位已选为 \(Self.sensitivityLabel(level))（\(level)/5）；本机暂无该档标定资料，联网刷新标定后生效")
+            if currentKeyReady, calibrationTask == nil, !loadedKeyVin.isEmpty, !loadedKeyId.isEmpty {
+                startCalibrationFetch(vin: loadedKeyVin, keyId: loadedKeyId, base: auxiliaryInfo, session: api)
+            }
+        }
+    }
+
+    var sensitivityProfileStatusText: String {
+        if let p = calibrationProfiles[sensitivityLevel], p.mobileTerminalReady { return "本机已有该档标定资料" }
+        if calibrationProfiles.isEmpty { return "本机未缓存 5 档标定，切换时会联网获取" }
+        return "缺少该档资料，将使用默认档"
     }
 
     private func sendPersonalizedIfPossible() {
@@ -2693,6 +2793,8 @@ final class PresenceModel: ObservableObject {
                     self.lastAppStatusValue = nil
                     if up {
                         if let identifier = self.iccd?.peripheralIdentifier { self.rememberKnownPeripheral(identifier) }
+                        // 0.90 低功耗：链路建立后停止广播扫描；靠近/返回用已连接 RSSI 与已知外设挂起连接，不再持续扫。
+                        self.scanner?.stop()
                         self.connecting = false
                         self.rkeStatus = "未测试"
                         self.rkeBusy = false
@@ -2820,7 +2922,12 @@ final class PresenceModel: ObservableObject {
             refreshRearmStatus()
             startMotionReporting()
             startLiveActivity()
-            scanner?.start(suffix: suffix)
+            if passiveEnabled && knownPeripheralID != nil {
+                // 0.90 低功耗：已有已知车辆外设，直接用挂起连接等系统唤醒，不启动高占空比广播扫描。
+                append("常驻无感：使用已知车辆挂起连接（不启动扫描）")
+            } else {
+                scanner?.start(suffix: suffix)
+            }
             if passiveEnabled {
                 if !autoRearmEnabled { autoRearmEnabled = true }
                 ensurePassiveLoop()
@@ -3398,6 +3505,19 @@ struct UnlockGuideView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Text("开启后无需手动打开 App：首次启动后由本机 Keychain 恢复钥匙；系统回收后由蓝牙事件或重新打开 App 自动恢复。注意：iOS 在屏幕熄灭时会停止普通广播扫描和 App 定时器，本模式靠保持现有连接、连接 RSSI 与系统挂起连接工作；若连接被系统断开、蓝牙关闭或用户上滑强杀，可能仍需解锁手机并打开 App 恢复。免费签名 7 天过期需重签。")
+                        .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("感应距离（原厂钥匙距离标定）").font(.subheadline)
+                    Picker("感应距离", selection: Binding(get: { model.sensitivityLevel }, set: { model.setSensitivityLevel($0) })) {
+                        ForEach(1...5, id: \.self) { level in
+                            Text(PresenceModel.sensitivityLabel(level)).tag(level)
+                        }
+                    }.pickerStyle(.segmented)
+                    Text("当前：\(PresenceModel.sensitivityLabel(model.sensitivityLevel))（\(model.sensitivityLevel)/5）· \(model.sensitivityProfileStatusText)")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("对应车端走近/离车感应距离。切换后若已连接会立即重发 80/10，下次连接用该档标定资料回 02/06。建议现场验证：车尾停留是否提前锁车 → 正常离车是否自动锁车 → 走近主驾车门是否解锁。")
                         .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 if !model.candidates.isEmpty {

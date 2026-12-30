@@ -12,6 +12,8 @@ final class BlePresenceScanner: NSObject, CBCentralManagerDelegate {
     private var targetSuffix: String?
     private var scanning = false
     private var requested = false
+    /// 0.90：供常驻无感判断是否已请求扫描；连接期间停扫后为 false，断开且无已知车辆时按需恢复。
+    var isRequested: Bool { requested }
     var onStatus: ((String, Bool) -> Void)?
     var onCandidate: ((String, Int) -> Void)?
 
@@ -82,6 +84,7 @@ final class BlePresenceScanner: NSObject, CBCentralManagerDelegate {
     }
 
     func stop() {
+        let wasActive = requested || scanning || probe != nil || central.isScanning
         endProbe()
         requested = false
         targetSuffix = nil
@@ -89,7 +92,7 @@ final class BlePresenceScanner: NSObject, CBCentralManagerDelegate {
         if central.isScanning {
             central.stopScan()
         }
-        onLog("已停止扫描")
+        if wasActive { onLog("已停止扫描") }
     }
 
     private func startScan() {

@@ -12,6 +12,8 @@ enum KeyVault {
         var kr: String
         var calibrationModelToken: String?
         var auxiliaryInfo: [String: String]?
+        /// 0.90：5 档感应距离标定资料（安全保存在 Keychain，键为 \"1\"…\"5\"）；旧记录缺省为 nil。
+        var calibrationProfiles: [String: [String: String]]? = nil
     }
 
     private static let service = "com.risingkey.presence.key"

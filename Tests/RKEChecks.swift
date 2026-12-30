@@ -235,6 +235,13 @@ enum RKEChecks {
             body: "{\"code\":0,\"data\":{\"commonCalibrationData\":[{\"sensitivityLevel\":\"3\",\"signature\":\"33\"}]}}", base: aux)
         check(calFallback?.signature == "33" && calFallback?.calibrationData == "010203" && calFallback?.mobileTerminalReady == true)
         check(AuxiliaryInfo.fromCalibrationResponse(body: "{\"code\":0,\"data\":{}}", base: nil) == nil)
+        // 0.90：保留 5 档 commonCalibrationData；按档位取资料，缺失字段用 base / 其他档补齐。
+        let calProfiles = AuxiliaryInfo.calibrationProfiles(from: calBody, base: aux)
+        check(calProfiles.count == 2)
+        check(calProfiles[2]?.signature == "11" && calProfiles[2]?.calibrationData == "22" && calProfiles[2]?.sensitivityLevel == "2")
+        check(calProfiles[2]?.personalizedData == "00100111" && calProfiles[2]?.phoneModel == "6950686f6e6531372c31" && calProfiles[2]?.mobileTerminalReady == true)
+        check(calProfiles[3]?.signature == "33" && calProfiles[3]?.calibrationData == "44")
+        check(AuxiliaryInfo.calibrationProfiles(from: "{\"code\":0,\"data\":{}}", base: nil).isEmpty)
         // 0.87：云端 personalizedData 可能是十六进制字节（"27"），80/10 与标定请求需要 8 位二进制串（"00100111"）。
         let hexAux = AuxiliaryInfo.from(dict: [
             "signature": "aabb", "personalizedData": "27",
