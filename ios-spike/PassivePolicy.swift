@@ -1,10 +1,11 @@
 import Foundation
 
-/// 0.86 常驻无感策略（纯逻辑，离线可测）：只在用户明确开启后自动扫描/连接；
-/// 连续失败达到上限后暂停，等待用户手动重开，避免无限重连。
+/// 0.86 常驻无感策略（纯逻辑，离线可测）。
+/// 0.91：连续失败不再永久停用常驻；改为 5/15/30/60 秒封顶退避，回到前台、蓝牙恢复或命中车辆广播时清零并立即重试。
 struct PassivePolicy {
-    static let maxConsecutiveFailures = 3
-    static let backoff: [TimeInterval] = [5, 15, 30]
+    /// 达到该失败次数后进入 60 秒长退避；只是降速，不停止常驻。
+    static let longBackoffThreshold = 3
+    static let backoff: [TimeInterval] = [5, 15, 30, 60]
     static let stableResetSeconds: TimeInterval = 60
 
     static func canStart(keyReady: Bool, suffixConfirmed: Bool, sessionReady: Bool) -> Bool {
@@ -23,17 +24,17 @@ struct PassivePolicy {
                               lastSeenAge: TimeInterval, failures: Int,
                               secondsSinceLastAttempt: TimeInterval?) -> Bool {
         guard passiveEnabled, running, !ended, !linkUp, !connecting, keyReady, targetFresh else { return false }
-        guard lastSeenAge <= 2.0, failures < maxConsecutiveFailures else { return false }
+        guard lastSeenAge <= 2.0 else { return false }
         if let secondsSinceLastAttempt, secondsSinceLastAttempt < backoffDelay(afterFailures: failures) {
             return false
         }
         return true
     }
 
-    /// 失败/断开导致本轮已结束后：是否允许重建扫描轮再试。
+    /// 失败/断开导致本轮已结束后：是否允许重建扫描轮再试。达到长退避阈值后按封顶间隔继续重试。
     static func canRestartRound(passiveEnabled: Bool, running: Bool, ended: Bool, keyReady: Bool,
                                 failures: Int, secondsSinceLastAttempt: TimeInterval?) -> Bool {
-        guard passiveEnabled, running, ended, keyReady, failures < maxConsecutiveFailures else { return false }
+        guard passiveEnabled, running, ended, keyReady else { return false }
         if let secondsSinceLastAttempt {
             return secondsSinceLastAttempt >= backoffDelay(afterFailures: failures)
         }
@@ -42,5 +43,51 @@ struct PassivePolicy {
 
     static func shouldResetFailures(linkUp: Bool, stableSeconds: TimeInterval) -> Bool {
         linkUp && stableSeconds >= stableResetSeconds
+    }
+}
+
+/// 0.91：车端已上锁后，等手机真正走远（默认连续 ≤ -86 dBm 满 3 秒）再触发一次提前重连。
+/// 新连接在远处建立后，车端仍会在人靠近时自行解锁（原厂同连接逻辑），避免等到走到车边才重连的 4–5 秒等待。
+struct AwayRebuildPolicy {
+    private let farThreshold: Int
+    private let farHold: TimeInterval
+    private let resetDelta: Int
+    private let gapReset: TimeInterval
+    private var farSince: TimeInterval?
+    private var previous: TimeInterval?
+    private var fired = false
+
+    init(farThreshold: Int = -86, farHold: TimeInterval = 3.0,
+         resetDelta: Int = 4, gapReset: TimeInterval = 6.0) {
+        self.farThreshold = farThreshold
+        self.farHold = farHold
+        self.resetDelta = resetDelta
+        self.gapReset = gapReset
+    }
+
+    mutating func reset() {
+        farSince = nil
+        previous = nil
+        fired = false
+    }
+
+    /// 返回 true 表示本次采样满足走远重建条件；每次 reset 后最多触发一次。
+    mutating func observe(rssi: Int, at now: TimeInterval) -> Bool {
+        guard (-127...20).contains(rssi), !fired else { return false }
+        if let previous, now < previous || now - previous > gapReset {
+            farSince = nil
+        }
+        previous = now
+        if rssi <= farThreshold {
+            if farSince == nil { farSince = now }
+            if let start = farSince, now - start >= farHold {
+                fired = true
+                farSince = nil
+                return true
+            }
+        } else if rssi > farThreshold + resetDelta {
+            farSince = nil
+        }
+        return false
     }
 }

@@ -1820,13 +1820,13 @@ do {
     clock = 70_060; s.linkReady()
     expect(s.report?.logicalAttempts == 1 && s.report?.connectRequests == 1, "E18P2", "蓝牙切换重建只计一次连接请求")
 
-    // 2) 连续三轮实际失败：只有请求受理才计失败；退避未到不重建，5/15 秒后可重建，第三次后停止。
+    // 2) 0.91：连续四次实际失败也不停止常驻；退避未到不重建，5/15/30/60 秒后继续重建，长退避封顶 60 秒。
     var failures = 0
     var acceptedRounds = 0
     var immediateRestart: [Bool] = []
     var afterBackoffRestart: [Bool] = []
     var nextRoundClock: Int64 = 100_000
-    for _ in 1...3 {
+    for _ in 1...4 {
         let f = makeSession()
         clock = nextRoundClock
         f.startRound(keyMaterialReady: true)
@@ -1846,11 +1846,14 @@ do {
                                                                  secondsSinceLastAttempt: delay))
         nextRoundClock += Int64(delay * 1000) + 1_000
     }
-    expect(acceptedRounds == 3 && failures == 3, "E18P2", "三轮均受理并各计一次")
-    expect(immediateRestart == [false, false, false], "E18P2", "退避时间未到不得重建")
-    expect(afterBackoffRestart == [true, true, false], "E18P2", "前两次退避后可重建，第三次失败后停止")
+    expect(acceptedRounds == 4 && failures == 4, "E18P2", "四轮均受理并各计一次")
+    expect(immediateRestart == [false, false, false, false], "E18P2", "退避时间未到不得重建")
+    expect(afterBackoffRestart == [true, true, true, true], "E18P2", "四次失败后均可在对应退避后重建，不再第三次停止")
     expect(PassivePolicy.backoffDelay(afterFailures: 1) == 5 && PassivePolicy.backoffDelay(afterFailures: 2) == 15
-           && PassivePolicy.backoffDelay(afterFailures: 3) == 30, "E18P2", "退避梯度保持 5/15/30 秒")
+           && PassivePolicy.backoffDelay(afterFailures: 3) == 30 && PassivePolicy.backoffDelay(afterFailures: 4) == 60
+           && PassivePolicy.backoffDelay(afterFailures: 9) == 60, "E18P2", "退避梯度为 5/15/30/60 秒并封顶 60 秒")
+    expect(PassivePolicy.canRestartRound(passiveEnabled: true, running: true, ended: true, keyReady: true,
+                                         failures: 9, secondsSinceLastAttempt: 60), "E18P2", "长退避后仍继续重试，不永久停用常驻")
 
     // 3) 用户取消不终态、可立即重连；系统断开终态并标记来源，二者互不混淆。
     let u = makeSession()

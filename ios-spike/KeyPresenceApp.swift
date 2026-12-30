@@ -462,10 +462,11 @@ final class PresenceModel: ObservableObject {
         return !task.isCancelled
     }
     var passivePaused: Bool {
-        passiveEnabled && passiveFailures >= PassivePolicy.maxConsecutiveFailures && !linkUp && !connecting
+        passiveEnabled && passiveFailures >= PassivePolicy.longBackoffThreshold && !linkUp && !connecting
     }
     var passiveHealthOK: Bool {
-        passiveEnabled && currentKeyReady && passiveTargetSuffix != nil && running && passiveLoopAlive && !passivePaused
+        // 0.91：连续失败只进入退避，不再算暂停；循环在跑就继续健康。
+        passiveEnabled && currentKeyReady && passiveTargetSuffix != nil && running && passiveLoopAlive
     }
 
     /// 0.88：脱敏常驻运行摘要（只含固定阶段、布尔、计数与时间差；不含 UUID、VIN、RSSI 数值、帧内容）。
@@ -486,7 +487,8 @@ final class PresenceModel: ObservableObject {
         let bluetooth = bluetoothWasUnavailable ? 0 : 1
         let failures = passiveFailures
         let reconnects = autoRearmCount
-        return "常驻健康: phase=\(passivePhaseToken(at: now)) active=\(active ? 1 : 0) enabled=\(enabled) loop=\(loop) round=\(round) link=\(link) auth=\(auth) ranging=\(ranging) knownCar=\(known) bt=\(bluetooth) failures=\(failures) reconnects=\(reconnects) loopRestarts=\(passiveLoopRestarts) tickAge=\(age(lastPassiveTickAt)) frameAge=\(age(lastCarFrameAt)) rssiAge=\(age(lastConnRSSIAt))"
+        let lockFresh = awayRebuildArmed ? 1 : 0
+        return "常驻健康: phase=\(passivePhaseToken(at: now)) active=\(active ? 1 : 0) enabled=\(enabled) loop=\(loop) round=\(round) link=\(link) auth=\(auth) ranging=\(ranging) knownCar=\(known) bt=\(bluetooth) failures=\(failures) reconnects=\(reconnects) lockFresh=\(lockFresh) loopRestarts=\(passiveLoopRestarts) tickAge=\(age(lastPassiveTickAt)) frameAge=\(age(lastCarFrameAt)) rssiAge=\(age(lastConnRSSIAt))"
     }
 
     /// 0.88：实际运行阶段 token；界面状态、健康摘要和健康检查都从同一组真实状态推导。
@@ -495,9 +497,6 @@ final class PresenceModel: ObservableObject {
         guard currentKeyReady else { return "waitingKey" }
         guard passiveTargetSuffix != nil else { return "needVehicle" }
         if bluetoothWasUnavailable { return "bluetoothOff" }
-        if passiveFailures >= PassivePolicy.maxConsecutiveFailures && !linkUp && !connecting && !autoRearmDisconnecting {
-            return "paused"
-        }
         if autoRearmDisconnecting { return "reconnecting" }
         if connecting { return "connecting" }
         if linkUp {
@@ -518,6 +517,9 @@ final class PresenceModel: ObservableObject {
     private var passiveLastAttemptAt: Date?
     private var passiveConnectedAt: Date?
     private var passiveStartRetryAt: Date?
+    /// 0.91：本轮连接是否到过“认证成功 + 测距广播已启动”；用于区分正常掉线与真正连接失败。
+    private var passiveLinkBusinessReady = false
+    private var passiveResumeToken = 0
     /// 0.88（E18–E25）：常驻健康检查用时间戳与循环任务令牌；只在本机内存，不写摘要中任何标识或信号值。
     private var passiveLoopToken: UUID?
     private var lastPassiveTickAt: Date?
@@ -526,7 +528,7 @@ final class PresenceModel: ObservableObject {
     private var passiveLoopRestarts = 0
     private var passiveStaleNoticeShown = false
     private var passiveNeedsFreshRound = false
-    private var passiveQuotaNoticeShown = false
+    private var passiveBackoffNoticeShown = false
     private var passiveBooted = false
     private var personalizedSentForConnection = false
     private static let passiveEnabledKey = "passive.enabled"
@@ -559,6 +561,10 @@ final class PresenceModel: ObservableObject {
     private static let carInUseFarHold: TimeInterval = 20.0
     /// 0.89：仅用于原始诊断的心跳第 15 字节（0-based 14）变化留痕，不写摘要、不赋予控制含义。
     private var lastHeartbeatByte14: UInt8?
+    /// 0.91：本连接见过解锁（0c/0d/b14=00）后，车端回锁（0b 或 b14=23）才允许“锁车走远提前重建”。
+    private var connectionUnlockedOnce = false
+    private var awayRebuildArmed = false
+    private var awayRebuildPolicy = AwayRebuildPolicy()
     private var autoRearmEligible: Bool {
         running && autoRearmEnabled && linkUp && fieldSnap.localResponseSent && !fieldSnap.authFailed && !connecting
             && connectionRangingStarted && !rkeBusy && !rkeActionUsed
@@ -824,10 +830,10 @@ final class PresenceModel: ObservableObject {
             triggerAutoPrepareKey(forceRetry: true)
             maybeAutoEnableDailyPassive(reason: "foreground")
             if passiveEnabled {
+                // 0.91：回前台清掉后台期间累积的失败退避，并立即重试/重建挂起连接。
+                passiveHealthCheck(reason: "foreground")
                 if currentKeyReady && !running {
                     startPassiveRuntimeIfNeeded(reason: "foreground")
-                } else if running {
-                    ensurePassiveLoop()
                 }
             }
         }
@@ -1748,6 +1754,7 @@ final class PresenceModel: ObservableObject {
             recordRawDiag("RSSI conn=\(rssi) bg=\(inBackground ? 1 : 0) link=1")
         }
         observeAutoRearm(rssi: rssi)
+        observeAwayRebuild(rssi: rssi)
     }
 
     /// 0.83：按原厂 UAES SDK 的 DigitalKeyService.b.onSensorChanged 逻辑，认证成功后每 5 秒最多上报一次 03/01：
@@ -1768,8 +1775,8 @@ final class PresenceModel: ObservableObject {
         appStatusTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 do { try await Task.sleep(nanoseconds: 500_000_000) } catch { return }
-                // 0.90 低功耗：稳定/近处不再由 0.5 秒任务强制每秒 readRSSI；只在已判走远（等待回程）时加速采样。
-                if self?.rearm.away == true { self?.requestConnectionRSSIIfNeeded() }
+                // 0.90 低功耗：稳定/近处不再由 0.5 秒任务强制每秒 readRSSI；只在已判走远（等待回程）或已锁车等走远重建时加速采样。
+                if self?.rearm.away == true || self?.awayRebuildArmed == true { self?.requestConnectionRSSIIfNeeded() }
                 self?.maybeSendAppStatus()
                 self?.passiveHealthCheck(reason: "appStatus")
             }
@@ -1826,7 +1833,11 @@ final class PresenceModel: ObservableObject {
         if rkeActionUsed { autoRearmStatus = "已使用 RKE 动作，本轮不自动重连"; return }
         if rkeBusy { autoRearmStatus = "RKE 等待中，暂停自动重连"; return }
         if linkUp && fieldSnap.localResponseSent && !fieldSnap.authFailed && connectionRangingStarted {
-            autoRearmStatus = rearm.away ? "已走远，等待返回自动重连" : "已就绪：走远再返回会自动重连"
+            if awayRebuildArmed && !rearm.away {
+                autoRearmStatus = "已锁车：走远后提前重建连接"
+            } else {
+                autoRearmStatus = rearm.away ? "已走远，等待返回自动重连" : "已就绪：走远再返回会自动重连"
+            }
         } else if connecting {
             autoRearmStatus = "正在连接…"
         } else if linkUp {
@@ -1870,10 +1881,63 @@ final class PresenceModel: ObservableObject {
     }
 
     /// 0.89：收到车端解锁 0c 后清掉走远残留，避免刚解锁又因旧的 away 状态触发一次多余的重连。
+    /// 0.91：同步记录本连接已见过解锁，并取消“锁车走远提前重建”等待。
     private func clearRearmAfterUnlock() {
+        connectionUnlockedOnce = true
+        awayRebuildArmed = false
+        awayRebuildPolicy.reset()
         rearm.reset()
         lastRearmSampleAt = nil
         refreshRearmStatus()
+    }
+
+    /// 0.91：车端 0d（上车/上高压）说明本连接已解锁且进入用车阶段，清掉锁车重建等待并启用行车保护。
+    private func noteCarInUse() {
+        connectionUnlockedOnce = true
+        awayRebuildArmed = false
+        awayRebuildPolicy.reset()
+        carInUseGuard = true
+        rearm.reset()
+        lastRearmSampleAt = nil
+    }
+
+    /// 0.91：车端确认上锁（0b 或心跳 b14=23）且本连接此前解锁过时，开始等手机走远；走远后提前重建新连接，
+    /// 让返回时由车端按原厂同连接逻辑在靠近时解锁，而不是走到车边再等 4–5 秒重连。
+    private func noteCarLocked(reason: String) {
+        carInUseGuard = false
+        guard passiveEnabled, autoRearmEnabled, connectionUnlockedOnce,
+              linkUp, connectionRangingStarted, autoRearmEligible,
+              knownPeripheralID != nil, !awayRebuildArmed else { return }
+        awayRebuildPolicy.reset()
+        awayRebuildArmed = true
+        field.noteProtocol("passiveLockArmed", detail: "reason=\(reason)")
+        append("常驻无感：已确认车端上锁，走远后提前重建一次连接")
+        refreshRearmStatus()
+    }
+
+    private func handleHeartbeatLockState(_ stateByte: UInt8) {
+        switch stateByte {
+        case 0x00:
+            connectionUnlockedOnce = true
+            awayRebuildArmed = false
+            awayRebuildPolicy.reset()
+            refreshRearmStatus()
+        case 0x23:
+            noteCarLocked(reason: "b14")
+        default:
+            break
+        }
+    }
+
+    /// 0.91：已锁车状态下等待真正走远（连续 ≤ -86 dBm 满 3 秒），满足后只触发一次提前重连。
+    private func observeAwayRebuild(rssi: Int) {
+        guard awayRebuildArmed, autoRearmEligible, !autoRearmDisconnecting else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard awayRebuildPolicy.observe(rssi: rssi, at: now) else { return }
+        awayRebuildArmed = false
+        append("常驻无感：锁车后已走远，提前重建一次连接")
+        field.noteProtocol("passiveLockRebuild", detail: "farHold=3s")
+        beginAutoRearm(requireFreshSample: false, trigger: "lockAway")
     }
 
     /// 0.82：靠近后自动断开旧连接并重连一次；只在本轮内执行，失败/超时由原有逻辑终止，不反复重试。
@@ -1888,6 +1952,7 @@ final class PresenceModel: ObservableObject {
 
     private func beginAutoRearm(requireFreshSample: Bool, trigger: String) {
         let isPassiveOn = trigger == "passiveOn"
+        let isLockRebuild = trigger == "lockAway"
         guard autoRearmEligible, !connecting, let iccd else {
             append("无感循环：当前状态不适合自动重连，已取消")
             field.noteProtocol("autoRearmSkipped", detail: "notEligible")
@@ -1926,10 +1991,16 @@ final class PresenceModel: ObservableObject {
         let token = rearmGeneration
         rearm.reset()
         lastRearmSampleAt = nil
+        awayRebuildArmed = false
+        awayRebuildPolicy.reset()
+        connectionUnlockedOnce = false
         let notifyVehicle = noteBleDisconnectAppStatus()
         if isPassiveOn {
             append("常驻无感：已有连接，主动断开并重连一次（第 \(n) 次）")
             field.noteProtocol("passiveArmReconnect", detail: "n=\(n)")
+        } else if isLockRebuild {
+            append("常驻无感：锁车走远，提前断开并重建连接（第 \(n) 次）")
+            field.noteProtocol("passiveLockRebuildStart", detail: "n=\(n)")
         } else {
             append("无感循环：自动断开旧连接并重连 ICCE（第 \(n) 次）")
         }
@@ -1942,6 +2013,7 @@ final class PresenceModel: ObservableObject {
         authFailed = false
         linkUp = false
         connectionRangingStarted = false
+        passiveLinkBusinessReady = false
         if !conflict && !fieldSnap.ended {
             field.userCancelledConnection()
         }
@@ -1950,7 +2022,13 @@ final class PresenceModel: ObservableObject {
         }
         localDisconnect = false
         // disconnectForReconnect 会同步回到 onLinkChange(false) 并刷新状态，因此在调用之后再写入本次进度文案。
-        autoRearmStatus = isPassiveOn ? "已开启常驻，正在重建连接（第 \(n) 次）" : "已靠近，正在自动重连（第 \(n) 次）"
+        if isPassiveOn {
+            autoRearmStatus = "已开启常驻，正在重建连接（第 \(n) 次）"
+        } else if isLockRebuild {
+            autoRearmStatus = "已锁车走远，正在提前重建连接（第 \(n) 次）"
+        } else {
+            autoRearmStatus = "已靠近，正在自动重连（第 \(n) 次）"
+        }
     }
 
     private func finishAutoRearmDisconnect(token: Int, count: Int) {
@@ -1977,6 +2055,8 @@ final class PresenceModel: ObservableObject {
         } else {
             _ = connectIccdByKnownPeripheral()
         }
+        // 0.91：记录挂起重连的发起时间，回前台超过 8 秒仍无结果时由 passiveHealthCheck 重建，避免卡在“连接中”。
+        if connecting { passiveLastAttemptAt = Date() }
         refreshRearmStatus()
     }
 
@@ -2083,6 +2163,7 @@ final class PresenceModel: ObservableObject {
         field.noteProtocol("auxiliaryState", detail: "state=\(auxiliaryInfo?.mobileTerminalReady == true ? "ready" : "notReady") src=\(auxiliaryInfo?.source ?? "none") model=\(calibrationModelToken ?? "none") trace=\(calibrationTrace)")
         // E16：本轮令牌随连接回调携带，换轮/迟到通知据此隔离。
         client.notifyRoundToken = field.currentRoundId
+        passiveLinkBusinessReady = false
         manual = true
         attemptToken += 1
         suppressIccdFailure = false
@@ -2116,6 +2197,7 @@ final class PresenceModel: ObservableObject {
         let calibrationTrace = calibrationAttemptLog.isEmpty ? "none" : calibrationAttemptLog.joined(separator: ",")
         field.noteProtocol("auxiliaryState", detail: "state=\(auxiliaryInfo?.mobileTerminalReady == true ? "ready" : "notReady") src=\(auxiliaryInfo?.source ?? "none") model=\(calibrationModelToken ?? "none") trace=\(calibrationTrace)")
         client.notifyRoundToken = field.currentRoundId
+        passiveLinkBusinessReady = false
         manual = true
         attemptToken += 1
         suppressIccdFailure = false
@@ -2287,7 +2369,7 @@ final class PresenceModel: ObservableObject {
             passiveEnabled = true
             UserDefaults.standard.set(true, forKey: Self.passiveEnabledKey)
             passiveFailures = 0
-            passiveQuotaNoticeShown = false
+            passiveBackoffNoticeShown = false
             passiveLastAttemptAt = nil
             passiveConnectedAt = nil
             passiveStartRetryAt = nil
@@ -2297,6 +2379,11 @@ final class PresenceModel: ObservableObject {
             lastConnRSSIAt = nil
             passiveStaleNoticeShown = false
             passiveNeedsFreshRound = false
+            passiveLinkBusinessReady = false
+            passiveResumeToken += 1
+            awayRebuildArmed = false
+            awayRebuildPolicy.reset()
+            connectionUnlockedOnce = false
             passiveStatus = "已开启，准备扫描"
             append(mode == "auto" ? "常驻无感：已自动开启" : "常驻无感：已开启")
             if didFinishInit { field.noteProtocol("passiveOn", detail: "mode=\(mode)") }
@@ -2345,7 +2432,12 @@ final class PresenceModel: ObservableObject {
         lastConnRSSIAt = nil
         passiveStaleNoticeShown = false
         passiveNeedsFreshRound = false
-        passiveQuotaNoticeShown = false
+        passiveBackoffNoticeShown = false
+        passiveLinkBusinessReady = false
+        passiveResumeToken += 1
+        awayRebuildArmed = false
+        awayRebuildPolicy.reset()
+        connectionUnlockedOnce = false
         autoRearmEnabled = false
         passiveStatus = "已停止"
         if wasEnabled {
@@ -2392,9 +2484,76 @@ final class PresenceModel: ObservableObject {
         }
     }
 
-    /// 0.88（E20/E22）：常驻健康检查。循环任务丢失/取消就重建；不改变被动失败计数，不重复启动定时器。
-    func passiveHealthCheck(reason: String) {
+    /// 0.91：清零连续失败预算与退避；回到前台、蓝牙恢复或命中车广播时调用。
+    private func resetPassiveFailureBudget(reason: String, clearAttempt: Bool = true) {
+        guard passiveEnabled else { return }
+        let had = passiveFailures > 0 || passiveStartRetryAt != nil || passiveBackoffNoticeShown
+        passiveFailures = 0
+        passiveBackoffNoticeShown = false
+        passiveStartRetryAt = nil
+        if clearAttempt { passiveLastAttemptAt = nil }
+        if had {
+            append("常驻无感：已清零失败计数（\(reason)）")
+            if didFinishInit { field.noteProtocol("passiveFailureReset", detail: "reason=\(reason)") }
+        }
+    }
+
+    /// 0.91：认证成功且 FFFD 广播已启动时立即记为本次连接已就绪并清零失败计数；
+    /// 不依赖 0.4 秒被动循环或 60 秒稳定计时，避免刚连上就掉线被误算成失败。
+    @discardableResult
+    private func markPassiveBusinessReadyIfNeeded() -> Bool {
+        let ready = linkUp && fieldSnap.carAuthNotify?.hasPrefix("成功") == true && connectionRangingStarted
+        guard ready else { return false }
+        if !passiveLinkBusinessReady {
+            passiveLinkBusinessReady = true
+            resetPassiveFailureBudget(reason: "ready")
+        }
+        return true
+    }
+
+    /// 0.91：只统计真正未就绪的失败，不再把“发起过连接”本身算作失败，也不会因 3 次失败停用常驻。
+    @discardableResult
+    private func recordPassiveFailure(reason: String) -> Int {
+        passiveFailures = min(passiveFailures + 1, 999)
+        passiveLastAttemptAt = Date()
+        passiveConnectedAt = nil
+        passiveBackoffNoticeShown = false
+        if didFinishInit { field.noteProtocol("passiveAttemptFailed", detail: "n=\(passiveFailures)") }
+        append("常驻无感：连接未就绪（连续第 \(passiveFailures) 次，\(reason)），不会停止常驻")
+        return passiveFailures
+    }
+
+    /// 0.91：断开/失败后不必等 0.4 秒循环；下一次主线程轮转立即重建新轮或挂起连接。
+    private func schedulePassiveResume(reason: String) {
         guard passiveEnabled, currentKeyReady, passiveTargetSuffix != nil else { return }
+        passiveResumeToken += 1
+        let token = passiveResumeToken
+        Task { @MainActor [weak self] in
+            guard let self, self.passiveEnabled, self.passiveResumeToken == token else { return }
+            self.passiveTick()
+        }
+    }
+
+    /// 0.88（E20/E22）：常驻健康检查。循环任务丢失/取消就重建；不重复启动定时器。
+    /// 0.91：回前台清零失败退避；旧的挂起连接超过 8 秒仍未连上则重建一轮，避免“唤醒屏幕也不动”。
+    func passiveHealthCheck(reason: String) {
+        guard passiveEnabled else { return }
+        if reason == "foreground" {
+            let pendingSince = passiveLastAttemptAt
+            resetPassiveFailureBudget(reason: "foreground", clearAttempt: false)
+            if currentKeyReady, passiveTargetSuffix != nil, running, !linkUp, connecting,
+               let attemptedAt = pendingSince, Date().timeIntervalSince(attemptedAt) > 8 {
+                passiveLastAttemptAt = nil
+                append("常驻无感：回到前台，旧的挂起连接已超时，重建连接")
+                if didFinishInit { field.noteProtocol("passiveForegroundRebuild", detail: "pending") }
+                restartPassiveRound()
+                passiveTick()
+                return
+            }
+            // 仍在上限 8 秒内的挂起连接保留起始时间，下一次回前台若仍卡住再重建。
+            if !connecting { passiveLastAttemptAt = nil }
+        }
+        guard currentKeyReady, passiveTargetSuffix != nil else { return }
         if passiveLoopTask == nil || !passiveLoopAlive {
             passiveLoopRestarts += 1
             passiveLoopTask = nil
@@ -2408,6 +2567,7 @@ final class PresenceModel: ObservableObject {
         } else {
             ensurePassiveLoop()
         }
+        if reason == "foreground" { passiveTick() }
     }
 
     private func setPassiveStatus(_ text: String) {
@@ -2420,6 +2580,7 @@ final class PresenceModel: ObservableObject {
         guard passiveTargetSuffix != nil else { setPassiveStatus("需先确认一次本车"); return }
         if !running {
             startPassiveRuntimeIfNeeded(reason: "loop")
+            if running { passiveTick() }
             return
         }
         let now = Date()
@@ -2434,14 +2595,15 @@ final class PresenceModel: ObservableObject {
             if running && !linkUp && !connecting {
                 append("常驻无感：蓝牙恢复，重建本轮并挂起连接")
                 restartPassiveRound()
+                passiveTick()
                 return
             }
         }
-        // 0.88：只有车端认证成功且测距广播已启动才算业务就绪；仅链路 connected 不重置失败，也不显示“已连接”。
-        let businessReady = linkUp && fieldSnap.carAuthNotify?.hasPrefix("成功") == true && connectionRangingStarted
+        // 0.88：只有车端认证成功且测距广播已启动才算业务就绪；仅链路 connected 不重置失败。
+        let businessReady = markPassiveBusinessReadyIfNeeded()
         if businessReady {
-            // 0.90 低功耗：稳定连接时由约 2 秒一次的车端心跳带动 readRSSI；只在已判走远、需要捕捉回程时用 1 秒采样。
-            if rearm.away { requestConnectionRSSIIfNeeded() }
+            // 0.90 低功耗：稳定连接时由约 2 秒一次的车端心跳带动 readRSSI；已判走远或已锁车等待重建时用 1 秒采样。
+            if rearm.away || awayRebuildArmed { requestConnectionRSSIIfNeeded() }
             if let frame = lastCarFrameAt, now.timeIntervalSince(frame) > 15 {
                 if !passiveStaleNoticeShown {
                     passiveStaleNoticeShown = true
@@ -2454,8 +2616,6 @@ final class PresenceModel: ObservableObject {
             if passiveConnectedAt == nil { passiveConnectedAt = now }
             if let connected = passiveConnectedAt,
                PassivePolicy.shouldResetFailures(linkUp: true, stableSeconds: now.timeIntervalSince(connected)) {
-                passiveFailures = 0
-                passiveQuotaNoticeShown = false
                 // 0.87：常驻稳定连接满 60 秒视为新周期，重置本轮自动重连计数，避免日常多次走远后触顶 12 次。
                 autoRearmCount = 0
             }
@@ -2468,11 +2628,10 @@ final class PresenceModel: ObservableObject {
                                              keyReady: currentKeyReady, failures: passiveFailures,
                                              secondsSinceLastAttempt: since) {
                 restartPassiveRound()
-            } else if passiveFailures >= PassivePolicy.maxConsecutiveFailures {
-                showPassiveQuotaPause()
-            } else if !passiveQuotaNoticeShown {
-                let wait = max(1, Int(PassivePolicy.backoffDelay(afterFailures: max(1, passiveFailures))))
-                setPassiveStatus("等待重试（约 \(wait) 秒）")
+                passiveTick()
+            } else {
+                let wait = PassivePolicy.backoffDelay(afterFailures: max(1, passiveFailures))
+                notePassiveBackoff(wait: wait)
             }
             return
         }
@@ -2494,10 +2653,6 @@ final class PresenceModel: ObservableObject {
         }
         if autoRearmDisconnecting {
             setPassiveStatus("正在重连")
-            return
-        }
-        if passiveFailures >= PassivePolicy.maxConsecutiveFailures {
-            showPassiveQuotaPause()
             return
         }
         let hasKnown = knownPeripheralID != nil
@@ -2533,6 +2688,7 @@ final class PresenceModel: ObservableObject {
             } else {
                 append("常驻无感：按已知车辆蓝牙标识发起挂起连接")
             }
+            let failuresBefore = passiveFailures
             let outcome = scanAttempt ? startIccdConnect() : connectIccdByKnownPeripheral()
             switch outcome {
             case .rejected:
@@ -2540,29 +2696,31 @@ final class PresenceModel: ObservableObject {
                 field.noteProtocol("passiveConnectRejected", detail: "source=\(scanAttempt ? "scan" : "knownCar")")
                 passiveStartRetryAt = now.addingTimeInterval(2)
                 setPassiveStatus(scanAttempt ? "已命中本车，连接暂未受理" : (hasKnown ? "等待车辆蓝牙" : "扫描中"))
-            case .started, .failedToStart:
-                // 0.88：只有轮次状态机实际受理后才记录尝试次数、消耗失败预算。
+            case .started:
+                // 0.91：受理只表示发出/挂起；失败在回调里计数，成功就绪后立即清零，不再按“发起次数”累计 3 次停用。
                 passiveStartRetryAt = nil
                 passiveLastAttemptAt = now
-                passiveFailures += 1
-                field.noteProtocol("passiveConnectAttempt", detail: "n=\(passiveFailures)")
-                if case .failedToStart = outcome {
-                    setPassiveStatus("连接发起失败，等待重试")
-                } else {
-                    setPassiveStatus("连接中")
-                }
+                field.noteProtocol("passiveConnectAttempt", detail: "n=\(passiveFailures + 1)")
+                setPassiveStatus("连接中")
+            case .failedToStart:
+                passiveStartRetryAt = nil
+                passiveLastAttemptAt = now
+                field.noteProtocol("passiveConnectAttempt", detail: "n=\(passiveFailures + 1)")
+                // 若 connect 内部已经回调过 onFailure（已计数），这里不重复计；否则补记一次发起失败。
+                if passiveFailures == failuresBefore { _ = recordPassiveFailure(reason: "发起失败") }
+                setPassiveStatus("连接发起失败，稍后自动重试")
             }
         } else {
             setPassiveStatus(conflict ? "标识冲突，暂停" : (fresh ? "已命中本车，准备连接" : (hasKnown ? "等待车辆蓝牙" : "扫描中")))
         }
     }
 
-    private func showPassiveQuotaPause() {
-        setPassiveStatus("已暂停：连续失败 \(passiveFailures) 次，请重新开启")
-        guard !passiveQuotaNoticeShown else { return }
-        passiveQuotaNoticeShown = true
-        append("常驻无感：连续失败达到上限，已停止自动重试")
-        field.noteProtocol("passiveLimit", detail: "failures=\(passiveFailures)")
+    private func notePassiveBackoff(wait: TimeInterval) {
+        setPassiveStatus("等待自动重试（连续失败 \(passiveFailures) 次，约 \(Int(wait)) 秒后）")
+        guard !passiveBackoffNoticeShown else { return }
+        passiveBackoffNoticeShown = true
+        append("常驻无感：连接暂时失败，\(Int(wait)) 秒后自动重试（不会停止常驻）")
+        field.noteProtocol("passiveBackoff", detail: "failures=\(passiveFailures) wait=\(Int(wait))")
     }
 
     private func restartPassiveRound() {
@@ -2698,6 +2856,11 @@ final class PresenceModel: ObservableObject {
             lastConnRSSILogAt = .distantPast
             connectionRangingStarted = false
             autoRearmCount = 0
+            passiveLinkBusinessReady = false
+            passiveResumeToken += 1
+            awayRebuildArmed = false
+            awayRebuildPolicy.reset()
+            connectionUnlockedOnce = false
             cancelProbe()
             resumeScan = false
             manual = false
@@ -2808,6 +2971,10 @@ final class PresenceModel: ObservableObject {
                     self.lastAppStatusAt = nil
                     self.lastAppStatusValue = nil
                     if up {
+                        self.passiveLinkBusinessReady = false
+                        self.connectionUnlockedOnce = false
+                        self.awayRebuildArmed = false
+                        self.awayRebuildPolicy.reset()
                         if let identifier = self.iccd?.peripheralIdentifier { self.rememberKnownPeripheral(identifier) }
                         // 0.90 低功耗：链路建立后暂停广播扫描（保留蓝牙状态回调）；靠近/返回用已连接 RSSI 与已知外设挂起连接。
                         self.scanner?.suspendScan()
@@ -2823,6 +2990,9 @@ final class PresenceModel: ObservableObject {
                         self.connecting = false
                         self.passiveConnectedAt = nil
                         self.authDone = false
+                        self.connectionUnlockedOnce = false
+                        self.awayRebuildArmed = false
+                        self.awayRebuildPolicy.reset()
                         self.rkeBusy = false
                         self.rkeActionUsed = false
                         self.rkeStatus = "连接已断开，未测试"
@@ -2853,6 +3023,7 @@ final class PresenceModel: ObservableObject {
                         self.lastRearmSampleAt = nil
                         self.field.noteProtocol("rangingAdvertiseStarted", detail: "service=FFFD")
                         self.append("车端测距广播状态：已开始")
+                        _ = self.markPassiveBusinessReadyIfNeeded()
                     case "failed":
                         self.rangingAdvertiseStatus = "启动失败"
                         self.connectionRangingStarted = false
@@ -2912,8 +3083,10 @@ final class PresenceModel: ObservableObject {
                     self.field.bluetooth(available: true)
                     if self.passiveEnabled {
                         // 0.88：蓝牙恢复后由 passiveTick 重建新轮，避免沿用旧轮 logicalAttempts 导致永久“请求未受理”。
+                        self.resetPassiveFailureBudget(reason: "bluetoothOn")
                         self.passiveNeedsFreshRound = true
                         self.setPassiveStatus("蓝牙已恢复，准备重建连接")
+                        self.schedulePassiveResume(reason: "bluetoothOn")
                     }
                 }
                 self.updateLiveActivity(status, force: true)
@@ -2943,6 +3116,11 @@ final class PresenceModel: ObservableObject {
             passiveNeedsFreshRound = false
             connectionRangingStarted = false
             autoRearmCount = 0
+            passiveLinkBusinessReady = false
+            passiveResumeToken += 1
+            awayRebuildArmed = false
+            awayRebuildPolicy.reset()
+            connectionUnlockedOnce = false
             refreshRearmStatus()
             startMotionReporting()
             startLiveActivity()
@@ -2964,6 +3142,8 @@ final class PresenceModel: ObservableObject {
         connecting = false
         authDone = false
         authFailed = phase == "写入" && fieldSnap.localResponseSent && !fieldSnap.ended
+        let wasBusinessReady = passiveLinkBusinessReady
+        passiveLinkBusinessReady = false
         if phase == "超时" {
             // E02：20 秒连接/订阅超时是超时首因，不是普通断开，也不附带系统错误。
             append("连接或订阅超时（记为超时首因）")
@@ -2981,10 +3161,18 @@ final class PresenceModel: ObservableObject {
             default: token = "other"
             }
             field.noteProtocol("passiveLinkLost", detail: "phase=\(token)")
+            // 0.91：只有未到“认证成功 + 测距广播”的失败才累计；已经就绪后的正常走远断开不算连接失败。
+            if !wasBusinessReady {
+                _ = recordPassiveFailure(reason: "phase=\(token)")
+            }
         }
         passiveConnectedAt = nil
         field.iccdFailure(phase: phase, domain: domain, code: code)
         if fieldSnap.ended { authDone = false }
+        // 0.91：最后一次常驻就绪连接断开（如走远超出蓝牙范围）后立即重建新轮并重新挂起连接，不等 0.4 秒定时器。
+        if passiveEnabled, fieldSnap.ended, !autoRearmDisconnecting, !localDisconnect {
+            schedulePassiveResume(reason: phase)
+        }
     }
 
     private func handleIccdFrame(flags: UInt8, seq: UInt8, payload: Data) {
@@ -3145,20 +3333,24 @@ final class PresenceModel: ObservableObject {
             if kind == 0x02 {
                 field.noteCarAuthNotify(ok: valueHex == "00", valueHex: valueHex)
                 append("车端认证通知: \(valueHex == "00" ? "成功（车辆确认仍未知）" : "失败")")
+                if valueHex == "00" { _ = markPassiveBusinessReadyIfNeeded() }
             } else if kind == 0x01 {
                 field.noteProtocol("carStatusNotify", detail: "msg=3/2")
                 append("收到车端状态通知")
                 if valueHex == "08" {
                     field.noteProtocol("carStatusDisconnect", detail: "msg=3/2 value=08")
                     append("车端通知蓝牙断开（状态 08）")
+                } else if valueHex == "0b" {
+                    // 0.91：车端回锁通知。本连接解锁过才允许进入“锁车走远提前重建”等待。
+                    field.noteProtocol("carStatusLock", detail: "msg=3/2 value=0b")
+                    append("车端通知已上锁")
+                    noteCarLocked(reason: "0b")
                 } else if valueHex == "0c" {
                     // 0.89：车端已解锁，清掉走远残留，避免刚解锁又触发一次多余 autoRearm 重连。
                     clearRearmAfterUnlock()
                 } else if valueHex == "0d" {
                     // 0.89：上车/P 档上高压后启用行车保护，本次连接需连续远离 20 秒才允许判走远。
-                    carInUseGuard = true
-                    rearm.reset()
-                    lastRearmSampleAt = nil
+                    noteCarInUse()
                     if passiveEnabled {
                         field.noteProtocol("passiveDriveGuard", detail: "value=0d")
                         append("常驻无感：车辆使用中，已启用行车保护（走远需持续 20 秒）")
@@ -3173,6 +3365,7 @@ final class PresenceModel: ObservableObject {
                     if lastHeartbeatByte14 != stateByte {
                         lastHeartbeatByte14 = stateByte
                         recordRawDiag(String(format: "HEARTBEAT b14=%02x", Int(stateByte)))
+                        handleHeartbeatLockState(stateByte)
                     }
                 }
                 append("收到车端心跳")
@@ -3294,6 +3487,10 @@ final class PresenceModel: ObservableObject {
         }
         lastSeen = now
         field.noteTargetRefresh()
+        if passiveEnabled && (passiveFailures > 0 || passiveStartRetryAt != nil) {
+            // 0.91：广播重新命中说明车就在附近；清掉后台/走远期间累积的失败退避，立刻恢复连接。
+            resetPassiveFailureBudget(reason: "targetSeen", clearAttempt: !connecting)
+        }
         if observed == nil { observed = peripheral.identifier; remember() }
         hits += 1
         if now.timeIntervalSince(lastRawRssiAt) >= 0.5 {
