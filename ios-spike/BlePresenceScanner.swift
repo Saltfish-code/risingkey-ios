@@ -147,10 +147,14 @@ final class BlePresenceScanner: NSObject, CBCentralManagerDelegate {
             if !scanningSuspended { startScan() }
             onStatus?(scanningSuspended ? "低功耗待机：暂停扫描" : (targetSuffix == nil ? "浏览附近广播" : "等待车辆广播"), true)
             return
+        case .unknown, .resetting:
+            // 0.97（E44）：CBCentralManager 初始化是异步的；就绪前不当作蓝牙不可用，避免冷启动误报。
+            onLog("扫描端蓝牙状态 \(central.state.rawValue)（等待系统蓝牙就绪）")
+            onStatus?("等待系统蓝牙就绪", true)
+            return
         case .poweredOff: message = "请打开系统蓝牙"
         case .unauthorized: message = "请在设置 → 隐私与安全性 → 蓝牙中授权"
         case .unsupported: message = "设备不支持蓝牙扫描"
-        case .resetting: message = "蓝牙正在重置"
         default: message = "等待系统蓝牙就绪"
         }
         endProbe("蓝牙中断")

@@ -67,6 +67,11 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     // 0.82：无感循环自动重连时，等待系统真正断开旧连接后再发起新连接。
     private var cancelCompletion: (() -> Void)?
     private var cancelFallback: Timer?
+    // 0.97（E41/E44）：旧连接取消回调未回来、或 CBCentralManager 尚未 poweredOn 时先排队连接，避免异步时序误伤。
+    private var queuedConnect: (peripheralID: UUID, timeout: TimeInterval?)?
+    private var queuedConnectFallback: Timer?
+    private var pendingCancelIDs: Set<UUID> = []
+    private var cancelPendingID: UUID?
     // 0.83 (94)：断开前先发 03/01 APP_BLE_DISCONNECT(03)，延迟 0.15 秒再真正断开。
     private var pendingAppDisconnectGeneration = 0
     // 0.87：连接 RSSI 与最近一次连接过的外设标识（仅内存/由上层持久化 UUID，不写日志）。
@@ -118,14 +123,32 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     /// 在锁屏后台由系统在车辆广播出现时完成连接。
     @discardableResult
     func connect(peripheralID: UUID, timeout: TimeInterval? = 20) -> Bool {
-        guard central.state == .poweredOn else {
+        guard peripheral == nil else {
+            onLog("已有连接或正在连接，请先断开")
+            return false
+        }
+        switch central.state {
+        case .poweredOn:
+            break
+        case .unknown, .resetting:
+            // 0.97（E44）：CBCentralManager 初始化是异步的；蓝牙尚未就绪时先排队等待，不误记为连接失败。
+            queuedConnect = (peripheralID: peripheralID, timeout: timeout)
+            scheduleQueuedConnectFallback()
+            onLog("等待蓝牙管理器就绪后连接")
+            onProgress?("等待系统蓝牙就绪", "等待连接回调")
+            return true
+        default:
             onLog("连接端蓝牙未就绪")
             onFailure?("蓝牙状态", nil, nil)
             return false
         }
-        guard peripheral == nil else {
-            onLog("已有连接或正在连接，请先断开")
-            return false
+        if pendingCancelIDs.contains(peripheralID) {
+            // 0.97（E41）：旧连接取消回调还没回来前先排队，避免同一 CBPeripheral 对象上的旧回调误伤新连接。
+            queuedConnect = (peripheralID: peripheralID, timeout: timeout)
+            scheduleQueuedConnectFallback()
+            onLog("等待旧连接取消回调后再连接")
+            onProgress?("等待旧连接取消完成", "等待连接回调")
+            return true
         }
         // CBPeripheral 必须由发起连接的 central 获取。
         guard let p = central.retrievePeripherals(withIdentifiers: [peripheralID]).first else {
@@ -154,6 +177,32 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         return true
     }
 
+    private func scheduleQueuedConnectFallback() {
+        queuedConnectFallback?.invalidate()
+        queuedConnectFallback = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: false) { [weak self] _ in
+            self?.forceFlushQueuedConnect()
+        }
+    }
+
+    private func forceFlushQueuedConnect() {
+        guard let queued = queuedConnect else { return }
+        pendingCancelIDs.remove(queued.peripheralID)
+        guard central.state == .poweredOn else { return }
+        queuedConnect = nil
+        queuedConnectFallback?.invalidate()
+        queuedConnectFallback = nil
+        _ = connect(peripheralID: queued.peripheralID, timeout: queued.timeout)
+    }
+
+    private func flushQueuedConnectIfPossible() {
+        guard let queued = queuedConnect, central.state == .poweredOn,
+              !pendingCancelIDs.contains(queued.peripheralID) else { return }
+        queuedConnect = nil
+        queuedConnectFallback?.invalidate()
+        queuedConnectFallback = nil
+        _ = connect(peripheralID: queued.peripheralID, timeout: queued.timeout)
+    }
+
     /// 0.87：仅由上层在已认证连接活跃时调用；返回结果走 onConnectionRSSI。
     func requestConnectionRSSI() {
         guard ready, !rssiRequestPending, let p = peripheral, p.state == .connected else { return }
@@ -172,12 +221,19 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
             return
         }
         pendingAppDisconnectGeneration += 1
+        queuedConnect = nil
+        queuedConnectFallback?.invalidate()
+        queuedConnectFallback = nil
         cancelFallback?.invalidate()
         cancelFallback = nil
         cancelCompletion = nil
+        cancelPendingID = nil
         let p = peripheral
         clear()
-        if let p, central.state == .poweredOn { central.cancelPeripheralConnection(p) }
+        if let p, central.state == .poweredOn {
+            pendingCancelIDs.insert(p.identifier)
+            central.cancelPeripheralConnection(p)
+        }
     }
 
     /// 0.83 (94)：按原厂 DigitalKeyService.a()，断开 GATT 前先发 03/01 APP_BLE_DISCONNECT(03)；
@@ -201,9 +257,14 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         let start: () -> Void = { [weak self] in
             guard let self else { return }
             guard self.peripheral === p else { completion(); return }
+            self.queuedConnect = nil
+            self.queuedConnectFallback?.invalidate()
+            self.queuedConnectFallback = nil
             self.clear()
             guard self.central.state == .poweredOn else { completion(); return }
             self.cancelFallback?.invalidate()
+            self.pendingCancelIDs.insert(p.identifier)
+            self.cancelPendingID = p.identifier
             self.cancelCompletion = completion
             self.cancelFallback = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: false) { [weak self] _ in
                 self?.finishCancel()
@@ -224,11 +285,16 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     }
 
     private func finishCancel() {
+        if let id = cancelPendingID {
+            pendingCancelIDs.remove(id)
+            cancelPendingID = nil
+        }
         cancelFallback?.invalidate()
         cancelFallback = nil
         let done = cancelCompletion
         cancelCompletion = nil
         done?()
+        flushQueuedConnectIfPossible()
     }
 
     private lazy var rke = RKEFlow(onEvent: { [weak self] event in self?.onRKE?(event) },
@@ -401,13 +467,24 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     // MARK: - CBCentralManagerDelegate
 
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
-        if central.state == .poweredOn, scanTarget != nil {
-            central.scanForPeripherals(withServices: nil)
-            if central.isScanning { report?(.scanning, "正在查找已记住的目标") }
-            else { fail("无法开始扫描") }
-        } else if central.state != .poweredOn {
-            let wasConnecting = connecting
+        switch central.state {
+        case .poweredOn:
+            if scanTarget != nil {
+                central.scanForPeripherals(withServices: nil)
+                if central.isScanning { report?(.scanning, "正在查找已记住的目标") }
+                else { fail("无法开始扫描") }
+            }
+            flushQueuedConnectIfPossible()
+        case .unknown, .resetting:
+            onLog("ICCE 蓝牙状态: \(central.state.rawValue)（等待系统蓝牙就绪）")
+        default:
+            let wasConnecting = connecting || queuedConnect != nil
             clear()
+            queuedConnect = nil
+            queuedConnectFallback?.invalidate()
+            queuedConnectFallback = nil
+            pendingCancelIDs.removeAll()
+            cancelPendingID = nil
             if cancelCompletion != nil { finishCancel() }
             report?(.disconnected, central.state == .unauthorized ? "请在设置中允许蓝牙访问" : "蓝牙不可用，请检查系统设置")
             if wasConnecting { onFailure?("蓝牙状态", nil, nil) }
@@ -426,6 +503,7 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         // 0.86：恢复出的旧 GATT 连接没有本进程的 ICCE 会话密钥；取消旧连接，交给无感循环重新扫描并认证。
         onLog("系统恢复 ICCE 旧连接，取消后等待重新认证")
         for p in restored {
+            pendingCancelIDs.insert(p.identifier)
             p.delegate = nil
             central.cancelPeripheralConnection(p)
         }
@@ -442,6 +520,7 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        if acknowledgePendingCancel(for: peripheral) { return }
         if cancelCompletion != nil { finishCancel(); return }
         guard self.peripheral === peripheral else { return }
         let ns = error as NSError?
@@ -452,6 +531,7 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        if acknowledgePendingCancel(for: peripheral) { return }
         if cancelCompletion != nil { finishCancel(); return }
         guard self.peripheral === peripheral else { return }
         // 0.95（E37）：旧连接 cancel 的迟到回调可能在新连接已发起、尚未 didConnect 时到达；
@@ -466,6 +546,20 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         report?(.disconnected, "连接已断开")
         onLog("蓝牙已断开，错误域 \(FieldPrivacy.domain(ns?.domain)) 错误码 \(FieldPrivacy.codeText(ns?.code))")
         onFailure?("断开", ns?.domain, ns?.code)
+    }
+
+    /// 0.97（E41/E37）：这个回调是否只是旧连接取消的确认；是新连接真正回调则返回 false。
+    private func acknowledgePendingCancel(for peripheral: CBPeripheral) -> Bool {
+        guard pendingCancelIDs.remove(peripheral.identifier) != nil else { return false }
+        if cancelPendingID == peripheral.identifier {
+            cancelPendingID = nil
+            finishCancel()
+        } else {
+            onRawDiag?("IGNORED stale disconnect")
+            onLog("收到旧连接取消确认（不作用于后续新连接）")
+            flushQueuedConnectIfPossible()
+        }
+        return true
     }
 
     // MARK: - CBPeripheralDelegate

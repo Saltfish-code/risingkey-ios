@@ -4,6 +4,7 @@ import UIKit
 import ActivityKit
 import CoreBluetooth
 import CoreMotion
+import Network
 import Security
 
 final class KeySession: IccdSessionKeyProvider {
@@ -425,6 +426,15 @@ final class PresenceModel: ObservableObject {
     private var runtimeLog = BackgroundRuntimeLog()
     private var runtimeObservers: [NSObjectProtocol] = []
     @Published private(set) var backgroundRuntimeRevision = 0
+    /// 0.97（E42/E43/E45/E46/E47）：运行编号、启动来源、后台串行落盘、网络/解锁恢复与系统恢复状态。
+    private let runtimeRunID = String(CryptoUtils.randomUUID().prefix(8))
+    private var runtimeLaunchReason = "direct"
+    private let runtimeWriteQueue = DispatchQueue(label: "com.risingkey.runtime-log", qos: .utility)
+    private let networkMonitor = NWPathMonitor()
+    private let networkMonitorQueue = DispatchQueue(label: "com.risingkey.network")
+    private var lastNetworkSatisfied: Bool?
+    private var restoreRecoveryPending = false
+    private var lastRuntimeCallbackRecordAt = Date.distantPast
     /// E06 后续：扫描轮次/蓝牙中断代号；变化后旧的待确认候选必须重新点选。
     @Published private(set) var candidateEpoch = 0
     @Published private(set) var fieldSnap = FieldSnapshot.empty
@@ -698,7 +708,7 @@ final class PresenceModel: ObservableObject {
         _ = backgroundRuntimeRevision
         return runtimeLog.report(now: now.timeIntervalSince1970,
                                  lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled)
-            .text(version: version, build: build, shortCommit: commit, generatedAt: now)
+            .text(version: version, build: build, shortCommit: commit, generatedAt: now, runID: runtimeRunID)
     }
     var backgroundRuntimeEventsText: String {
         _ = backgroundRuntimeRevision
@@ -993,9 +1003,12 @@ final class PresenceModel: ObservableObject {
         let runtimeURL = docs.appendingPathComponent("RisingKeyBackgroundRuntime.json")
         runtimeLogURL = runtimeURL
         var loadedRuntimeLog = BackgroundRuntimeLog()
-        if let data = try? Data(contentsOf: runtimeURL),
-           let saved = try? JSONDecoder().decode([BackgroundRuntimeEvent].self, from: data) {
-            loadedRuntimeLog = BackgroundRuntimeLog(events: saved)
+        if let data = try? Data(contentsOf: runtimeURL) {
+            if let snapshot = try? JSONDecoder().decode(BackgroundRuntimeSnapshot.self, from: data) {
+                loadedRuntimeLog = BackgroundRuntimeLog(events: snapshot.events, tasks: snapshot.tasks)
+            } else if let saved = try? JSONDecoder().decode([BackgroundRuntimeEvent].self, from: data) {
+                loadedRuntimeLog = BackgroundRuntimeLog(events: saved)
+            }
         }
         loadedRuntimeLog.prune(now: Date().timeIntervalSince1970)
         runtimeLog = loadedRuntimeLog
@@ -1049,17 +1062,90 @@ final class PresenceModel: ObservableObject {
                 self?.recordRuntime("lowPower", detail: ProcessInfo.processInfo.isLowPowerModeEnabled ? "on" : "off")
             }
         })
+        runtimeObservers.append(center.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification,
+                                                    object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.handleProtectedDataAvailable() }
+        })
+        networkMonitor.pathUpdateHandler = { [weak self] path in
+            let satisfied = path.status == .satisfied
+            Task { @MainActor in self?.handleNetworkPath(satisfied: satisfied) }
+        }
+        networkMonitor.start(queue: networkMonitorQueue)
         didFinishInit = true
     }
 
-    /// 0.96：后台运行记录只写固定 token/数值，滚动落盘（最近 48 小时）；失败不影响主流程。
+    /// 0.97（E43）：记录事件在后台串行队列批量/异步落盘，不阻塞主线程；快照含事件与重试任务。
     private func recordRuntime(_ kind: String, detail: String = "", plannedDelay: TimeInterval? = nil) {
         let now = Date().timeIntervalSince1970
         runtimeLog.record(kind, detail: detail, plannedDelay: plannedDelay, at: now)
-        if let data = try? JSONEncoder().encode(runtimeLog.events) {
-            try? data.write(to: runtimeLogURL, options: .atomic)
+        let snapshot = runtimeLog.snapshot
+        let url = runtimeLogURL
+        runtimeWriteQueue.async {
+            if let data = try? JSONEncoder().encode(snapshot) {
+                try? data.write(to: url, options: .atomic)
+            }
         }
         backgroundRuntimeRevision &+= 1
+    }
+
+    /// 0.97（E40）：把退避重试作为独立任务记录下来，供报告区分“计划延迟”与普通事件间隔。
+    private func planRuntimeRetry(wait: TimeInterval) {
+        runtimeLog.planRetry(at: Date().timeIntervalSince1970, wait: wait,
+                             reason: "failures=\(passiveFailures)")
+    }
+
+    private func completeRuntimeRetries(outcome: String, reason: String) {
+        let count = runtimeLog.completePendingRetries(at: Date().timeIntervalSince1970,
+                                                      outcome: outcome, reason: reason)
+        if count > 0 {
+            recordRuntime(outcome == "executed" ? "retryExecuted" : "retryCancelled",
+                          detail: "n=\(count) reason=\(reason)")
+        }
+    }
+
+    /// 0.97（E45）：设备首次解锁/受保护数据可用后，恢复会话与本地钥匙并继续常驻，不再只靠用户回前台。
+    private func reloadStoredSessionIfNeeded() {
+        guard stage != .ready, let saved = SessionVault.load(),
+              let tsp = saved["tspToken"], !tsp.isEmpty else { return }
+        if let device = saved["deviceId"], !device.isEmpty { api.session.deviceId = device }
+        if let udid = saved["udid"] { api.session.udid = udid }
+        api.session.capiToken = saved["capiToken"] ?? ""
+        api.session.tspToken = tsp
+        api.session.userId = saved["userId"]
+        api.session.tenantCode = saved["tenantCode"] ?? "R_Tenant"
+        api.session.vin = saved["vin"] ?? ""
+        api.session.keyId = saved["keyId"] ?? ""
+        stage = .ready
+        vin = saved["vin"] ?? ""
+        codeStatus = "已恢复上次登录"
+        restoreKeyVaultIfPossible()
+    }
+
+    private func handleProtectedDataAvailable() {
+        recordRuntime("protectedData", detail: "available")
+        reloadStoredSessionIfNeeded()
+        if stage == .ready, !currentKeyReady { restoreKeyVaultIfPossible() }
+        guard passiveEnabled else { return }
+        if currentKeyReady {
+            recordRuntime("keyReady", detail: "protectedData")
+            resumePassive(reason: "protectedData")
+        } else if stage == .ready, normalizedVIN.count == 17, hasKeyID, !busy {
+            triggerAutoPrepareKey(forceRetry: true)
+        }
+    }
+
+    private func handleNetworkPath(satisfied: Bool) {
+        let changed = lastNetworkSatisfied != satisfied
+        lastNetworkSatisfied = satisfied
+        guard changed else { return }
+        recordRuntime("network", detail: satisfied ? "satisfied" : "unsatisfied")
+        guard satisfied else { return }
+        if passiveEnabled, currentKeyReady {
+            resumePassive(reason: "network")
+        } else if passiveEnabled, !currentKeyReady, stage == .ready, normalizedVIN.count == 17, hasKeyID, !busy {
+            recordRuntime("keyPrepRetry", detail: "network")
+            triggerAutoPrepareKey(forceRetry: true)
+        }
     }
 
     /// 0.64：全量原始收发诊断只写本机 Documents/RisingKeyRawDiag.log，保留上次崩溃前内容；不进入安全摘要。
@@ -1234,6 +1320,8 @@ final class PresenceModel: ObservableObject {
             rememberLoadedKey(key, keyId: keyId, vin: vin)
             append("已自动准备钥匙（车辆未确认）")
             field.noteKeyMaterialReady(true)
+            recordRuntime("keyReady", detail: "prepared")
+            if passiveEnabled { resumePassive(reason: "keyReady") }
         case .blocked(let message), .offline(let message):
             append(message)
         case .sessionExpired:
@@ -2490,36 +2578,46 @@ final class PresenceModel: ObservableObject {
     // MARK: - 0.86 常驻无感 + Keychain 钥匙恢复 + 状态恢复
 
     /// 冷启动/后台蓝牙唤醒时由 AppDelegate 调用；不依赖 SwiftUI 前台视图。
-    func bootPassiveRuntime() {
+    func bootPassiveRuntime(launchReason: String = "direct") {
         guard !passiveBooted else { return }
         passiveBooted = true
-        recordRawDiag("LIFECYCLE boot state=\(UIApplication.shared.applicationState.rawValue) passive=\(passiveEnabled ? 1 : 0) keyReady=\(currentKeyReady ? 1 : 0)")
+        runtimeLaunchReason = launchReason
+        let appState = UIApplication.shared.applicationState.rawValue
+        recordRawDiag("LIFECYCLE boot run=\(runtimeRunID) launch=\(runtimeLaunchReason) state=\(appState) passive=\(passiveEnabled ? 1 : 0) keyReady=\(currentKeyReady ? 1 : 0)")
         recordRawDiag("APP launch passive=\(passiveEnabled ? 1 : 0) keyReady=\(currentKeyReady ? 1 : 0) session=\(stage == .ready ? 1 : 0)")
-        recordRuntime("boot", detail: "state=\(UIApplication.shared.applicationState.rawValue) passive=\(passiveEnabled ? 1 : 0) keyReady=\(currentKeyReady ? 1 : 0) lowPower=\(ProcessInfo.processInfo.isLowPowerModeEnabled ? 1 : 0)")
+        recordRuntime("boot", detail: "run=\(runtimeRunID) launch=\(runtimeLaunchReason) state=\(appState) passive=\(passiveEnabled ? 1 : 0) keyReady=\(currentKeyReady ? 1 : 0) lowPower=\(ProcessInfo.processInfo.isLowPowerModeEnabled ? 1 : 0)")
         maybeAutoEnableDailyPassive(reason: "launch")
         guard passiveEnabled else { return }
         resumePassive(reason: "launch")
         passiveHealthCheck(reason: "boot")
     }
 
-    /// 0.95（E34）：CoreBluetooth 状态恢复的统一验证与记录（只记录是否匹配已知车辆，不记录外设 UUID）。
+    /// 0.95/0.97（E34/E46）：CoreBluetooth 状态恢复的统一验证与恢复生命周期记录（不记录外设 UUID）。
     private func handleIccdRestoreState(peripheralIDs: [UUID]) {
         let knownMatch = knownPeripheralID.map { peripheralIDs.contains($0) } ?? false
         let keyReady = currentKeyReady
-        recordRawDiag("LIFECYCLE restore peripherals=\(peripheralIDs.count) matchKnown=\(knownMatch ? 1 : 0) keyReady=\(keyReady ? 1 : 0) passive=\(passiveEnabled ? 1 : 0)")
+        recordRawDiag("LIFECYCLE restore run=\(runtimeRunID) peripherals=\(peripheralIDs.count) matchKnown=\(knownMatch ? 1 : 0) keyReady=\(keyReady ? 1 : 0) passive=\(passiveEnabled ? 1 : 0)")
         recordRuntime("restore", detail: "peripherals=\(peripheralIDs.count) matchKnown=\(knownMatch ? 1 : 0) keyReady=\(keyReady ? 1 : 0)")
+        if restoreRecoveryPending {
+            recordRuntime("restoreInterrupted", detail: "newRestore")
+        }
         append("系统恢复 ICCE 状态：外设 \(peripheralIDs.count) 个，已知车辆匹配 \(knownMatch ? "是" : "否")，钥匙就绪 \(keyReady ? "是" : "否")")
         if didFinishInit {
             field.noteProtocol("icceStateRestored", detail: "peripherals=\(peripheralIDs.count) matchKnown=\(knownMatch ? "yes" : "no") keyReady=\(keyReady ? "yes" : "no")")
         }
         if passiveEnabled, keyReady, passiveTargetSuffix != nil {
+            restoreRecoveryPending = true
+            recordRuntime("restoreStart", detail: "peripherals=\(peripheralIDs.count) matchKnown=\(knownMatch ? 1 : 0)")
             schedulePassiveResume(reason: "restore")
+        } else {
+            recordRuntime("restoreInterrupted", detail: "cannotStart passive=\(passiveEnabled ? 1 : 0) keyReady=\(keyReady ? 1 : 0)")
         }
     }
 
     private func resumePassive(reason: String) {
         guard passiveEnabled else { return }
         guard currentKeyReady else {
+            recordRuntime("keyWait", detail: "reason=\(reason) stage=\(stage == .ready ? 1 : 0) keyId=\(hasKeyID ? 1 : 0)")
             if stage == .ready && normalizedVIN.count == 17 && hasKeyID {
                 passiveStatus = "等待准备钥匙"
                 triggerAutoPrepareKey(forceRetry: false)
@@ -2596,6 +2694,11 @@ final class PresenceModel: ObservableObject {
 
     private func markPassiveDisabled(reason: String) {
         let wasEnabled = passiveEnabled
+        completeRuntimeRetries(outcome: "cancelled", reason: "stop:\(reason)")
+        if restoreRecoveryPending {
+            restoreRecoveryPending = false
+            recordRuntime("restoreFailed", detail: "stop:\(reason)")
+        }
         if reason.hasPrefix("user") { UserDefaults.standard.set(true, forKey: Self.passiveUserDisabledKey) }
         passiveEnabled = false
         UserDefaults.standard.set(false, forKey: Self.passiveEnabledKey)
@@ -2727,6 +2830,7 @@ final class PresenceModel: ObservableObject {
     /// 0.91：清零连续失败预算与退避；回到前台、蓝牙恢复或命中车广播时调用。
     private func resetPassiveFailureBudget(reason: String, clearAttempt: Bool = true) {
         guard passiveEnabled else { return }
+        completeRuntimeRetries(outcome: "cancelled", reason: reason)
         let had = passiveFailures > 0 || passiveStartRetryAt != nil || passiveBackoffNoticeShown
         passiveFailures = 0
         backgroundRearmBudget.reset()
@@ -2749,6 +2853,10 @@ final class PresenceModel: ObservableObject {
         guard ready else { return false }
         if !passiveLinkBusinessReady {
             passiveLinkBusinessReady = true
+            if restoreRecoveryPending {
+                restoreRecoveryPending = false
+                recordRuntime("restoreComplete", detail: "ready")
+            }
             recordRuntime("ready")
             resetPassiveFailureBudget(reason: "ready")
         }
@@ -2794,6 +2902,10 @@ final class PresenceModel: ObservableObject {
                     field.noteProtocol("passiveBackgroundRearmLimit", detail: "limit=\(backgroundRearmBudget.limit)")
                 }
                 recordRuntime("rearmLimit", detail: "limit=\(backgroundRearmBudget.limit)")
+                if restoreRecoveryPending {
+                    restoreRecoveryPending = false
+                    recordRuntime("restoreFailed", detail: "rearmLimit")
+                }
             }
             return
         }
@@ -2998,11 +3110,13 @@ final class PresenceModel: ObservableObject {
                 setPassiveStatus(scanAttempt ? "已命中本车，连接暂未受理" : (hasKnown ? "等待车辆蓝牙" : "扫描中"))
             case .started:
                 // 0.91：受理只表示发出/挂起；失败在回调里计数，成功就绪后立即清零，不再按“发起次数”累计 3 次停用。
+                completeRuntimeRetries(outcome: "executed", reason: "attempt")
                 passiveStartRetryAt = nil
                 passiveLastAttemptAt = now
                 field.noteProtocol("passiveConnectAttempt", detail: "n=\(passiveFailures + 1)")
                 setPassiveStatus("连接中")
             case .failedToStart:
+                completeRuntimeRetries(outcome: "executed", reason: "attemptFailed")
                 passiveStartRetryAt = nil
                 passiveLastAttemptAt = now
                 field.noteProtocol("passiveConnectAttempt", detail: "n=\(passiveFailures + 1)")
@@ -3021,6 +3135,7 @@ final class PresenceModel: ObservableObject {
         passiveBackoffNoticeShown = true
         append("常驻无感：连接暂时失败，\(Int(wait)) 秒后自动重试（不会停止常驻）")
         field.noteProtocol("passiveBackoff", detail: "failures=\(passiveFailures) wait=\(Int(wait))")
+        planRuntimeRetry(wait: wait)
         recordRuntime("backoff", detail: "failures=\(passiveFailures)", plannedDelay: wait)
     }
 
@@ -3485,6 +3600,9 @@ final class PresenceModel: ObservableObject {
             }
             field.noteProtocol("passiveLinkLost", detail: "phase=\(token)")
             recordRuntime("linkLost", detail: "phase=\(token) ready=\(wasBusinessReady ? 1 : 0)")
+            if restoreRecoveryPending {
+                recordRuntime("restoreInterrupted", detail: "phase=\(token) ready=\(wasBusinessReady ? 1 : 0)")
+            }
             // 0.91：只有未到“认证成功 + 测距广播”的失败才累计；已经就绪后的正常走远断开不算连接失败。
             if !wasBusinessReady {
                 _ = recordPassiveFailure(reason: "phase=\(token)")
@@ -3507,6 +3625,12 @@ final class PresenceModel: ObservableObject {
         append("收到 ICCE 完整帧 msg=\(msgHex) cmd=\(cmdHex) flags=\(String(format: "%02x", flags)) seq=\(String(format: "%02x", seq)) len=\(payload.count) head=\(headHex)")
         guard running, linkUp, !fieldSnap.ended else { return }
         lastCarFrameAt = Date()
+        let callbackNow = Date()
+        if inBackground || UIApplication.shared.applicationState == .background,
+           callbackNow.timeIntervalSince(lastRuntimeCallbackRecordAt) >= 60 {
+            lastRuntimeCallbackRecordAt = callbackNow
+            recordRuntime("callback", detail: "frame")
+        }
         maybeClearDriveGuardIfIdle()
         // 0.88：任何车端通知（含约 2 秒一次的心跳）都顺带请求一次连接 RSSI；锁屏被挂起时由 BLE 通知唤醒，不依赖 Swift 定时任务。
         requestConnectionRSSIIfNeeded()

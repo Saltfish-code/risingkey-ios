@@ -179,23 +179,65 @@ struct BackgroundRearmBudget {
     }
 }
 
-/// 0.95（E37）：连接尝试归属判断（纯逻辑，离线可测）。
-/// 新连接发起后，只有当前尝试已经收到 didConnect，才接受迟到的断开回调；
-/// 避免旧连接取消回调（同一个 CBPeripheral 对象被复用时）误伤刚开始的新连接。
-struct LinkAttemptTracker {
-    private(set) var connected = false
+/// 0.97（E37/E41）：连接尝试归属判断（纯逻辑，离线可测）。
+/// 每次连接尝试有独立代号；回调只有命中当前代号且当前尝试已 didConnect 才被接受，
+/// 避免旧连接取消回调、迟到 didConnect、重复回调或旧 reset 修改新连接状态。
+struct LinkAttemptTracker: Equatable {
+    private(set) var generation: UInt64 = 0
+    private(set) var activeGeneration: UInt64?
+    private(set) var connectedGeneration: UInt64?
 
-    mutating func beginConnect() {
-        connected = false
+    var currentGeneration: UInt64? { activeGeneration }
+
+    @discardableResult
+    mutating func beginConnect() -> UInt64 {
+        generation &+= 1
+        activeGeneration = generation
+        connectedGeneration = nil
+        return generation
     }
 
     mutating func markConnected() {
-        connected = true
+        guard let active = activeGeneration else { return }
+        connectedGeneration = active
+    }
+
+    mutating func markConnected(generation: UInt64) {
+        guard activeGeneration == generation else { return }
+        connectedGeneration = generation
     }
 
     mutating func reset() {
-        connected = false
+        activeGeneration = nil
+        connectedGeneration = nil
     }
 
-    var acceptsDisconnect: Bool { connected }
+    mutating func reset(generation: UInt64) {
+        guard activeGeneration == generation else { return }
+        activeGeneration = nil
+        connectedGeneration = nil
+    }
+
+    mutating func complete(generation: UInt64, acceptDisconnect: Bool) -> Bool {
+        guard acceptsDisconnect(generation: generation) else { return false }
+        if acceptDisconnect {
+            activeGeneration = nil
+            connectedGeneration = nil
+            return true
+        }
+        return false
+    }
+
+    var acceptsDisconnect: Bool {
+        guard let active = activeGeneration else { return false }
+        return connectedGeneration == active
+    }
+
+    func acceptsDisconnect(generation: UInt64) -> Bool {
+        activeGeneration == generation && connectedGeneration == generation
+    }
+
+    func isCurrent(_ generation: UInt64) -> Bool {
+        activeGeneration == generation
+    }
 }
