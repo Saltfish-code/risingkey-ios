@@ -82,14 +82,16 @@ struct GarageRoot: View {
                             Spacer()
                         }.accessibilityElement(children: .combine)
                     }
-                    Button {
-                        fieldGuide = true
-                    } label: {
-                        Label("第一次用副卡 · 到车旁", systemImage: "key.radiowaves.forward")
-                            .frame(maxWidth: .infinity, minHeight: Design.target)
+                    if !guided || !model.currentKeyReady || !model.passiveEnabled {
+                        Button {
+                            fieldGuide = true
+                        } label: {
+                            Label("第一次用副卡 · 到车旁", systemImage: "key.radiowaves.forward")
+                                .frame(maxWidth: .infinity, minHeight: Design.target)
+                        }
+                        .buttonStyle(.bordered)
+                        .accessibilityHint("打开自研车旁解锁引导，无需官方 App")
                     }
-                    .buttonStyle(.bordered)
-                    .accessibilityHint("打开自研车旁解锁引导，无需官方 App")
                     HomeOverview(status: status, sourceTitle: sourceTitle, loaded: loaded)
                     NavigationLink { journeys } label: {
                         HStack {
@@ -171,24 +173,32 @@ struct GarageRoot: View {
                         }
                         NavigationLink("高级与调试") {
                             List {
-                                Section("高级与调试") {
-                                    Button { field = true } label: {
-                                        Text("蓝牙实测与标定 · " + observation)
-                                    }
-                                    Button { showingGuide = true } label: {
-                                        Text("首次使用引导")
-                                    }
-                                    Button { catalog = true } label: {
-                                        Text("车控预览说明")
-                                    }
-                                    Button("接口与蓝牙诊断 · 手动报文") { advanced = true }
-                                        .disabled(session.running || session.preparing)
-                                    if session.preparing {
-                                        Text("请先在实测的蓝牙工具中取消准备并停止观察。")
-                                    } else if session.running { Text("请先在实测中停止观察。") }
+                                NavigationLink("旧测试与实验功能") {
+                                    List {
+                                        Section("旧测试与实验功能（日常无需使用）") {
+                                            Button { field = true } label: {
+                                                Text("蓝牙实测与标定 · " + observation)
+                                            }
+                                            Button { showingGuide = true } label: {
+                                                Text("首次使用引导")
+                                            }
+                                            Button { catalog = true } label: {
+                                                Text("车控预览说明")
+                                            }
+                                            Button("接口与蓝牙诊断 · 手动报文") { advanced = true }
+                                                .disabled(session.running || session.preparing)
+                                            if session.preparing {
+                                                Text("请先在实测的蓝牙工具中取消准备并停止观察。")
+                                            } else if session.running { Text("请先在实测中停止观察。") }
+                                            Button("车旁解锁引导（旧测试页）") { fieldGuide = true }
+                                        }
+                                    }.navigationTitle("旧测试与实验功能")
                                 }
                             }.navigationTitle("高级与调试")
                         }
+                    }
+                    Section {
+                        NavigationLink("诊断日志") { DiagnosticLogsView(model: model) }
                     }
                 }.scrollContentBackground(.hidden).background(Design.background)
                 .navigationTitle("我的")
@@ -611,7 +621,7 @@ private struct FirstUseGuide: View {
         default:
             let complete = scanning && !session.motionBlocked && signedIn && bound && session.hasProfile
             return ("引导完成", complete ? "观察中 · 已登录并保存配置" : "仍有项目待确认",
-                    "无感解锁未接通。请用官方钥匙并现场确认门锁。可从「我的」→「高级与调试」重新查看引导。")
+                    "无感解锁未接通。请用官方钥匙并现场确认门锁。可从「我的」→「高级与调试」→「旧测试与实验功能」重新查看引导。")
         }
     }
 

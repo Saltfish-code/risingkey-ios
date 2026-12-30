@@ -485,7 +485,8 @@ final class PresenceModel: ObservableObject {
         let failures = passiveFailures
         let reconnects = autoRearmCount
         let lockFresh = awayRebuildArmed ? 1 : 0
-        return "常驻健康: phase=\(passivePhaseToken(at: now)) active=\(active ? 1 : 0) enabled=\(enabled) loop=\(loop) round=\(round) link=\(link) auth=\(auth) ranging=\(ranging) knownCar=\(known) bt=\(bluetooth) failures=\(failures) reconnects=\(reconnects) lockFresh=\(lockFresh) loopRestarts=\(passiveLoopRestarts) tickAge=\(age(lastPassiveTickAt)) frameAge=\(age(lastCarFrameAt)) rssiAge=\(age(lastConnRSSIAt))"
+        let quiet = postLeaveQuiet ? 1 : 0
+        return "常驻健康: phase=\(passivePhaseToken(at: now)) active=\(active ? 1 : 0) enabled=\(enabled) loop=\(loop) round=\(round) link=\(link) auth=\(auth) ranging=\(ranging) knownCar=\(known) bt=\(bluetooth) failures=\(failures) reconnects=\(reconnects) lockFresh=\(lockFresh) quiet=\(quiet) loopRestarts=\(passiveLoopRestarts) tickAge=\(age(lastPassiveTickAt)) frameAge=\(age(lastCarFrameAt)) rssiAge=\(age(lastConnRSSIAt))"
     }
 
     /// 0.88：实际运行阶段 token；界面状态、健康摘要和健康检查都从同一组真实状态推导。
@@ -499,6 +500,7 @@ final class PresenceModel: ObservableObject {
         if linkUp {
             guard fieldSnap.carAuthNotify?.hasPrefix("成功") == true else { return "linkedWaitingAuth" }
             guard connectionRangingStarted else { return "linkedWaitingRanging" }
+            if postLeaveQuiet { return "quiet" }
             if let frame = lastCarFrameAt, now.timeIntervalSince(frame) > 15 { return "staleLink" }
             return "ready"
         }
@@ -562,6 +564,17 @@ final class PresenceModel: ObservableObject {
     private var connectionUnlockedOnce = false
     private var awayRebuildArmed = false
     private var awayRebuildPolicy = AwayRebuildPolicy()
+    /// 0.92：锁车离开后的短暂活跃窗口（默认 2 分钟）；窗口结束后进入后台静默，只保留系统 BLE 回调与挂起连接。
+    private static let postLeaveActiveWindow: TimeInterval = 120.0
+    private static let quietRSSIInterval: TimeInterval = 15.0
+    private static let driveRSSIInterval: TimeInterval = 5.0
+    private static let driveGuardIdle: TimeInterval = 45.0
+    private var postLeaveActiveUntil: TimeInterval?
+    private var postLeaveQuiet = false
+    private var awaitingFreshConnectionAfterLock = false
+    private var freshConnectionAfterLock = false
+    /// 0.92：最近一次收到 0d 的时间；0d 停发超过 45 秒视为行车结束，解除 20 秒走远保护。
+    private var lastCarInUseAt: Date?
     private var autoRearmEligible: Bool {
         running && autoRearmEnabled && linkUp && fieldSnap.localResponseSent && !fieldSnap.authFailed && !connecting
             && connectionRangingStarted && !rkeBusy && !rkeActionUsed
@@ -615,6 +628,15 @@ final class PresenceModel: ObservableObject {
             && fieldSnap.carAuthNotify?.hasPrefix("成功") == true
     }
     var fieldSummaryText: String { field.exportSummary() }
+    /// 0.92：独立诊断日志页使用的只读导出入口（系统日志按时间正序，原始诊断文件只读分享）。
+    var systemLogText: String { logs.reversed().joined(separator: "\n") }
+    var rawDiagFileURLForExport: URL { rawDiagFileURL }
+    var diagnosticHeaderText: String {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
+        let commit = Bundle.main.infoDictionary?["RKShortCommit"] as? String ?? "dev"
+        return "RisingKey \(version) (\(build)) · \(commit) · iOS \(UIDevice.current.systemVersion)"
+    }
 
     @Published var resumeScan = false {
         didSet { remember() }
@@ -1737,7 +1759,16 @@ final class PresenceModel: ObservableObject {
     private func requestConnectionRSSIIfNeeded(force: Bool = false) {
         guard running, linkUp, let iccd else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        if !force, let last = lastConnRSSIRequestAt, now - last < 1.0 { return }
+        // 0.92：后台静默 15 秒、行车保护中 5 秒、其余 1 秒的最小读取间隔，降低心跳唤醒里的额外读操作。
+        let minInterval: TimeInterval
+        if postLeaveQuiet {
+            minInterval = Self.quietRSSIInterval
+        } else if carInUseGuard {
+            minInterval = Self.driveRSSIInterval
+        } else {
+            minInterval = 1.0
+        }
+        if !force, let last = lastConnRSSIRequestAt, now - last < minInterval { return }
         lastConnRSSIRequestAt = now
         iccd.requestConnectionRSSI()
     }
@@ -1750,6 +1781,7 @@ final class PresenceModel: ObservableObject {
             lastConnRSSILogAt = now
             recordRawDiag("RSSI conn=\(rssi) bg=\(inBackground ? 1 : 0) link=1")
         }
+        maybeEnterPostLeaveQuiet()
         observeAutoRearm(rssi: rssi)
         observeAwayRebuild(rssi: rssi)
     }
@@ -1772,8 +1804,9 @@ final class PresenceModel: ObservableObject {
         appStatusTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 do { try await Task.sleep(nanoseconds: 500_000_000) } catch { return }
-                // 0.90 低功耗：稳定/近处不再由 0.5 秒任务强制每秒 readRSSI；只在已判走远（等待回程）或已锁车等走远重建时加速采样。
-                if self?.rearm.away == true || self?.awayRebuildArmed == true { self?.requestConnectionRSSIIfNeeded() }
+                // 0.92：只有锁车走远等待重建或活跃窗口内回程才 1 秒加速；行车/静默期不强制读 RSSI。
+                if self?.shouldAccelerateConnectionRSSI() == true { self?.requestConnectionRSSIIfNeeded() }
+                self?.maybeEnterPostLeaveQuiet()
                 self?.maybeSendAppStatus()
                 self?.passiveHealthCheck(reason: "appStatus")
             }
@@ -1830,7 +1863,9 @@ final class PresenceModel: ObservableObject {
         if rkeActionUsed { autoRearmStatus = "已使用 RKE 动作，本轮不自动重连"; return }
         if rkeBusy { autoRearmStatus = "RKE 等待中，暂停自动重连"; return }
         if linkUp && fieldSnap.localResponseSent && !fieldSnap.authFailed && connectionRangingStarted {
-            if awayRebuildArmed && !rearm.away {
+            if postLeaveQuiet {
+                autoRearmStatus = "后台静默：等待系统蓝牙事件"
+            } else if awayRebuildArmed && !rearm.away {
                 autoRearmStatus = "已锁车：走远后提前重建连接"
             } else {
                 autoRearmStatus = rearm.away ? "已走远，等待返回自动重连" : "已就绪：走远再返回会自动重连"
@@ -1845,7 +1880,7 @@ final class PresenceModel: ObservableObject {
     }
 
     private func observeAutoRearm(rssi: Int) {
-        guard autoRearmEligible else {
+        guard autoRearmEligible, !postLeaveQuiet else {
             rearm.reset()
             lastRearmSampleAt = nil
             return
@@ -1867,6 +1902,9 @@ final class PresenceModel: ObservableObject {
         switch event {
         case .away:
             carInUseGuard = false
+            lastCarInUseAt = nil
+            // 0.91 锁车后（含 0d 保护期间挂挡落锁）直到真正走远才开启“离开后活跃窗口”；之后到期转后台静默。
+            if awayRebuildArmed { notePostLeaveActiveWindow() }
             append("无感循环：已走远并持续低信号，等待返回车辆")
             field.noteProtocol("autoRearmAway", detail: "farHold=6s")
             refreshRearmStatus()
@@ -1883,6 +1921,9 @@ final class PresenceModel: ObservableObject {
         connectionUnlockedOnce = true
         awayRebuildArmed = false
         awayRebuildPolicy.reset()
+        clearPostLeaveState()
+        awaitingFreshConnectionAfterLock = false
+        freshConnectionAfterLock = false
         rearm.reset()
         lastRearmSampleAt = nil
         refreshRearmStatus()
@@ -1893,20 +1934,27 @@ final class PresenceModel: ObservableObject {
         connectionUnlockedOnce = true
         awayRebuildArmed = false
         awayRebuildPolicy.reset()
+        clearPostLeaveState()
+        awaitingFreshConnectionAfterLock = false
+        freshConnectionAfterLock = false
         carInUseGuard = true
+        lastCarInUseAt = Date()
         rearm.reset()
         lastRearmSampleAt = nil
     }
 
     /// 0.91：车端确认上锁（0b 或心跳 b14=23）且本连接此前解锁过时，开始等手机走远；走远后提前重建新连接，
     /// 让返回时由车端按原厂同连接逻辑在靠近时解锁，而不是走到车边再等 4–5 秒重连。
+    /// 0.92：不在 0d 行车保护期间清 guard（挂挡落锁不解除保护）；若挂挡落锁，等 .away 清 guard 后再重建。
     private func noteCarLocked(reason: String) {
-        // 0.91 审查：不清 carInUseGuard，避免挂挡自动落锁（0b/b14=23）提前解除 0d 行车保护；rebuild 不依赖该标志。
         guard passiveEnabled, autoRearmEnabled, connectionUnlockedOnce,
               linkUp, connectionRangingStarted, autoRearmEligible,
               knownPeripheralID != nil, !awayRebuildArmed else { return }
         awayRebuildPolicy.reset()
         awayRebuildArmed = true
+        awaitingFreshConnectionAfterLock = true
+        freshConnectionAfterLock = false
+        if !carInUseGuard { notePostLeaveActiveWindow() }
         field.noteProtocol("passiveLockArmed", detail: "reason=\(reason)")
         append("常驻无感：已确认车端上锁，走远后提前重建一次连接")
         refreshRearmStatus()
@@ -1918,6 +1966,7 @@ final class PresenceModel: ObservableObject {
             connectionUnlockedOnce = true
             awayRebuildArmed = false
             awayRebuildPolicy.reset()
+            clearPostLeaveState()
             refreshRearmStatus()
         case 0x23:
             noteCarLocked(reason: "b14")
@@ -1927,8 +1976,10 @@ final class PresenceModel: ObservableObject {
     }
 
     /// 0.91：已锁车状态下等待真正走远（连续 ≤ -86 dBm 满 3 秒），满足后只触发一次提前重连。
+    /// 0.92：行车保护和后台静默期间不触发。
     private func observeAwayRebuild(rssi: Int) {
-        guard awayRebuildArmed, autoRearmEligible, !autoRearmDisconnecting else { return }
+        guard awayRebuildArmed, autoRearmEligible, !autoRearmDisconnecting,
+              !carInUseGuard, !postLeaveQuiet else { return }
         let now = ProcessInfo.processInfo.systemUptime
         guard awayRebuildPolicy.observe(rssi: rssi, at: now) else { return }
         awayRebuildArmed = false
@@ -2105,6 +2156,7 @@ final class PresenceModel: ObservableObject {
         rearmGeneration += 1
         rearm.reset()
         carInUseGuard = false
+        lastCarInUseAt = nil
         lastHeartbeatByte14 = nil
         autoRearmDisconnecting = false
         lastConnRSSIRequestAt = nil
@@ -2381,6 +2433,7 @@ final class PresenceModel: ObservableObject {
             awayRebuildArmed = false
             awayRebuildPolicy.reset()
             connectionUnlockedOnce = false
+            clearPostLeaveState()
             passiveStatus = "已开启，准备扫描"
             append(mode == "auto" ? "常驻无感：已自动开启" : "常驻无感：已开启")
             if didFinishInit { field.noteProtocol("passiveOn", detail: "mode=\(mode)") }
@@ -2435,6 +2488,7 @@ final class PresenceModel: ObservableObject {
         awayRebuildArmed = false
         awayRebuildPolicy.reset()
         connectionUnlockedOnce = false
+        clearPostLeaveState()
         autoRearmEnabled = false
         passiveStatus = "已停止"
         if wasEnabled {
@@ -2479,6 +2533,62 @@ final class PresenceModel: ObservableObject {
             self.passiveLoopTask = nil
             self.passiveLoopToken = nil
         }
+    }
+
+    /// 0.92：进入/退出“锁车离开后的活跃窗口—后台静默”状态。
+    private func clearPostLeaveState() {
+        postLeaveActiveUntil = nil
+        postLeaveQuiet = false
+        awaitingFreshConnectionAfterLock = false
+        freshConnectionAfterLock = false
+    }
+
+    private func notePostLeaveActiveWindow() {
+        postLeaveQuiet = false
+        postLeaveActiveUntil = ProcessInfo.processInfo.systemUptime + Self.postLeaveActiveWindow
+    }
+
+    private func maybeEnterPostLeaveQuiet(nowUptime: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        guard let until = postLeaveActiveUntil, nowUptime >= until, !carInUseGuard,
+              !autoRearmDisconnecting, !connecting else { return }
+        // 0.92：静默前保证当前连接是锁车后新建的；若仍是旧连接，先在远处补一次受控重建，再进入静默。
+        if linkUp, !freshConnectionAfterLock, autoRearmEligible, !autoRearmDisconnecting, !connecting,
+           autoRearmCount < Self.maxAutoRearmsPerRound, knownPeripheralID != nil || targetPeripheral != nil {
+            awayRebuildArmed = false
+            awayRebuildPolicy.reset()
+            append("常驻无感：活跃窗口结束，补一次受控重建后进入后台静默")
+            field.noteProtocol("passiveQuietRebuild", detail: "beforeQuiet")
+            beginAutoRearm(requireFreshSample: false, trigger: "lockAway")
+            return
+        }
+        postLeaveActiveUntil = nil
+        postLeaveQuiet = true
+        awayRebuildArmed = false
+        awayRebuildPolicy.reset()
+        rearm.reset()
+        lastRearmSampleAt = nil
+        lastConnRSSIRequestAt = nil
+        field.noteProtocol("passiveQuiet", detail: "afterLock")
+        append("常驻无感：离开后的活跃窗口结束，进入后台静默，等待系统蓝牙事件")
+        refreshRearmStatus()
+    }
+
+    private func maybeClearDriveGuardIfIdle(now: Date = Date()) {
+        guard carInUseGuard, let last = lastCarInUseAt else { return }
+        guard now.timeIntervalSince(last) >= Self.driveGuardIdle else { return }
+        carInUseGuard = false
+        lastCarInUseAt = nil
+        field.noteProtocol("passiveDriveGuardEnd", detail: "idle")
+        append("常驻无感：行车状态已结束，恢复常规无感检查")
+        refreshRearmStatus()
+    }
+
+    /// 0.92：只有锁车走远等待重建，或活跃窗口内已判走远等待回程时，才由 1 秒循环加速读 RSSI；行车与静默期不加速。
+    private func shouldAccelerateConnectionRSSI(nowUptime: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
+        if carInUseGuard || postLeaveQuiet { return false }
+        if awayRebuildArmed { return true }
+        if let until = postLeaveActiveUntil, nowUptime < until, rearm.away { return true }
+        return false
     }
 
     /// 0.91：清零连续失败预算与退避；回到前台、蓝牙恢复或命中车广播时调用。
@@ -2537,6 +2647,8 @@ final class PresenceModel: ObservableObject {
         guard passiveEnabled else { return }
         if reason == "foreground" {
             let pendingSince = passiveLastAttemptAt
+            // 0.92：回前台退出后台静默，恢复自动检查；失败退避清零并立即尝试。
+            clearPostLeaveState()
             resetPassiveFailureBudget(reason: "foreground", clearAttempt: false)
             if currentKeyReady, passiveTargetSuffix != nil, running, !linkUp, connecting,
                let attemptedAt = pendingSince, Date().timeIntervalSince(attemptedAt) > 8 {
@@ -2596,11 +2708,13 @@ final class PresenceModel: ObservableObject {
                 return
             }
         }
+        maybeEnterPostLeaveQuiet()
+        maybeClearDriveGuardIfIdle(now: now)
         // 0.88：只有车端认证成功且测距广播已启动才算业务就绪；仅链路 connected 不重置失败。
         let businessReady = markPassiveBusinessReadyIfNeeded()
         if businessReady {
-            // 0.90 低功耗：稳定连接时由约 2 秒一次的车端心跳带动 readRSSI；已判走远或已锁车等待重建时用 1 秒采样。
-            if rearm.away || awayRebuildArmed { requestConnectionRSSIIfNeeded() }
+            // 0.92：稳定连接只随约 2 秒心跳读 RSSI；只有短暂活跃窗口内才加速到 1 秒，静默/行车时不加速。
+            if shouldAccelerateConnectionRSSI() { requestConnectionRSSIIfNeeded() }
             if let frame = lastCarFrameAt, now.timeIntervalSince(frame) > 15 {
                 if !passiveStaleNoticeShown {
                     passiveStaleNoticeShown = true
@@ -2637,6 +2751,8 @@ final class PresenceModel: ObservableObject {
                 setPassiveStatus("已连接（等待车端认证）")
             } else if !connectionRangingStarted {
                 setPassiveStatus("已连接（等待测距广播）")
+            } else if postLeaveQuiet {
+                setPassiveStatus("已静默，等待系统蓝牙事件")
             } else if let frame = lastCarFrameAt, now.timeIntervalSince(frame) > 15 {
                 setPassiveStatus("已连接（车端事件超时）")
             } else {
@@ -2847,6 +2963,7 @@ final class PresenceModel: ObservableObject {
             rearmGeneration += 1
             rearm.reset()
             carInUseGuard = false
+            lastCarInUseAt = nil
             lastHeartbeatByte14 = nil
             autoRearmDisconnecting = false
             lastConnRSSIRequestAt = nil
@@ -2858,6 +2975,7 @@ final class PresenceModel: ObservableObject {
             awayRebuildArmed = false
             awayRebuildPolicy.reset()
             connectionUnlockedOnce = false
+            clearPostLeaveState()
             cancelProbe()
             resumeScan = false
             manual = false
@@ -2957,6 +3075,7 @@ final class PresenceModel: ObservableObject {
                     self.linkUp = up
                     self.personalizedSentForConnection = false
                     self.carInUseGuard = false
+                    self.lastCarInUseAt = nil
                     self.lastHeartbeatByte14 = nil
                     self.rearm.reset()
                     self.lastRearmSampleAt = nil
@@ -2972,6 +3091,14 @@ final class PresenceModel: ObservableObject {
                         self.connectionUnlockedOnce = false
                         self.awayRebuildArmed = false
                         self.awayRebuildPolicy.reset()
+                        // 0.92：新连接退出后台静默；若这是锁车走远后的提前重建，保留原活跃窗口以便到期再静默。
+                        self.postLeaveQuiet = false
+                        if self.awaitingFreshConnectionAfterLock {
+                            self.awaitingFreshConnectionAfterLock = false
+                            self.freshConnectionAfterLock = true
+                            // 新连接建立后重新起算 2 分钟活跃窗口：锁车走远重建或挂起连接晚到都不会一回来就立刻静默。
+                            self.notePostLeaveActiveWindow()
+                        }
                         if let identifier = self.iccd?.peripheralIdentifier { self.rememberKnownPeripheral(identifier) }
                         // 0.90 低功耗：链路建立后暂停广播扫描（保留蓝牙状态回调）；靠近/返回用已连接 RSSI 与已知外设挂起连接。
                         self.scanner?.suspendScan()
@@ -3103,6 +3230,7 @@ final class PresenceModel: ObservableObject {
             rearmGeneration += 1
             rearm.reset()
             carInUseGuard = false
+            lastCarInUseAt = nil
             lastHeartbeatByte14 = nil
             autoRearmDisconnecting = false
             lastConnRSSIRequestAt = nil
@@ -3118,6 +3246,7 @@ final class PresenceModel: ObservableObject {
             awayRebuildArmed = false
             awayRebuildPolicy.reset()
             connectionUnlockedOnce = false
+            clearPostLeaveState()
             refreshRearmStatus()
             startMotionReporting()
             startLiveActivity()
@@ -3180,6 +3309,7 @@ final class PresenceModel: ObservableObject {
         append("收到 ICCE 完整帧 msg=\(msgHex) cmd=\(cmdHex) flags=\(String(format: "%02x", flags)) seq=\(String(format: "%02x", seq)) len=\(payload.count) head=\(headHex)")
         guard running, linkUp, !fieldSnap.ended else { return }
         lastCarFrameAt = Date()
+        maybeClearDriveGuardIfIdle()
         // 0.88：任何车端通知（含约 2 秒一次的心跳）都顺带请求一次连接 RSSI；锁屏被挂起时由 BLE 通知唤醒，不依赖 Swift 定时任务。
         requestConnectionRSSIIfNeeded()
         // 0.65：车端 ICCE 版本咨询（02/08）——按官方 CommandCenter.createObtainPhoneICCECmd 回发版本 0100。
