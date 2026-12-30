@@ -168,4 +168,22 @@ check(PassiveHealthLevel.normal.label == "正常" && PassiveHealthLevel.waiting.
       && PassiveHealthLevel.unavailable.label == "不可用" && PassiveHealthLevel.off.label == "未开启",
       "health labels match UI contract")
 
+// 0.94：后台挂起期间失败后重挂挂起连接的限流窗口。
+var rearmBudget = BackgroundRearmBudget(window: 60, limit: 4)
+check(rearmBudget.allow(at: 100), "0.94: first background rearm allowed")
+check(rearmBudget.allow(at: 101) && rearmBudget.allow(at: 102) && rearmBudget.allow(at: 103),
+      "0.94: background rearm allowed up to limit")
+check(rearmBudget.count == 4, "0.94: background rearm counts allowed attempts")
+check(!rearmBudget.allow(at: 104), "0.94: background rearm rate limited after limit in window")
+check(!rearmBudget.allow(at: 159.9), "0.94: background rearm still limited before window ends")
+check(rearmBudget.allow(at: 160.1), "0.94: background rearm allowed after window resets")
+check(rearmBudget.count == 1, "0.94: background rearm count resets with new window")
+rearmBudget.reset()
+check(rearmBudget.count == 0 && rearmBudget.allow(at: 161),
+      "0.94: background rearm budget resets on foreground/ready")
+var backwardsBudget = BackgroundRearmBudget(window: 60, limit: 1)
+check(backwardsBudget.allow(at: 200) && !backwardsBudget.allow(at: 200.5),
+      "0.94: single attempt limit holds within window")
+check(backwardsBudget.allow(at: 199), "0.94: clock going backwards starts a fresh window")
+
 print("PassiveChecks OK: \(checks) checks")

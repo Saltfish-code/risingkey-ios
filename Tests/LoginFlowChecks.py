@@ -929,8 +929,8 @@ class LoginFlowChecks(unittest.TestCase):
         passive_checks = (base / "Tests/PassiveChecks.swift").read_text()
         self.assertIn("third failure still retries after 30s", passive_checks)
         project = (base / "project.yml").read_text()
-        self.assertIn('CFBundleShortVersionString: "0.93"', project)
-        self.assertIn('CFBundleVersion: "102"', project)
+        self.assertIn('CFBundleShortVersionString: "0.94"', project)
+        self.assertIn('CFBundleVersion: "103"', project)
         self.assertIn("ios-spike/PassivePolicy.swift Tests/PassiveChecks.swift", project)
         # 0.87: connected-RSSI rearm + known-peripheral pending connect for locked screen + hex personalizedData + raw diag tail fix
         self.assertIn("private var rearm = RearmPolicy(farThreshold: -80, nearThreshold: -70, gapReset: 6.0)", SOURCE)
@@ -1190,6 +1190,35 @@ class LoginFlowChecks(unittest.TestCase):
         self.assertIn("E30: stale vehicle events show abnormal", passive_checks)
         self.assertIn("E27: bluetooth off shows unavailable", passive_checks)
         self.assertIn("stable minute with stale event does not reset failures (E30)", passive_checks)
+        # 0.94: 后台挂起时失败后重挂已知车辆挂起连接 + 内部重建不再清掉真实后台状态
+        self.assertIn("struct BackgroundRearmBudget", passive)
+        self.assertIn("private var backgroundRearmBudget = BackgroundRearmBudget()", SOURCE)
+        self.assertIn("private var backgroundRearmLimitLogged = false", SOURCE)
+        self.assertIn("private var appIsInBackground: Bool {", SOURCE)
+        self.assertIn("inBackground || UIApplication.shared.applicationState == .background", SOURCE)
+        self.assertIn("private func rearmBackgroundPendingConnectIfNeeded(reason: String)", SOURCE)
+        self.assertIn("backgroundRearmBudget.allow(at: now.timeIntervalSinceReferenceDate)", SOURCE)
+        self.assertIn('rearmBackgroundPendingConnectIfNeeded(reason: "background")', SOURCE)
+        self.assertIn("passiveBackgroundRearm", SOURCE)
+        self.assertIn("passiveBackgroundRearmLimit", SOURCE)
+        self.assertIn('if appIsInBackground {\n                rearmBackgroundPendingConnectIfNeeded(reason: "tick")\n                if !fieldSnap.ended { return }\n            }', SOURCE)
+        self.assertIn("backgroundRearmBudget.reset()", SOURCE)
+        rc_start = SOURCE.index("func recordPhase(_ phase: ScenePhase) {")
+        rc_end = SOURCE.index("private static func deviceID()", rc_start)
+        rc_body = SOURCE[rc_start:rc_end]
+        self.assertLess(rc_body.index("field.appBackground()"),
+                        rc_body.index('rearmBackgroundPendingConnectIfNeeded(reason: "background")'))
+        self.assertLess(rc_body.index('rearmBackgroundPendingConnectIfNeeded(reason: "background")'),
+                        rc_body.index("else if phase == .active && inBackground"))
+        toggle_start = SOURCE.index("func toggle() {")
+        toggle_end = SOURCE.index("private func handleIccdFailure", toggle_start)
+        toggle_body = SOURCE[toggle_start:toggle_end]
+        self.assertNotIn("backgroundStart = nil", toggle_body)
+        self.assertNotIn("inBackground = false", toggle_body)
+        self.assertIn("if UIApplication.shared.applicationState == .background {", toggle_body)
+        self.assertIn("if backgroundStart == nil { backgroundStart = ProcessInfo.processInfo.systemUptime }", toggle_body)
+        self.assertIn("0.94: background rearm rate limited after limit in window", passive_checks)
+        self.assertIn("0.94: background rearm allowed after window resets", passive_checks)
         # 0.69: 02/01 ranging response implemented
         self.assertIn("if payload.count >= 4, payload[0] == 0x02, payload[1] == 0x01 {", SOURCE)
         self.assertIn("let r = kind == 0x01 ? IccdCommands.rangingLocationResponse() : IccdCommands.rangingNotSupportResponse()", SOURCE)

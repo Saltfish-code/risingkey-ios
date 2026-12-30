@@ -146,3 +146,35 @@ struct AwayRebuildPolicy {
         return false
     }
 }
+
+/// 0.94：后台挂起期间失败后重挂挂起连接的限流窗口（纯逻辑，离线可测）。
+/// iOS 挂起后 App 内的 0.4 秒循环/退避计时不会继续跑；后台每次失败都由系统回调唤醒时，
+/// 在窗口内允许重开一轮并重新 `connect(peripheralID:)`，次数用完就等下一次蓝牙事件或回前台，避免快速失败打转。
+struct BackgroundRearmBudget {
+    let window: TimeInterval
+    let limit: Int
+    private var windowStart: TimeInterval?
+    private(set) var count = 0
+
+    init(window: TimeInterval = 60, limit: Int = 4) {
+        self.window = window
+        self.limit = limit
+    }
+
+    mutating func reset() {
+        windowStart = nil
+        count = 0
+    }
+
+    /// 允许时记一次并返回 true；窗口内达到上限返回 false。
+    mutating func allow(at now: TimeInterval) -> Bool {
+        if let start = windowStart, now >= start, now - start < window {
+            guard count < limit else { return false }
+        } else {
+            windowStart = now
+            count = 0
+        }
+        count += 1
+        return true
+    }
+}

@@ -619,6 +619,12 @@ final class PresenceModel: ObservableObject {
     private var freshConnectionAfterLock = false
     /// 0.92：最近一次收到 0d 的时间；0d 停发超过 60 秒视为行车结束，解除 20 秒走远保护。
     private var lastCarInUseAt: Date?
+    /// 0.94：后台挂起期间失败后重挂挂起连接的限流预算（只在本机内存，不写日志/摘要）。
+    private var backgroundRearmBudget = BackgroundRearmBudget()
+    private var backgroundRearmLimitLogged = false
+    private var appIsInBackground: Bool {
+        inBackground || UIApplication.shared.applicationState == .background
+    }
     private var autoRearmEligible: Bool {
         running && autoRearmEnabled && linkUp && fieldSnap.localResponseSent && !fieldSnap.authFailed && !connecting
             && connectionRangingStarted && !rkeBusy && !rkeActionUsed
@@ -909,6 +915,8 @@ final class PresenceModel: ObservableObject {
             field.appBackground()
             append("进入后台")
             archive()
+            // 0.94：进入后台时若本轮已结束（退避中）或没有挂起连接，立即补一轮挂起连接，避免挂起后无蓝牙事件可等。
+            if passiveEnabled { rearmBackgroundPendingConnectIfNeeded(reason: "background") }
         } else if phase == .active && inBackground {
             inBackground = false
             scanner?.checkScan()
@@ -2464,6 +2472,8 @@ final class PresenceModel: ObservableObject {
             passiveEnabled = true
             UserDefaults.standard.set(true, forKey: Self.passiveEnabledKey)
             passiveFailures = 0
+            backgroundRearmBudget.reset()
+            backgroundRearmLimitLogged = false
             passiveBackoffNoticeShown = false
             passiveLastAttemptAt = nil
             passiveConnectedAt = nil
@@ -2644,6 +2654,8 @@ final class PresenceModel: ObservableObject {
         guard passiveEnabled else { return }
         let had = passiveFailures > 0 || passiveStartRetryAt != nil || passiveBackoffNoticeShown
         passiveFailures = 0
+        backgroundRearmBudget.reset()
+        backgroundRearmLimitLogged = false
         passiveBackoffNoticeShown = false
         passiveStartRetryAt = nil
         if clearAttempt { passiveLastAttemptAt = nil }
@@ -2687,6 +2699,41 @@ final class PresenceModel: ObservableObject {
             guard let self, self.passiveEnabled, self.passiveResumeToken == token else { return }
             self.passiveTick()
         }
+    }
+
+    /// 0.94：后台被 iOS 挂起时 0.4 秒循环与退避计时不会继续跑；连接失败后若不再挂起一个
+    /// `connect(peripheralID:)`，用户回到车旁时也没有蓝牙事件唤醒。这里重开一轮并立即重新挂起连接，
+    /// 等待车辆出现交给 CoreBluetooth 完成，不占 CPU；60 秒内限 4 次，避免连续快速失败时在后台打转。
+    private func rearmBackgroundPendingConnectIfNeeded(reason: String) {
+        guard passiveEnabled, appIsInBackground, currentKeyReady, knownPeripheralID != nil,
+              !linkUp, !connecting, !autoRearmDisconnecting, !conflict,
+              !bluetoothWasUnavailable else { return }
+        let now = Date()
+        guard backgroundRearmBudget.allow(at: now.timeIntervalSinceReferenceDate) else {
+            if !backgroundRearmLimitLogged {
+                backgroundRearmLimitLogged = true
+                append("常驻无感：后台重挂连接已达窗口上限，等待蓝牙事件或回前台")
+                if didFinishInit {
+                    field.noteProtocol("passiveBackgroundRearmLimit", detail: "limit=\(backgroundRearmBudget.limit)")
+                }
+            }
+            return
+        }
+        backgroundRearmLimitLogged = false
+        if running {
+            restartPassiveRound()
+        } else {
+            startPassiveRuntimeIfNeeded(reason: reason)
+        }
+        guard running, !linkUp, !connecting, !fieldSnap.ended else { return }
+        // 绕过退避：真正的等待由 CoreBluetooth 的挂起连接完成；失败计数保留给回前台后的健康与退避使用。
+        passiveLastAttemptAt = nil
+        passiveStartRetryAt = nil
+        append("常驻无感：后台重新挂起连接（\(reason)）")
+        if didFinishInit {
+            field.noteProtocol("passiveBackgroundRearm", detail: "reason=\(reason) n=\(backgroundRearmBudget.count)")
+        }
+        passiveTick()
     }
 
     /// 0.88（E20/E22）：常驻健康检查。循环任务丢失/取消就重建；不重复启动定时器。
@@ -2790,6 +2837,11 @@ final class PresenceModel: ObservableObject {
             passiveConnectedAt = nil
         }
         if fieldSnap.ended {
+            // 0.94：后台挂起时不能靠 0.4 秒循环等退避到期；先直接重挂已知车辆的挂起连接。
+            if appIsInBackground {
+                rearmBackgroundPendingConnectIfNeeded(reason: "tick")
+                if !fieldSnap.ended { return }
+            }
             let since = passiveLastAttemptAt.map { now.timeIntervalSince($0) }
             if PassivePolicy.canRestartRound(passiveEnabled: passiveEnabled, running: running, ended: fieldSnap.ended,
                                              keyReady: currentKeyReady, failures: passiveFailures,
@@ -3097,12 +3149,16 @@ final class PresenceModel: ObservableObject {
             lastTrack = .distantPast
             hasSnapshot = false
             started = Date()
-            backgroundStart = nil
+            // 0.94：常驻内部重建轮在后台也会走这里；不能用 false/nil 冲掉真实后台状态，
+            // 否则后台失败后重挂挂起连接的判断和“后台空窗”记录都会失真。
+            if UIApplication.shared.applicationState == .background {
+                if !inBackground { inBackground = true }
+                if backgroundStart == nil { backgroundStart = ProcessInfo.processInfo.systemUptime }
+            }
             backgroundTotal = 0
             backgroundSeconds = 0
             suffix = value
             hits = 0
-            inBackground = false
             lastSeen = .distantPast
             lastCandidateLog = .distantPast
             lastRawRssiAt = .distantPast
