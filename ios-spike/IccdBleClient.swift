@@ -134,7 +134,7 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         p.delegate = self
         onLog("正在连接，等待服务和通知订阅")
         onProgress?("连接请求已发出", "等待连接回调")
-        timeout?.invalidate()
+        self.timeout?.invalidate()
         if let timeout {
             self.timeout = Timer.scheduledTimer(withTimeInterval: timeout, repeats: false) { [weak self] _ in
                 self?.fail("连接或订阅超时", phase: "超时")
