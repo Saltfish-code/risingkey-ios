@@ -1776,6 +1776,7 @@ do {
 
 // 0.88：常驻已知车辆挂起连接允许广播不新鲜；被拒绝不计连接请求，实际受理才消耗一次逻辑尝试。
 do {
+    let fs = MemoryFieldFileSystem()
     let store = FieldReportStore(directory: "/offline/e18p", fs: fs)
     var clock: Int64 = 0
     let normal = FieldSession(info: info, store: store, nowMs: { clock }, wallNow: { Date(timeIntervalSince1970: 1_800_000_000) })
@@ -1796,6 +1797,7 @@ do {
 
 // 0.88（E21/E23）：蓝牙开关切换、长时间后台空窗、连续多轮失败的正式状态机回归（FieldSession + PassivePolicy）。
 do {
+    let fs = MemoryFieldFileSystem()
     let store = FieldReportStore(directory: "/offline/e18p2", fs: fs)
     var clock: Int64 = 0
     func makeSession() -> FieldSession {
