@@ -63,7 +63,7 @@ targets:
           cat ios-spike/PairingCode.swift Tests/PairingChecks.swift | xcrun --sdk macosx swift -
           xcrun --sdk macosx swiftc -parse-as-library ios-spike/Car/CarJSON.swift ios-spike/Car/CarModels.swift ios-spike/Car/CarCommand.swift ios-spike/Car/CommandRunPolicy.swift Tests/CarCommandChecks.swift -o "$TEMP_DIR/CarCommandChecks"
           "$TEMP_DIR/CarCommandChecks"
-          xcrun --sdk macosx swiftc -parse-as-library ios-spike/Car/CarJSON.swift ios-spike/Car/CarModels.swift ios-spike/Car/CarCommand.swift ios-spike/Car/CloudCommandTable.swift ios-spike/Car/CommandRunPolicy.swift ios-spike/Car/CommandResultParsing.swift ios-spike/Car/CarSnapshotMapper.swift ios-spike/Car/TravelScene.swift ios-spike/Car/ProbeHarness.swift Tests/CarCloudChecks.swift -o "$TEMP_DIR/CarCloudChecks"
+          xcrun --sdk macosx swiftc -parse-as-library ios-spike/Car/CarJSON.swift ios-spike/Car/CarModels.swift ios-spike/Car/CarCommand.swift ios-spike/Car/CloudCommandTable.swift ios-spike/Car/CloudCommandRequest.swift ios-spike/Car/CommandRunPolicy.swift ios-spike/Car/CommandResultParsing.swift ios-spike/Car/CarSnapshotMapper.swift ios-spike/Car/TravelScene.swift ios-spike/Car/ProbeHarness.swift Tests/CarCloudChecks.swift -o "$TEMP_DIR/CarCloudChecks"
           "$TEMP_DIR/CarCloudChecks"
         basedOnDependencyAnalysis: false
     dependencies:
