@@ -51,9 +51,11 @@ struct RearmPolicy {
         if let previous {
             let gap = now - previous
             if gap < 0 || gap > gapReset {
+                // 0.98（E57）：样本空窗后方向未知并清掉过期样本，不能把空窗当成仍在“走远”。
                 window = []
                 farSince = nil
                 nearSince = nil
+                away = false
             }
         }
         previous = now
@@ -71,7 +73,8 @@ struct RearmPolicy {
                     nearSince = nil
                     return .away
                 }
-            } else if median > Double(farThreshold + farResetDelta) {
+            } else {
+                // 0.98（E61 S25）：中间带只作为候选，不累计持续走远时间；连续弱证据重新计时。
                 farSince = nil
             }
             return nil
