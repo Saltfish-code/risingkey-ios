@@ -9,10 +9,12 @@ struct CarAPIEnvelope: Equatable {
 
     init?(body: String) {
         guard let json = CarJSON.parse(body), let object = json.objectValue else { return nil }
-        code = object["code"]?.intValue
-        message = object["message"]?.stringValue ?? object["errMessage"]?.stringValue ?? object["msg"]?.stringValue
-        data = object["data"] ?? .null
-        raw = body
+        self.code = object["code"]?.intValue.map { Int($0) }
+        let messageText: String? = object["message"]?.stringValue ?? object["errMessage"]?.stringValue ?? object["msg"]?.stringValue
+        self.message = messageText
+        let dataValue: CarJSON = object["data"] ?? .null
+        self.data = dataValue
+        self.raw = body
     }
 
     var isSuccess: Bool { code == 200 }

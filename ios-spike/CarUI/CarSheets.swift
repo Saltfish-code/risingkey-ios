@@ -296,83 +296,114 @@ struct DigitalKeySheet: View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
                 CarSheetHeader(title: "数字钥匙", subtitle: statusSubtitle) { dismiss() }
-
-                HStack(spacing: 12) {
-                    Image(systemName: key.canSendRKE ? "key.fill" : "key")
-                        .font(.system(size: 20, weight: .bold))
-                        .foregroundStyle(key.canSendRKE ? p.accent : p.text3)
-                        .frame(width: 48, height: 48)
-                        .background(Circle().fill(key.canSendRKE ? p.accentSoft : p.surface2))
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(bleTitle).font(.system(size: 15, weight: .bold)).foregroundStyle(p.text)
-                        Text(healthText).font(.system(size: 12, weight: .medium)).foregroundStyle(key.healthIsWarning ? p.amber : p.text2)
-                    }
-                    Spacer()
-                    CarPill(text: key.keyStatus == .active ? "钥匙有效" : keyStatusText,
-                            color: key.keyStatus == .active ? p.mint : p.amber,
-                            background: (key.keyStatus == .active ? p.mintSoft : p.amberSoft))
-                }
-                .carCard(padding: 14, radius: 20)
-
-                VStack(spacing: 0) {
-                    Toggle(isOn: Binding(get: { key.passiveArmed }, set: { value in
-                        Task { @MainActor in try? await store.keyBridge.setPassiveArmed(value) }
-                    })) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("无感解锁").font(.system(size: 14, weight: .semibold)).foregroundStyle(p.text)
-                            Text("靠近车辆自动解锁，离开后由车端决定落锁")
-                                .font(.system(size: 11)).foregroundStyle(p.text3)
-                        }
-                    }
-                    .tint(p.mint)
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 56)
-
-                    Divider().overlay(p.hairline)
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("感应距离").font(.system(size: 14, weight: .semibold)).foregroundStyle(p.text)
-                        HStack(spacing: 6) {
-                            ForEach(KeySensitivity.allCases, id: \.self) { level in
-                                Button {
-                                    Task { @MainActor in try? await store.keyBridge.setSensitivity(level) }
-                                } label: {
-                                    Text(level.label)
-                                        .font(.system(size: 12, weight: .semibold))
-                                        .foregroundStyle(key.sensitivity == level ? p.accentInk : p.text2)
-                                        .frame(maxWidth: .infinity, minHeight: 36)
-                                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                            .fill(key.sensitivity == level ? p.accent : p.surface2))
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("感应距离" + level.label)
-                            }
-                        }
-                        Text("5 档对应原厂标定资料；默认第 3 档「默认」。")
-                            .font(.system(size: 11)).foregroundStyle(p.text3)
-                    }
-                    .padding(12)
-                }
-                .carCard(padding: 4, radius: 20)
-
-                VStack(spacing: 0) {
-                    keyRow("设备", key.deviceName ?? store.snapshot.key?.deviceName ?? "未命名")
-                    Divider().overlay(p.hairline)
-                    keyRow("通道", key.connected ? "蓝牙已连接" : "未连接")
-                    Divider().overlay(p.hairline)
-                    keyRow("最近认证", timeText(key.lastAuthAt ?? store.snapshot.key?.lastAuthAt))
-                    Divider().overlay(p.hairline)
-                    keyRow("有效期", key.validUntil ?? store.snapshot.key?.validUntil ?? "未知")
-                    Divider().overlay(p.hairline)
-                    keyRow("钥匙编号", key.keyIdMasked ?? store.snapshot.key?.keyIdMasked ?? "未知")
-                }
-                .carCard(padding: 4, radius: 20)
-
-                Text("无感解锁、RKE 与感应距离由现有无感引擎负责；此页目前通过 `VehicleKeyBridge` 适配器读取状态。未接入真实引擎时显示的是预览替身数据。")
-                    .font(.system(size: 11)).foregroundStyle(p.text3)
+                headerCard
+                healthCard
+                infoCard
+                Text("无感解锁、RKE 与感应距离由现有无感引擎负责；此页目前通过 VehicleKeyBridge 适配器读取状态。未接入真实引擎时显示的是预览替身数据。")
+                    .font(.system(size: 11))
+                    .foregroundStyle(p.text3)
             }
             .padding(18)
         }
+    }
+
+    private var headerCard: some View {
+        HStack(spacing: 12) {
+            Image(systemName: key.canSendRKE ? "key.fill" : "key")
+                .font(.system(size: 20, weight: .bold))
+                .foregroundStyle(key.canSendRKE ? p.accent : p.text3)
+                .frame(width: 48, height: 48)
+                .background(Circle().fill(key.canSendRKE ? p.accentSoft : p.surface2))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(bleTitle).font(.system(size: 15, weight: .bold)).foregroundStyle(p.text)
+                Text(healthText).font(.system(size: 12, weight: .medium)).foregroundStyle(key.healthIsWarning ? p.amber : p.text2)
+            }
+            Spacer()
+            CarPill(text: pillText, color: pillColor, background: pillBackground)
+        }
+        .carCard(padding: 14, radius: 20)
+    }
+
+    private var pillText: String {
+        key.keyStatus == .active ? "钥匙有效" : keyStatusText
+    }
+
+    private var pillColor: Color {
+        key.keyStatus == .active ? p.mint : p.amber
+    }
+
+    private var pillBackground: Color {
+        key.keyStatus == .active ? p.mintSoft : p.amberSoft
+    }
+
+    private var passiveBinding: Binding<Bool> {
+        Binding(get: { self.key.passiveArmed }, set: { value in
+            Task { @MainActor in try? await self.store.keyBridge.setPassiveArmed(value) }
+        })
+    }
+
+    private var healthCard: some View {
+        VStack(spacing: 0) {
+            Toggle(isOn: passiveBinding) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("无感解锁").font(.system(size: 14, weight: .semibold)).foregroundStyle(p.text)
+                    Text("靠近车辆自动解锁，离开后由车端决定落锁")
+                        .font(.system(size: 11)).foregroundStyle(p.text3)
+                }
+            }
+            .tint(p.mint)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 56)
+
+            Divider().overlay(p.hairline)
+            sensitivitySection
+        }
+        .carCard(padding: 4, radius: 20)
+    }
+
+    private var sensitivitySection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("感应距离").font(.system(size: 14, weight: .semibold)).foregroundStyle(p.text)
+            HStack(spacing: 6) {
+                ForEach(KeySensitivity.allCases, id: \.self) { level in
+                    sensitivityButton(level)
+                }
+            }
+            Text("5 档对应原厂标定资料；默认第 3 档「默认」。")
+                .font(.system(size: 11)).foregroundStyle(p.text3)
+        }
+        .padding(12)
+    }
+
+    private func sensitivityButton(_ level: KeySensitivity) -> some View {
+        let selected = key.sensitivity == level
+        return Button {
+            Task { @MainActor in try? await store.keyBridge.setSensitivity(level) }
+        } label: {
+            Text(level.label)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(selected ? p.accentInk : p.text2)
+                .frame(maxWidth: .infinity, minHeight: 36)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(selected ? p.accent : p.surface2))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("感应距离" + level.label)
+    }
+
+    private var infoCard: some View {
+        VStack(spacing: 0) {
+            keyRow("设备", key.deviceName ?? store.snapshot.key?.deviceName ?? "未命名")
+            Divider().overlay(p.hairline)
+            keyRow("通道", key.connected ? "蓝牙已连接" : "未连接")
+            Divider().overlay(p.hairline)
+            keyRow("最近认证", timeText(key.lastAuthAt ?? store.snapshot.key?.lastAuthAt))
+            Divider().overlay(p.hairline)
+            keyRow("有效期", key.validUntil ?? store.snapshot.key?.validUntil ?? "未知")
+            Divider().overlay(p.hairline)
+            keyRow("钥匙编号", key.keyIdMasked ?? store.snapshot.key?.keyIdMasked ?? "未知")
+        }
+        .carCard(padding: 4, radius: 20)
     }
 
     private var statusSubtitle: String {
