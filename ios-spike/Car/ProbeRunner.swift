@@ -67,7 +67,7 @@ final class ProbeRunner: ObservableObject {
 
         var record = ProbeRecord(id: UUID(), at: Date(), title: plan.title,
                                  contractType: plan.command.contractType, commandType: probe.type,
-                                 candidateIndex: candidateIndex, application: probe.candidate.application,
+                                 candidateIndex: candidateIndex, application: .object(probe.candidate.application),
                                  httpStatus: nil, businessCode: nil, businessMessage: nil,
                                  resultSummary: nil, stateBefore: snapshotBefore, stateAfter: nil,
                                  verdict: .pending, note: probe.candidate.note)

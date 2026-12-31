@@ -298,7 +298,7 @@ struct CarCloudChecks {
 
         let probeProfiles = MemoryProfiles()
         var record = ProbeRecord(id: UUID(), at: Date(), title: "寻车 3 秒", contractType: "seek.start", commandType: "seek",
-                                 candidateIndex: 1, application: ["start": .int(1)], httpStatus: 200, businessCode: nil,
+                                 candidateIndex: 1, application: .object(["start": .int(1)]), httpStatus: 200, businessCode: nil,
                                  businessMessage: nil, resultSummary: "controlResult.state=0", stateBefore: "lock=locked",
                                  stateAfter: nil, verdict: .noEffect, note: "")
         check(ProbeEvaluation.confirm(record: record, store: probeProfiles) == nil, "only confirmed verdict persists")

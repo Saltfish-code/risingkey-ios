@@ -36,7 +36,7 @@ struct ProbeRecord: Codable, Equatable, Identifiable {
     var verdict: ProbeVerdict
     var note: String
 
-    var applicationText: String { CarJSON.object(application).encodedString() ?? "" }
+    var applicationText: String { application.encodedString() ?? "" }
 }
 
 protocol ProbeLogStoring: AnyObject {

@@ -184,7 +184,7 @@ enum TravelSceneEditor {
 
     static func setPeriods(_ raw: CarJSON, periods: [TravelScenePeriod]) -> CarJSON? {
         guard var object = raw.objectValue, periods.count <= maxPeriods else { return nil }
-        object["periodList"] = .array(periods.map(periodJSON))
+        object["periodList"] = .array(periods.map { periodJSON($0) })
         return .object(object)
     }
 
