@@ -1,6 +1,6 @@
 # RisingKey iOS · 0.97（Build 106）
 
-> 2026-12-31 交接：0.98 无感改动只在本地分支 `release-094`（最新代码提交 `3d96f72`），未推送、未构建，`project.yml` 仍是 0.97 (106)。当前总结、无感后续和车控/前端新会话入口见 [docs/24-当前总结与车控新会话交接.md](docs/24-当前总结与车控新会话交接.md)；参考 APK 见 [reverse/APK-SOURCES.md](reverse/APK-SOURCES.md)。
+> 2026-12-31 交接：0.98 无感改动只在本地分支 `release-094`（最新代码提交 `a4d445a`），未推送、未构建，`project.yml` 仍是 0.97 (106)。当前总结、无感后续和车控/前端新会话入口见 [docs/24-当前总结与车控新会话交接.md](docs/24-当前总结与车控新会话交接.md)；参考 APK 见 [reverse/APK-SOURCES.md](reverse/APK-SOURCES.md)。
 
 ## 当前状态
 
