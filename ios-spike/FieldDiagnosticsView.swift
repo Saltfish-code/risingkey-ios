@@ -9,6 +9,7 @@ struct FieldDiagnosticsView: View {
     @State private var confirmClear = false
     @State private var clearRejected = false
     @State private var rawCopied = false
+    @State private var parkingCopied = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -100,6 +101,31 @@ struct FieldDiagnosticsView: View {
                     Button("码已失效") { model.notePairingDetail(kind: "outcome", token: "expired") }
                     Button("结果未知") { model.notePairingDetail(kind: "outcome", token: "unknown") }
                 }
+            }
+            .padding(.vertical, 4)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("停车周期统计（最近3个周期，仅相对时间与固定枚举）").font(.subheadline)
+                Text(model.parkingCyclesText)
+                    .font(.caption2.monospaced())
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button {
+                    UIPasteboard.general.string = model.parkingCyclesText
+                    parkingCopied = true
+                } label: {
+                    Label(parkingCopied ? "已复制停车周期统计" : "一键复制停车周期统计", systemImage: "doc.on.doc")
+                }
+                Text("到门现场结果（只能事后人工选择，不能用蓝牙连接/断开代替锁态）：").font(.caption2).foregroundStyle(.secondary)
+                HStack {
+                    Button("到门已开") { model.noteParkingArrivalOutcome("opened") }
+                    Button("稍等") { model.noteParkingArrivalOutcome("waited") }
+                    Button("需人工") { model.noteParkingArrivalOutcome("needsManual") }
+                }
+                HStack {
+                    Button("门把手已开") { model.noteParkingDoorAction("opened") }
+                    Button("未开门把手") { model.noteParkingDoorAction("notOpened") }
+                }
+                .font(.caption)
             }
             .padding(.vertical, 4)
             VStack(alignment: .leading, spacing: 6) {

@@ -125,4 +125,33 @@ for i in 0...52 {
 check(guardedEvents == [.away], "guarded far emits exactly one away")
 check(guardedAwayAt != nil && guardedAwayAt! >= 21.0 && guardedAwayAt! <= 22.0, "guarded farHold delays away until 20s sustained far")
 
+// 9. 0.98（E57）：样本空窗（> gapReset）后方向未知并清除过期样本；单个/连续强样本在重新形成走远证据前不得合成 approach。
+p = RearmPolicy()
+for i in 0...16 {
+    _ = p.observe(rssi: -85, at: Double(i) * 0.5)
+}
+check(p.away, "E57: away before gap")
+let gapEvent = p.observe(rssi: -60, at: 30.0)
+check(gapEvent == nil && !p.away, "E57: sample gap resets away to unknown")
+var gapEvents: [RearmPolicy.Event] = []
+for i in 1...8 {
+    if let e = p.observe(rssi: -60, at: 30.0 + Double(i) * 0.5) { gapEvents.append(e) }
+}
+check(gapEvents.isEmpty, "E57: strong samples after gap cannot synthesize approach")
+
+// 10. 0.98（E61）：S22 挂起空窗后强样本不合成“离开再返回”；S25 中间带不累计走远，短时掉到 -78 后回 -82 不触发。
+p = RearmPolicy()
+var s22Events: [RearmPolicy.Event] = []
+for (t, r) in [(0.0, -60.0), (16.0, -60.0), (18.0, -60.0), (20.0, -60.0), (22.0, -60.0)] {
+    if let e = p.observe(rssi: Int(r), at: t) { s22Events.append(e) }
+}
+check(s22Events.isEmpty && !p.away, "E61 S22: suspend gap strong samples do not synthesize away/approach")
+p = RearmPolicy()
+var s25Events: [RearmPolicy.Event] = []
+let s25: [Int] = [-82, -82, -82, -78, -78, -78, -78, -82, -82]
+for (i, r) in s25.enumerated() {
+    if let e = p.observe(rssi: r, at: Double(i)) { s25Events.append(e) }
+}
+check(s25Events.isEmpty && !p.away, "E61 S25: middle-band samples do not accumulate sustained away")
+
 print("RearmChecks OK: \(checks) checks")
