@@ -115,10 +115,9 @@ final class CarStore: ObservableObject {
     }
 
     func refreshAll() async {
-        async let snapshotTask: Void = refreshSnapshot(showSpinner: true)
-        async let scenesTask: Void = refreshScenes()
-        async let tripsTask: Void = refreshTrips()
-        _ = await (snapshotTask, scenesTask, tripsTask)
+        await refreshSnapshot(showSpinner: true)
+        await refreshScenes()
+        await refreshTrips()
     }
 
     func refreshTrips() async {
