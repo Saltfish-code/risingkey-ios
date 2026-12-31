@@ -1,0 +1,222 @@
+import Foundation
+
+/// 界面侧的整车快照。字段与 `API-CONTRACT.md` 第 2 节对齐；nil 表示未知，界面显示「--」，
+/// 不从缺失字段推断车锁或行驶状态。
+struct CarSnapshot: Codable, Equatable {
+    struct Vehicle: Codable, Equatable {
+        var model: String?
+        var vinTail: String?
+        var online: Bool?
+        var lastSyncAt: Date?
+        var source: String?
+    }
+
+    struct Battery: Codable, Equatable {
+        var soc: Double?
+        var rangeKm: Double?
+        var charging: Bool?
+        var chargeLimitPct: Double?
+        var remainMin: Int?
+        var sohPct: Double?
+    }
+
+    struct Windows: Codable, Equatable {
+        var fl: Int?
+        var fr: Int?
+        var rl: Int?
+        var rr: Int?
+
+        subscript(side: CarWindow) -> Int? {
+            get {
+                switch side {
+                case .frontLeft: return fl
+                case .frontRight: return fr
+                case .rearLeft: return rl
+                case .rearRight: return rr
+                }
+            }
+            set {
+                switch side {
+                case .frontLeft: fl = newValue
+                case .frontRight: fr = newValue
+                case .rearLeft: rl = newValue
+                case .rearRight: rr = newValue
+                }
+            }
+        }
+    }
+
+    struct Security: Codable, Equatable {
+        var locked: Bool?
+        var trunkOpen: Bool?
+        var windows: Windows?
+
+        /// 任一车窗未关到 0 就返回 true；全为未知或全关返回 false。
+        var anyWindowOpen: Bool {
+            guard let windows else { return false }
+            return [windows.fl, windows.fr, windows.rl, windows.rr].contains { value in
+                guard let value else { return false }
+                return value > 0
+            }
+        }
+    }
+
+    struct Climate: Codable, Equatable {
+        var power: Bool?
+        var targetC: Double?
+        var cabinC: Double?
+        var outsideC: Double?
+        var frontDefrost: Bool?
+        var rearDefrost: Bool?
+        var driverHeat: Int?
+        var passengerHeat: Int?
+        var driverVent: Int?
+        var passengerVent: Int?
+        var wheelHeat: Bool?
+    }
+
+    struct TireReading: Codable, Equatable {
+        var bar: Double?
+        var tempC: Double?
+    }
+
+    struct Tires: Codable, Equatable {
+        var fl: TireReading?
+        var fr: TireReading?
+        var rl: TireReading?
+        var rr: TireReading?
+
+        subscript(corner: CarCorner) -> TireReading? {
+            get {
+                switch corner {
+                case .frontLeft: return fl
+                case .frontRight: return fr
+                case .rearLeft: return rl
+                case .rearRight: return rr
+                }
+            }
+            set {
+                switch corner {
+                case .frontLeft: fl = newValue
+                case .frontRight: fr = newValue
+                case .rearLeft: rl = newValue
+                case .rearRight: rr = newValue
+                }
+            }
+        }
+    }
+
+    struct Telemetry: Codable, Equatable {
+        var odometerKm: Double?
+        var consumptionKwhPer100Km: Double?
+        var voltage12v: Double?
+    }
+
+    struct Location: Codable, Equatable {
+        var lat: Double?
+        var lng: Double?
+        var title: String?
+        var subtitle: String?
+        var parkedLabel: String?
+        var parkedSince: Date?
+    }
+
+    struct Key: Codable, Equatable {
+        var status: CarKeyStatus = .unknown
+        var deviceName: String?
+        var bleConnected: Bool?
+        var passiveArmed: Bool?
+        var sensitivity: Int?
+        var lastAuthAt: Date?
+        var validUntil: String?
+        var keyIdMasked: String?
+    }
+
+    var vehicle: Vehicle = Vehicle()
+    var battery: Battery?
+    var security: Security?
+    var climate: Climate?
+    var tires: Tires?
+    var telemetry: Telemetry?
+    var location: Location?
+    var key: Key?
+
+    /// 只判断车况是否在线，不从历史快照推断当前锁态。
+    var online: Bool? { vehicle.online }
+
+    /// 低电阈值 15%，与原型一致。
+    var lowBattery: Bool {
+        guard let soc = battery?.soc else { return false }
+        return soc <= 15
+    }
+
+    var charging: Bool { battery?.charging == true }
+}
+
+enum CarKeyStatus: String, Codable {
+    case active
+    case notActivated = "not_activated"
+    case expired
+    case unknown
+}
+
+/// 车窗位置：0 关闭、1 通风、2 完全打开。未知为 nil。
+enum CarWindowValue: Int {
+    case closed = 0
+    case vented = 1
+    case open = 2
+}
+
+/// 感应距离 5 档，与 `PresenceModel.sensitivityLevel` 的 1…5 一致。
+enum KeySensitivity: Int, Codable, CaseIterable {
+    case nearest = 1
+    case nearer = 2
+    case normal = 3
+    case farther = 4
+    case farthest = 5
+
+    static let labels = ["最近", "较近", "默认", "较远", "最远"]
+
+    var label: String {
+        guard KeySensitivity.labels.indices.contains(rawValue - 1) else { return "默认" }
+        return KeySensitivity.labels[rawValue - 1]
+    }
+
+    init(clamping level: Int) {
+        self = KeySensitivity(rawValue: min(5, max(1, level))) ?? .normal
+    }
+}
+
+/// 轮胎位置。
+enum CarCorner: String, CaseIterable {
+    case frontLeft = "fl"
+    case frontRight = "fr"
+    case rearLeft = "rl"
+    case rearRight = "rr"
+
+    var label: String {
+        switch self {
+        case .frontLeft: return "左前"
+        case .frontRight: return "右前"
+        case .rearLeft: return "左后"
+        case .rearRight: return "右后"
+        }
+    }
+}
+
+/// 四门车窗位置。
+enum CarWindow: String, CaseIterable, Codable {
+    case frontLeft = "fl"
+    case frontRight = "fr"
+    case rearLeft = "rl"
+    case rearRight = "rr"
+
+    var label: String {
+        switch self {
+        case .frontLeft: return "左前窗"
+        case .frontRight: return "右前窗"
+        case .rearLeft: return "左后窗"
+        case .rearRight: return "右后窗"
+        }
+    }
+}

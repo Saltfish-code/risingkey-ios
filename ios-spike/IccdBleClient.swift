@@ -39,9 +39,19 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     var onConnectionRSSI: ((Int) -> Void)?
     /// 0.95（E34）：系统状态恢复回调（只回传外设 UUID 列表供上层做已知车辆匹配，不写日志）。
     var onRestoreState: (([UUID]) -> Void)?
+    /// 0.97 后续（E50）：连接阶段变化回调，区分本地排队与真正提交到 CoreBluetooth。
+    var onConnectStage: ((ConnectionAttemptStage) -> Void)?
+    private(set) var connectStage: ConnectionAttemptStage = .idle
+    private var activeAttemptGeneration: UInt64?
 
     private func notifySource(_ characteristic: CBCharacteristic) -> String {
         characteristic.uuid == Self.notifyUUID ? "FFE1" : "其他来源"
+    }
+
+    private func setConnectStage(_ stage: ConnectionAttemptStage) {
+        guard connectStage != stage else { return }
+        connectStage = stage
+        onConnectStage?(stage)
     }
 
     private var timeout: Timer?
@@ -65,13 +75,16 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     private var pendingServices = 0
     private var subscribing = false
     // 0.82：无感循环自动重连时，等待系统真正断开旧连接后再发起新连接。
-    private var cancelCompletion: (() -> Void)?
-    private var cancelFallback: Timer?
+    private var cancelCompletion: ((Bool) -> Void)?
+    // 0.98（E66）：恢复、重连、主动取消共用同一按外设管理的取消流程，每个待取消外设独立计时与有界重试。
+    private var cancelTimers: [UUID: Timer] = [:]
     // 0.97（E41/E44）：旧连接取消回调未回来、或 CBCentralManager 尚未 poweredOn 时先排队连接，避免异步时序误伤。
     private var queuedConnect: (peripheralID: UUID, timeout: TimeInterval?)?
     private var queuedConnectFallback: Timer?
-    private var pendingCancelIDs: Set<UUID> = []
+    // 0.98（E55）：按外设串行管理取消标记；超时先核对系统状态，不直接移除标记抢跑新连接。
+    private var cancelGate = PeripheralCancelGate()
     private var cancelPendingID: UUID?
+    private var cancelUnresolvedLogged = false
     // 0.83 (94)：断开前先发 03/01 APP_BLE_DISCONNECT(03)，延迟 0.15 秒再真正断开。
     private var pendingAppDisconnectGeneration = 0
     // 0.87：连接 RSSI 与最近一次连接过的外设标识（仅内存/由上层持久化 UUID，不写日志）。
@@ -134,6 +147,7 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
             // 0.97（E44）：CBCentralManager 初始化是异步的；蓝牙尚未就绪时先排队等待，不误记为连接失败。
             queuedConnect = (peripheralID: peripheralID, timeout: timeout)
             scheduleQueuedConnectFallback()
+            setConnectStage(.waitingBluetooth)
             onLog("等待蓝牙管理器就绪后连接")
             onProgress?("等待系统蓝牙就绪", "等待连接回调")
             return true
@@ -142,13 +156,26 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
             onFailure?("蓝牙状态", nil, nil)
             return false
         }
-        if pendingCancelIDs.contains(peripheralID) {
+        if cancelGate.isPending(peripheralID) {
             // 0.97（E41）：旧连接取消回调还没回来前先排队，避免同一 CBPeripheral 对象上的旧回调误伤新连接。
             queuedConnect = (peripheralID: peripheralID, timeout: timeout)
             scheduleQueuedConnectFallback()
+            setConnectStage(.waitingCancel)
             onLog("等待旧连接取消回调后再连接")
             onProgress?("等待旧连接取消完成", "等待连接回调")
             return true
+        }
+        if cancelGate.isUnresolved(peripheralID) {
+            // 0.98（E66 复查）：取消结果未确认不能当成功；只有系统状态明确 disconnected 才算新的有效证据。
+            if let p = central.retrievePeripherals(withIdentifiers: [peripheralID]).first, p.state == .disconnected {
+                if cancelGate.confirmUnresolvedDisconnected(peripheralID) {
+                    onRawDiag?("CANCEL unresolved cleared by state=disconnected")
+                }
+            } else {
+                onRawDiag?("CONNECT blocked cancelUnresolved")
+                onLog("旧连接取消结果未确认，系统仍未确认断开，暂不发起新连接；等待系统状态恢复")
+                return false
+            }
         }
         // CBPeripheral 必须由发起连接的 central 获取。
         guard let p = central.retrievePeripherals(withIdentifiers: [peripheralID]).first else {
@@ -156,7 +183,8 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
             return false
         }
         pendingAppDisconnectGeneration += 1
-        linkAttempt.beginConnect()
+        activeAttemptGeneration = linkAttempt.beginConnect()
+        setConnectStage(.waitingSystem)
         peripheral = p
         lastPeripheralID = peripheralID
         connecting = true
@@ -186,17 +214,21 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
 
     private func forceFlushQueuedConnect() {
         guard let queued = queuedConnect else { return }
-        pendingCancelIDs.remove(queued.peripheralID)
-        guard central.state == .poweredOn else { return }
-        queuedConnect = nil
-        queuedConnectFallback?.invalidate()
-        queuedConnectFallback = nil
-        _ = connect(peripheralID: queued.peripheralID, timeout: queued.timeout)
+        // 0.98（E55）：兜底超时不再移除取消标记或绕过蓝牙状态；取消未闭环就继续排队，等真实回调/状态检查。
+        guard central.state == .poweredOn else {
+            onRawDiag?("QUEUED connect still waiting bluetooth state=\(central.state.rawValue)")
+            return
+        }
+        guard !cancelGate.isBlocked(queued.peripheralID) else {
+            onRawDiag?("QUEUED connect still waiting cancel")
+            return
+        }
+        flushQueuedConnectIfPossible()
     }
 
     private func flushQueuedConnectIfPossible() {
         guard let queued = queuedConnect, central.state == .poweredOn,
-              !pendingCancelIDs.contains(queued.peripheralID) else { return }
+              !cancelGate.isBlocked(queued.peripheralID) else { return }
         queuedConnect = nil
         queuedConnectFallback?.invalidate()
         queuedConnectFallback = nil
@@ -220,19 +252,20 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
             }
             return
         }
+        let p = peripheral
+        let hadQueued = queuedConnect != nil
+        // 0.98（E67）：同一外设重复调用 disconnect 必须幂等；没有可断开的本地状态时保留第一次取消的标记和计时器。
+        guard p != nil || hadQueued || connecting || ready || cancelCompletion != nil || cancelPendingID != nil else { return }
         pendingAppDisconnectGeneration += 1
         queuedConnect = nil
         queuedConnectFallback?.invalidate()
         queuedConnectFallback = nil
-        cancelFallback?.invalidate()
-        cancelFallback = nil
         cancelCompletion = nil
         cancelPendingID = nil
-        let p = peripheral
+        cancelUnresolvedLogged = false
         clear()
         if let p, central.state == .poweredOn {
-            pendingCancelIDs.insert(p.identifier)
-            central.cancelPeripheralConnection(p)
+            startCancel(for: p, completion: nil)
         }
     }
 
@@ -252,31 +285,24 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
 
     /// 0.82：先本地清理并取消旧连接，等系统 didDisconnect 后再回调；带 1.5 秒兜底，保证自动重连只发起一次。
     /// 0.83 (94)：notifyingVehicle=true 时先发 03/01 蓝牙断开(03)，延迟 0.15 秒后再清理并取消连接。
-    func disconnectForReconnect(notifyingVehicle: Bool = false, _ completion: @escaping () -> Void) {
-        guard let p = peripheral else { completion(); return }
+    func disconnectForReconnect(notifyingVehicle: Bool = false, _ completion: @escaping (Bool) -> Void) {
+        guard let p = peripheral else { completion(true); return }
         let start: () -> Void = { [weak self] in
             guard let self else { return }
-            guard self.peripheral === p else { completion(); return }
+            guard self.peripheral === p else { completion(true); return }
             self.queuedConnect = nil
             self.queuedConnectFallback?.invalidate()
             self.queuedConnectFallback = nil
             self.clear()
-            guard self.central.state == .poweredOn else { completion(); return }
-            self.cancelFallback?.invalidate()
-            self.pendingCancelIDs.insert(p.identifier)
-            self.cancelPendingID = p.identifier
-            self.cancelCompletion = completion
-            self.cancelFallback = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: false) { [weak self] _ in
-                self?.finishCancel()
-            }
-            self.central.cancelPeripheralConnection(p)
+            guard self.central.state == .poweredOn else { completion(false); return }
+            self.startCancel(for: p, completion: completion)
         }
         if notifyingVehicle, sendAppBleDisconnectIfPossible() {
             pendingAppDisconnectGeneration += 1
             let generation = pendingAppDisconnectGeneration
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
-                guard let self else { completion(); return }
-                guard self.pendingAppDisconnectGeneration == generation else { completion(); return }
+                guard let self else { completion(false); return }
+                guard self.pendingAppDisconnectGeneration == generation else { completion(false); return }
                 start()
             }
         } else {
@@ -284,17 +310,111 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         }
     }
 
-    private func finishCancel() {
-        if let id = cancelPendingID {
-            pendingCancelIDs.remove(id)
-            cancelPendingID = nil
+    private func cancelAllTimers() {
+        for timer in cancelTimers.values { timer.invalidate() }
+        cancelTimers.removeAll()
+    }
+
+    private func scheduleCancelCheck(for peripheral: CBPeripheral, delay: TimeInterval = 1.5) {
+        cancelTimers[peripheral.identifier]?.invalidate()
+        cancelTimers[peripheral.identifier] = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
+            self?.resolveCancelTimeout(for: peripheral)
         }
-        cancelFallback?.invalidate()
-        cancelFallback = nil
+    }
+
+    /// 0.98（E66/E67）：恢复、重连、主动取消共用的唯一取消入口；同一外设重复调用只更新同一条取消记录。
+    private func startCancel(for peripheral: CBPeripheral, completion: ((Bool) -> Void)? = nil) {
+        let id = peripheral.identifier
+        if cancelGate.isUnresolved(id) {
+            if peripheral.state == .disconnected {
+                _ = cancelGate.confirmUnresolvedDisconnected(id)
+                onRawDiag?("CANCEL unresolved cleared by state=disconnected")
+            } else {
+                onRawDiag?("CANCEL unresolved still pending state=\(peripheral.state.rawValue)")
+                completion?(false)
+                return
+            }
+        }
+        if let completion {
+            guard central.state == .poweredOn else { completion(false); return }
+            cancelCompletion = completion
+            cancelPendingID = id
+            cancelUnresolvedLogged = false
+        }
+        cancelGate.request(id)
+        guard cancelGate.isPending(id) else {
+            completion?(false)
+            return
+        }
+        scheduleCancelCheck(for: peripheral, delay: 1.5)
+        if central.state == .poweredOn {
+            central.cancelPeripheralConnection(peripheral)
+        }
+    }
+
+    private func completeCancelResolution(for id: UUID, resolved: Bool, alreadyAcknowledged: Bool) {
+        cancelTimers[id]?.invalidate()
+        cancelTimers.removeValue(forKey: id)
+        if cancelPendingID == id {
+            finishCancel(success: resolved, alreadyAcknowledged: alreadyAcknowledged)
+        } else if resolved {
+            flushQueuedConnectIfPossible()
+        } else {
+            abortQueuedConnectIfUnresolved(id)
+        }
+    }
+
+    /// 0.98（E66 复查）：成功才调用成功闭包并放行排队连接；未确认必须走成功=false 并保留 unresolved 限制。
+    private func finishCancel(success: Bool, alreadyAcknowledged: Bool = false) {
+        if let id = cancelPendingID {
+            cancelTimers[id]?.invalidate()
+            cancelTimers.removeValue(forKey: id)
+            if !alreadyAcknowledged, success { _ = cancelGate.acknowledge(id) }
+        }
+        cancelPendingID = nil
+        cancelUnresolvedLogged = false
         let done = cancelCompletion
         cancelCompletion = nil
-        done?()
-        flushQueuedConnectIfPossible()
+        done?(success)
+        if success { flushQueuedConnectIfPossible() }
+    }
+
+    private func abortQueuedConnectIfUnresolved(_ id: UUID) {
+        guard let queued = queuedConnect, queued.peripheralID == id else { return }
+        queuedConnect = nil
+        queuedConnectFallback?.invalidate()
+        queuedConnectFallback = nil
+        clear()
+        onRawDiag?("CANCEL unresolved queued request aborted")
+        onLog("旧连接取消结果未确认，已停止本次排队连接请求，等待系统状态恢复")
+        onFailure?("蓝牙状态", nil, nil)
+    }
+
+    /// 0.98（E55/E66）：取消确认超时后先核对系统外设状态；已断开才确认成功；仍有额度才重新取消；
+    /// 额度用完只停止主动取消并保留未确认限制，不得当成成功闭包或提交新连接。
+    private func resolveCancelTimeout(for peripheral: CBPeripheral) {
+        let id = peripheral.identifier
+        guard cancelGate.isPending(id) else {
+            cancelTimers[id]?.invalidate()
+            cancelTimers.removeValue(forKey: id)
+            return
+        }
+        let outcome = cancelGate.timeout(id, systemDisconnected: peripheral.state == .disconnected)
+        switch outcome {
+        case .resolved:
+            onRawDiag?("CANCEL timeout resolved state=disconnected")
+            onLog("旧连接取消确认超时，系统状态已断开，继续后续连接")
+            completeCancelResolution(for: id, resolved: true, alreadyAcknowledged: true)
+        case .retryCancel:
+            onRawDiag?("CANCEL timeout retry state=\(peripheral.state.rawValue) n=\(cancelGate.attemptsUsed(id))")
+            onLog("旧连接取消确认超时，系统仍未断开，重新取消")
+            central.cancelPeripheralConnection(peripheral)
+            scheduleCancelCheck(for: peripheral, delay: 1.5)
+        case .unresolved:
+            onRawDiag?("CANCEL timeout unresolved state=\(peripheral.state.rawValue)")
+            onLog("旧连接取消结果未确认，停止本次主动取消并限制新连接，等待系统状态恢复")
+            completeCancelResolution(for: id, resolved: false, alreadyAcknowledged: false)
+        }
     }
 
     private lazy var rke = RKEFlow(onEvent: { [weak self] event in self?.onRKE?(event) },
@@ -406,7 +526,13 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         ready = false
         rssiRequestPending = false
         readiness.markClosed()
-        linkAttempt.reset()
+        if let generation = activeAttemptGeneration {
+            linkAttempt.reset(generation: generation)
+        } else {
+            linkAttempt.reset()
+        }
+        activeAttemptGeneration = nil
+        setConnectStage(.idle)
         connecting = false
         subscribing = false
         IccdFramer.reset()
@@ -483,9 +609,11 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
             queuedConnect = nil
             queuedConnectFallback?.invalidate()
             queuedConnectFallback = nil
-            pendingCancelIDs.removeAll()
+            cancelAllTimers()
+            cancelGate.clearAll()
             cancelPendingID = nil
-            if cancelCompletion != nil { finishCancel() }
+            cancelUnresolvedLogged = false
+            if cancelCompletion != nil { finishCancel(success: false, alreadyAcknowledged: true) }
             report?(.disconnected, central.state == .unauthorized ? "请在设置中允许蓝牙访问" : "蓝牙不可用，请检查系统设置")
             if wasConnecting { onFailure?("蓝牙状态", nil, nil) }
         }
@@ -503,15 +631,25 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         // 0.86：恢复出的旧 GATT 连接没有本进程的 ICCE 会话密钥；取消旧连接，交给无感循环重新扫描并认证。
         onLog("系统恢复 ICCE 旧连接，取消后等待重新认证")
         for p in restored {
-            pendingCancelIDs.insert(p.identifier)
             p.delegate = nil
-            central.cancelPeripheralConnection(p)
+            // 0.98（E66）：恢复外设也走统一取消流程：登记标记 + 计时超时核对系统状态；多个外设各自独立。
+            startCancel(for: p)
         }
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         guard self.peripheral === peripheral else { return }
-        linkAttempt.markConnected()
+        guard let generation = activeAttemptGeneration, linkAttempt.isCurrent(generation) else {
+            onRawDiag?("IGNORED stale connect callback")
+            onLog("忽略旧连接的连接回调（不是当前尝试）")
+            return
+        }
+        guard linkAttempt.acceptDidConnect(generation: generation) else {
+            onRawDiag?("IGNORED duplicate connect callback")
+            onLog("忽略重复的连接回调")
+            return
+        }
+        setConnectStage(.systemConnected)
         readiness.connected()
         onProgress?("系统已连接", "等待服务发现")
         onLog("已连接，开始发现服务")
@@ -521,8 +659,19 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
         if acknowledgePendingCancel(for: peripheral) { return }
-        if cancelCompletion != nil { finishCancel(); return }
+        if cancelCompletion != nil { finishCancel(success: false); return }
         guard self.peripheral === peripheral else { return }
+        // 0.98（E55）：已连上后迟到的连接失败，或外设状态仍非断开，都不能清掉当前有效链路。
+        guard peripheral.state == .disconnected else {
+            onRawDiag?("IGNORED stale connect failure state=\(peripheral.state.rawValue)")
+            onLog("忽略迟到或状态不符的连接失败回调")
+            return
+        }
+        guard let generation = activeAttemptGeneration, linkAttempt.acceptDidFail(generation: generation) else {
+            onRawDiag?("IGNORED stale connect failure")
+            onLog("忽略旧连接的失败回调（不是当前尝试）")
+            return
+        }
         let ns = error as NSError?
         clear()
         report?(.disconnected, "连接失败，请重试")
@@ -532,11 +681,18 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         if acknowledgePendingCancel(for: peripheral) { return }
-        if cancelCompletion != nil { finishCancel(); return }
+        if cancelCompletion != nil { finishCancel(success: false); return }
         guard self.peripheral === peripheral else { return }
-        // 0.95（E37）：旧连接 cancel 的迟到回调可能在新连接已发起、尚未 didConnect 时到达；
-        // 此时同一 CBPeripheral 对象已被复用，不能把它当成新连接断开。
-        guard linkAttempt.acceptsDisconnect else {
+        // 0.98（E55）：新连接已连接/正在连接时，旧连接迟到的断开回调不能误清新链路。
+        guard peripheral.state == .disconnected else {
+            onRawDiag?("IGNORED stale disconnect state=\(peripheral.state.rawValue)")
+            onLog("忽略过期或迟到的断开回调")
+            return
+        }
+        // 0.97 后续（E48）：生产回调使用当前尝试代号做归属校验，不只依赖布尔或对象身份。
+        guard let generation = activeAttemptGeneration,
+              linkAttempt.acceptsDisconnect(generation: generation),
+              linkAttempt.acceptDidDisconnect(generation: generation) else {
             onRawDiag?("IGNORED stale disconnect")
             onLog("忽略旧连接取消回调（新连接尚未建立）")
             return
@@ -550,10 +706,12 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
 
     /// 0.97（E41/E37）：这个回调是否只是旧连接取消的确认；是新连接真正回调则返回 false。
     private func acknowledgePendingCancel(for peripheral: CBPeripheral) -> Bool {
-        guard pendingCancelIDs.remove(peripheral.identifier) != nil else { return false }
-        if cancelPendingID == peripheral.identifier {
-            cancelPendingID = nil
-            finishCancel()
+        let id = peripheral.identifier
+        guard cancelGate.acknowledge(id) else { return false }
+        cancelTimers[id]?.invalidate()
+        cancelTimers.removeValue(forKey: id)
+        if cancelPendingID == id {
+            finishCancel(success: true, alreadyAcknowledged: true)
         } else {
             onRawDiag?("IGNORED stale disconnect")
             onLog("收到旧连接取消确认（不作用于后续新连接）")
@@ -582,6 +740,7 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         guard !services.isEmpty else {
             return fail("未发现目标服务或服务发现失败", phase: "发现服务")
         }
+        setConnectStage(.serviceInit)
         readiness.servicesDiscovered(count: services.count)
         pendingServices = readiness.pendingServices
         onProgress?("服务发现完成", "等待特征发现")
@@ -612,6 +771,7 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
             timeout = nil
             ready = true
             connecting = false
+            setConnectStage(.ready)
             onProgress?("GATT完整就绪", "等待认证帧")
             onLinkChange?(true)
             if report != nil {

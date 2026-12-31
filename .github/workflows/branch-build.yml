@@ -1,0 +1,101 @@
+name: Branch build (feature branches)
+
+# 给 feat/** 功能分支做离线测试与未签名编译检查，不碰 main，不建 Issue。
+on:
+  push:
+    branches: ["feat/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  branch-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run car-control offline Swift checks (Linux Swift 6.0)
+        run: |
+          docker run --rm -v "$PWD":/src:ro -w /src swift:6.0 \
+            sh -c 'set -e; swiftc -parse-as-library ios-spike/Car/CarJSON.swift ios-spike/Car/CarModels.swift ios-spike/Car/CarCommand.swift ios-spike/Car/CommandRunPolicy.swift Tests/CarCommandChecks.swift -o /tmp/car-command && /tmp/car-command; swiftc -parse-as-library ios-spike/Car/CarJSON.swift ios-spike/Car/CarModels.swift ios-spike/Car/CarCommand.swift ios-spike/Car/CloudCommandTable.swift ios-spike/Car/CloudCommandRequest.swift ios-spike/Car/CommandRunPolicy.swift ios-spike/Car/CommandResultParsing.swift ios-spike/Car/CarSnapshotMapper.swift ios-spike/Car/TravelScene.swift ios-spike/Car/ProbeHarness.swift Tests/CarCloudChecks.swift -o /tmp/car-cloud && /tmp/car-cloud'
+
+  build:
+    needs: branch-checks
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode 26
+        run: |
+          if ! xcodebuild -version | grep -q '^Xcode 26\.'; then
+            dir=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -n 1)
+            sudo xcode-select -s "$dir/Contents/Developer"
+          fi
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: |
+          curl -fsSL -o /tmp/xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          rm -rf /tmp/xcodegen && unzip -q /tmp/xcodegen.zip -d /tmp/xcodegen
+          sudo PREFIX=/usr/local bash /tmp/xcodegen/xcodegen/install.sh
+          xcodegen --version
+
+      - name: Generate NativeConfig
+        env:
+          RK_CAPI_APP_KEY: ${{ secrets.RK_CAPI_APP_KEY }}
+          RK_CAPI_HMAC_KEY: ${{ secrets.RK_CAPI_HMAC_KEY }}
+          RK_CAPI_AES_KEY: ${{ secrets.RK_CAPI_AES_KEY }}
+          RK_AUTHOR_SECRET: ${{ secrets.RK_AUTHOR_SECRET }}
+        run: |
+          set +x
+          python3 Scripts/GenerateNativeConfig.py
+
+      - name: Generate Xcode project
+        run: |
+          sed -i '' "s/RKShortCommit: \"dev\"/RKShortCommit: \"${GITHUB_SHA:0:7}\"/" project.yml
+          xcodegen generate
+
+      - name: Build unsigned IPA for iPhone
+        id: build
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project KeyPresence.xcodeproj \
+            -scheme KeyPresence \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" 2>&1 | sed -E '/NativeConfig[.]generated[.]swift|\\u[{]/d' | tee build.log
+
+      - name: Remove generated configuration
+        if: always()
+        run: rm -f ios-spike/NativeConfig.generated.swift
+
+      - name: Report build errors
+        if: failure()
+        run: |
+          grep -nE 'error:|Precondition failed|Testing failed' build.log | tail -n 80 || true
+
+      - name: Package IPA
+        run: |
+          VERSION=$(grep -m1 'CFBundleShortVersionString' project.yml | sed -E 's/.*"([^"]+)".*/\1/')
+          SHORT=${GITHUB_SHA:0:7}
+          IPA="KeyPresence-${VERSION}-${SHORT}.ipa"
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/KeyPresence.app Payload/
+          zip -qry "$IPA" Payload
+          echo "IPA_NAME=$IPA" >> "$GITHUB_ENV"
+          echo "ARTIFACT_NAME=KeyPresence-${VERSION}-${SHORT}" >> "$GITHUB_ENV"
+          ls -lh "$IPA"
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ARTIFACT_NAME }}
+          path: ${{ env.IPA_NAME }}
+          retention-days: 7

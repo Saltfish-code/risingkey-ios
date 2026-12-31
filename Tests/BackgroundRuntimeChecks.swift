@@ -6,6 +6,8 @@ import Glibc
 import Darwin
 #endif
 
+// E51 范围说明：这里只验证报告统计、任务计划/延迟与本地状态模型，不代表真实 CoreBluetooth 挂起、
+// 系统回收进程或实车恢复已通过验证；这些必须由 iPhone 实车日志确认。
 var bgChecks = 0
 func bgCheck(_ ok: Bool, _ message: String) {
     bgChecks += 1

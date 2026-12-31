@@ -10,13 +10,18 @@ final class BlePresenceScanner: NSObject, CBCentralManagerDelegate {
 
     private var central: CBCentralManager!
     private var targetSuffix: String?
-    private var scanning = false
+    // 0.97 后续（E49）：用统一扫描状态门控，蓝牙服务重置/不可用时必须清掉内部 scanning 标志。
+    private var runGate = ScannerRunGate()
+    private var scanning: Bool { runGate.scanning }
     private var requested = false
     /// 0.90：低功耗暂停。requested 保持 true 以便继续接收蓝牙开关状态回调，但暂停广播扫描。
     private var scanningSuspended = false
     /// 0.90：供常驻无感判断当前是否仍在主动扫描。
     var isRequested: Bool { requested }
-    var isScanningActive: Bool { requested && !scanningSuspended && central.state == .poweredOn }
+    // 0.98（E68 复查）：必须同时看 CBCentralManager.isScanning，不能只把“请求扫描且未暂停”当成系统正在扫描。
+    var isScanningActive: Bool {
+        requested && !scanningSuspended && central?.state == .poweredOn && central?.isScanning == true
+    }
     var onStatus: ((String, Bool) -> Void)?
     var onCandidate: ((String, Int) -> Void)?
 
@@ -53,7 +58,7 @@ final class BlePresenceScanner: NSObject, CBCentralManagerDelegate {
         guard requested, !scanningSuspended else { return }
         scanningSuspended = true
         endProbe()
-        scanning = false
+        runGate.stopped()
         if central.isScanning { central.stopScan() }
     }
 
@@ -109,7 +114,7 @@ final class BlePresenceScanner: NSObject, CBCentralManagerDelegate {
         requested = false
         scanningSuspended = false
         targetSuffix = nil
-        scanning = false
+        runGate.stopped()
         if central.isScanning {
             central.stopScan()
         }
@@ -117,20 +122,19 @@ final class BlePresenceScanner: NSObject, CBCentralManagerDelegate {
     }
 
     private func startScan() {
-        guard requested, !scanningSuspended, !scanning else { return }
+        guard requested, !scanningSuspended, runGate.begin() else { return }
         // 车广播不带已知 service UUID，所以 withServices 必须传 nil。
         // iOS 26 + Live Activity 允许后台这样扫描并关闭去重过滤。
         central.scanForPeripherals(
             withServices: nil,
             options: [CBCentralManagerScanOptionAllowDuplicatesKey: true]
         )
-        scanning = true
         onLog(targetSuffix == nil ? "开始扫描，仅浏览广播" : "开始扫描，已指定目标")
     }
 
     func checkScan() {
         guard requested, !scanningSuspended, central.state == .poweredOn, !central.isScanning else { return }
-        scanning = false
+        runGate.stopped()
         startScan()
         onLog("已重新请求扫描")
     }
@@ -148,7 +152,9 @@ final class BlePresenceScanner: NSObject, CBCentralManagerDelegate {
             onStatus?(scanningSuspended ? "低功耗待机：暂停扫描" : (targetSuffix == nil ? "浏览附近广播" : "等待车辆广播"), true)
             return
         case .unknown, .resetting:
-            // 0.97（E44）：CBCentralManager 初始化是异步的；就绪前不当作蓝牙不可用，避免冷启动误报。
+            // 0.97（E44/E49）：CBCentralManager 初始化/重置是异步的；就绪前不当作蓝牙不可用，但要清掉内部 scanning 状态。
+            runGate.bluetoothAvailabilityChanged(poweredOn: false)
+            if central.state == .resetting { endProbe("蓝牙重置中") }
             onLog("扫描端蓝牙状态 \(central.state.rawValue)（等待系统蓝牙就绪）")
             onStatus?("等待系统蓝牙就绪", true)
             return
@@ -158,7 +164,7 @@ final class BlePresenceScanner: NSObject, CBCentralManagerDelegate {
         default: message = "等待系统蓝牙就绪"
         }
         endProbe("蓝牙中断")
-        scanning = false
+        runGate.bluetoothAvailabilityChanged(poweredOn: false)
         onStatus?(message, false)
     }
 
@@ -169,9 +175,9 @@ final class BlePresenceScanner: NSObject, CBCentralManagerDelegate {
         }
         if !requested {
             central.stopScan()
-            scanning = false
+            runGate.stopped()
         } else {
-            scanning = central.isScanning
+            runGate.adopt(central.isScanning)
             if central.state == .poweredOn, !scanningSuspended { startScan() }
             onLog(scanningSuspended ? "系统恢复扫描器（低功耗暂停中）" : "系统恢复扫描器，继续查找本车广播")
         }

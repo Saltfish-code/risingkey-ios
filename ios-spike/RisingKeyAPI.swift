@@ -148,7 +148,7 @@ final class RisingKeyAPI {
 
     // MARK: - TspApiService（app-es33.z-onesoft.com，C0402b case 1 头）
 
-    private func tsp(method: String, path: String, query: [String: String] = [:], json: String? = nil) async throws -> Response {
+    func tsp(method: String, path: String, query: [String: String] = [:], json: String? = nil) async throws -> Response {
         guard var url = URL(string: NativeConfig.acpBase + path) else { throw APIError.invalidURL }
         if !query.isEmpty {
             guard var comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else { throw APIError.invalidURL }

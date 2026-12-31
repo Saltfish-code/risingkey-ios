@@ -21,6 +21,8 @@ struct GarageRoot: View {
     @State private var advanced = false
     @State private var fieldGuide = false
     @State private var catalog = false
+    @State private var carUI = false
+    @State private var carDebug = false
     @State private var login = false
     @State private var status = HomeStatus(snapshot: nil, details: nil, example: false)
     @State private var importing = false
@@ -150,6 +152,26 @@ struct GarageRoot: View {
             information.toolbar(.hidden, for: .tabBar).tag(Tab.info)
             NavigationStack {
                 List {
+                    Section("车控") {
+                        Button {
+                            carUI = true
+                        } label: {
+                            HStack {
+                                Text("新版车控界面（预览）").frame(minHeight: Design.target)
+                                Spacer()
+                                Text("本地模拟").font(Design.caption).foregroundStyle(Design.secondaryText)
+                            }
+                        }
+                        Button {
+                            carDebug = true
+                        } label: {
+                            HStack {
+                                Text("车上调试 · 数据采集").frame(minHeight: Design.target)
+                                Spacer()
+                                Text("只读 · 无感 + 云端").font(Design.caption).foregroundStyle(Design.secondaryText)
+                            }
+                        }
+                    }
                     Section("账号") {
                         Button { login = true } label: {
                             Text(model.stage == .ready ? "管理短信登录" : "短信登录 · 获取验证码")
@@ -259,6 +281,8 @@ struct GarageRoot: View {
             }
         }
         .fullScreenCover(isPresented: $advanced) { AdvancedView(model: model, accountOnly: false) }
+        .fullScreenCover(isPresented: $carUI) { CarPreviewHost() }
+        .fullScreenCover(isPresented: $carDebug) { CarDebugHost() }
         .fullScreenCover(isPresented: $fieldGuide) {
             NavigationStack { UnlockGuideView(model: model) }
         }
