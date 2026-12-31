@@ -393,7 +393,7 @@ struct DigitalKeySheet: View {
 
     private var infoCard: some View {
         VStack(spacing: 0) {
-            keyRow("设备", key.deviceName ?? store.snapshot.key?.deviceName ?? "未命名")
+            keyRow("设备", store.snapshot.key?.deviceName ?? "未命名")
             Divider().overlay(p.hairline)
             keyRow("通道", key.connected ? "蓝牙已连接" : "未连接")
             Divider().overlay(p.hairline)
