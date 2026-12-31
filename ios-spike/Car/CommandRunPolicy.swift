@@ -212,11 +212,12 @@ struct CommandRunPolicy {
         return receipt
     }
 
-    /// 用户现场核实后解除复核阻塞；冷却从解除时刻重新计。
+    /// 用户现场核实后解除复核阻塞；冷却从解除时刻重新计，危险动作沿用较长冷却。
     mutating func acknowledgeReview(now: Double) {
-        guard case .needsReview = phase else { return }
+        guard case .needsReview(let intent, _, _) = phase else { return }
         phase = .idle
         lastFinishedAt = now
+        lastHighRisk = intent.highRisk
     }
 
     private func validIdentifier(_ value: String) -> Bool {
