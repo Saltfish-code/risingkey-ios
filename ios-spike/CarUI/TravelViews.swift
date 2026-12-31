@@ -1,0 +1,703 @@
+import SwiftUI
+
+struct TimeEditorTarget: Identifiable {
+    let id = UUID()
+    let index: Int?
+    let period: TravelScenePeriod
+}
+
+/// 智慧出行：场景列表 + 场景详情（预约开关、包含功能、预约时间、立即执行）。
+struct TravelRootView: View {
+    @EnvironmentObject private var store: CarStore
+    @Environment(\.carPalette) private var p
+    @Binding var selectedSceneId: Int64?
+
+    @State private var editorTarget: TimeEditorTarget?
+    @State private var closeConfirmScene: TravelScene?
+    @State private var dontAskClose = false
+    @State private var showExecLog = false
+
+    private var selectedScene: TravelScene? {
+        guard let selectedSceneId else { return nil }
+        return store.scenes.first { $0.sceneId == selectedSceneId }
+    }
+
+    var body: some View {
+        ZStack {
+            if let scene = selectedScene {
+                detail(scene)
+            } else {
+                list
+            }
+            if let scene = closeConfirmScene {
+                closeConfirmOverlay(scene)
+            }
+        }
+        .sheet(item: $editorTarget) { target in
+            TimeEditorSheet(target: target) { period, delete in
+                if let scene = selectedScene { save(period: period, delete: delete, scene: scene) }
+                editorTarget = nil
+            }
+            .environment(\.carPalette, p)
+            .presentationDetents([.large])
+            .presentationBackground(p.sheet)
+        }
+        .sheet(isPresented: $showExecLog) {
+            ExecLogSheet()
+                .environment(\.carPalette, p)
+                .presentationDetents([.medium, .large])
+                .presentationBackground(p.sheet)
+        }
+    }
+
+    // MARK: - 列表
+
+    private var list: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("到点自动备车，由官方云端执行。点卡片设置功能与预约时间。")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(p.text2)
+                    .padding(.horizontal, 4)
+
+                if store.scenes.isEmpty {
+                    VStack(spacing: 10) {
+                        Image(systemName: "calendar.badge.clock").font(.system(size: 26)).foregroundStyle(p.text3)
+                        Text("暂无出行场景").font(.system(size: 15, weight: .semibold)).foregroundStyle(p.text)
+                        Text("登录并同步后会从官方接口读取夏日出行 / 冬日出行。")
+                            .font(.system(size: 12)).foregroundStyle(p.text3).multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 180)
+                    .carCard(padding: 18, radius: 22)
+                } else {
+                    ForEach(sortedScenes) { scene in
+                        sceneCard(scene)
+                    }
+                }
+
+                Button {
+                    showExecLog = true
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "list.bullet.rectangle").font(.system(size: 14, weight: .semibold))
+                        Text("执行记录").font(.system(size: 14, weight: .semibold))
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold))
+                    }
+                    .foregroundStyle(p.text2)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 48)
+                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(p.surface2))
+                }
+                .buttonStyle(PressableButtonStyle())
+            }
+            .padding(.horizontal, 18)
+            .padding(.bottom, 20)
+        }
+    }
+
+    private var sortedScenes: [TravelScene] {
+        let order = ["summer": 0, "winter": 1]
+        return store.scenes.sorted { a, b in
+            let ka = order[a.sceneCode ?? ""] ?? (a.name.contains("夏") ? 0 : (a.name.contains("冬") ? 1 : 2))
+            let kb = order[b.sceneCode ?? ""] ?? (b.name.contains("夏") ? 0 : (b.name.contains("冬") ? 1 : 2))
+            if ka != kb { return ka < kb }
+            return a.sceneId < b.sceneId
+        }
+    }
+
+    private func tint(for scene: TravelScene) -> Color {
+        if scene.sceneCode == "winter" || scene.name.contains("冬") { return p.warm }
+        if scene.sceneCode == "summer" || scene.name.contains("夏") { return p.cool }
+        return p.accent
+    }
+
+    private func icon(for scene: TravelScene) -> String {
+        if scene.sceneCode == "winter" || scene.name.contains("冬") { return "snowflake" }
+        if scene.sceneCode == "summer" || scene.name.contains("夏") { return "sun.max.fill" }
+        return "calendar"
+    }
+
+    private func sceneCard(_ scene: TravelScene) -> some View {
+        let color = tint(for: scene)
+        let on = scene.isAppointmentOn || scene.isRunning
+        return ZStack(alignment: .topTrailing) {
+            Button {
+                selectedSceneId = scene.sceneId
+                Task { _ = await store.loadSceneDetail(scene) }
+            } label: {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 10) {
+                        Image(systemName: icon(for: scene))
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(on ? color : p.text3)
+                            .frame(width: 46, height: 46)
+                            .background(Circle().fill(on ? color.opacity(0.16) : p.surface2))
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(scene.name).font(.system(size: 18, weight: .bold)).foregroundStyle(p.text)
+                            Text(scene.isRunning ? "备车中…" : scene.summaryText)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(scene.isRunning ? color : p.text2)
+                        }
+                        Spacer()
+                    }
+                    Text(sceneSubtitle(scene))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(p.text3)
+                        .multilineTextAlignment(.leading)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(16)
+                .padding(.trailing, 44)
+                .background(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .fill(LinearGradient(colors: [color.opacity(on ? 0.20 : 0.08), p.surface], startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(color.opacity(on ? 0.35 : 0.12), lineWidth: 1))
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressableButtonStyle())
+
+            Button {
+                toggleScenePower(scene)
+            } label: {
+                Image(systemName: "power")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(on ? p.mint : p.text2)
+                    .frame(width: 38, height: 38)
+                    .background(Circle().fill(on ? p.mintSoft : p.surface2))
+            }
+            .buttonStyle(.plain)
+            .padding(16)
+            .accessibilityLabel(on ? "关闭\(scene.name)预约" : "开启\(scene.name)预约")
+        }
+    }
+
+    private func sceneSubtitle(_ scene: TravelScene) -> String {
+        if scene.isRunning { return "正在备车，点卡片查看详情或关闭" }
+        if let first = scene.firstEnabledTimeText, scene.enabledPeriodCount > 0 {
+            return "已预约 \(scene.enabledPeriodCount) 个行程 · 最近 \(first)"
+        }
+        return "暂无预约行程"
+    }
+
+    private func toggleScenePower(_ scene: TravelScene) {
+        let on = scene.isAppointmentOn || scene.isRunning
+        if on {
+            if dontAskClose {
+                Task { await setSceneEnabled(scene, enabled: false) }
+            } else {
+                closeConfirmScene = scene
+            }
+        } else {
+            Task { await setSceneEnabled(scene, enabled: true) }
+        }
+    }
+
+    private func setSceneEnabled(_ scene: TravelScene, enabled: Bool) async {
+        let detailed = scene.detailLoaded ? scene : (await store.loadSceneDetail(scene) ?? scene)
+        guard let raw = detailed.rawDetail else {
+            store.showToast("场景详情未载入，无法保存预约")
+            return
+        }
+        var periods = detailed.periods
+        if periods.isEmpty {
+            store.showToast("该场景还没有预约时间，请先添加时间")
+            return
+        }
+        if enabled {
+            // 开启时若没有启用时间，自动启用已有时间（与原型一致）。
+            if !periods.contains(where: { $0.enabled }) {
+                periods = periods.map { var p = $0; p.appointmentSwitch = 1; return p }
+            }
+        } else {
+            periods = periods.map { var p = $0; p.appointmentSwitch = 0; return p }
+        }
+        guard let updated = TravelSceneEditor.setPeriods(raw, periods: periods) else { return }
+        _ = await store.updateScene(updated)
+    }
+
+    private func closeConfirmOverlay(_ scene: TravelScene) -> some View {
+        ZStack {
+            Color.black.opacity(0.55).ignoresSafeArea()
+                .onTapGesture { closeConfirmScene = nil }
+            VStack(spacing: 14) {
+                Text("确定\(scene.name)关闭？")
+                    .font(.system(size: 18, weight: .bold)).foregroundStyle(p.text)
+                Text("关闭后，该场景所有已预约时间将停用；随时可以重新开启。")
+                    .font(.system(size: 13)).foregroundStyle(p.text2).multilineTextAlignment(.center)
+                Button {
+                    dontAskClose.toggle()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: dontAskClose ? "checkmark.square.fill" : "square")
+                            .foregroundStyle(dontAskClose ? p.accent : p.text2)
+                        Text("不再提醒（本次使用期间）").font(.system(size: 13, weight: .medium)).foregroundStyle(p.text2)
+                        Spacer()
+                    }
+                    .frame(minHeight: 36)
+                }
+                .buttonStyle(.plain)
+                HStack(spacing: 10) {
+                    Button("取消") { closeConfirmScene = nil }
+                        .buttonStyle(CarSecondaryButtonStyle())
+                    Button("关闭预约") {
+                        let target = scene
+                        closeConfirmScene = nil
+                        Task { await setSceneEnabled(target, enabled: false) }
+                    }
+                    .buttonStyle(CarPrimaryButtonStyle())
+                }
+            }
+            .padding(22)
+            .frame(maxWidth: 320)
+            .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(p.sheet))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(p.line2, lineWidth: 1))
+            .padding(.horizontal, 36)
+        }
+    }
+
+    // MARK: - 详情
+
+    private func detail(_ scene: TravelScene) -> some View {
+        let color = tint(for: scene)
+        let loading = store.syncingSceneId == scene.sceneId && !scene.detailLoaded
+        return ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 14) {
+                Button {
+                    selectedSceneId = nil
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.left").font(.system(size: 12, weight: .bold))
+                        Text("全部出行").font(.system(size: 13, weight: .semibold))
+                    }
+                    .foregroundStyle(p.text2)
+                    .frame(minHeight: 36)
+                }
+                .buttonStyle(.plain)
+
+                if loading {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("正在从官方接口读取场景详情…").font(.system(size: 13)).foregroundStyle(p.text2)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 160)
+                } else {
+                    detailHeader(scene, color: color)
+                    if scene.detailLoaded {
+                        functionsCard(scene, color: color)
+                        periodsCard(scene, color: color)
+                        executeButton(scene, color: color)
+                        Button {
+                            showExecLog = true
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "list.bullet.rectangle").font(.system(size: 13, weight: .semibold))
+                                Text("执行记录").font(.system(size: 13, weight: .semibold))
+                                Spacer()
+                                Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold))
+                            }
+                            .foregroundStyle(p.text2)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 46)
+                            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(p.surface2))
+                        }
+                        .buttonStyle(PressableButtonStyle())
+                    } else {
+                        Button("重新读取场景详情") {
+                            Task { _ = await store.loadSceneDetail(scene) }
+                        }
+                        .buttonStyle(CarSecondaryButtonStyle())
+                    }
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.bottom, 24)
+        }
+        .overlay(alignment: .bottom) {
+            if let job = store.activeSceneJob, job.sceneId == scene.sceneId {
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small).tint(p.accent)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(job.name) · 备车中").font(.system(size: 13, weight: .bold)).foregroundStyle(p.text)
+                        Text("已下发，等待车辆执行。进度以官方回执为准。")
+                            .font(.system(size: 11)).foregroundStyle(p.text2)
+                    }
+                    Spacer()
+                    Button("知道了") { store.finishSceneJob() }
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(p.accent)
+                }
+                .padding(12)
+                .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(p.sheet))
+                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(p.line2, lineWidth: 1))
+                .padding(.horizontal, 18)
+                .padding(.bottom, 10)
+            }
+        }
+    }
+
+    private func detailHeader(_ scene: TravelScene, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                Image(systemName: icon(for: scene))
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(color)
+                    .frame(width: 50, height: 50)
+                    .background(Circle().fill(color.opacity(0.18)))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(scene.name).font(.system(size: 20, weight: .bold)).foregroundStyle(p.text)
+                    Text(scene.isRunning ? "正在备车" : scene.summaryText)
+                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(p.text2)
+                }
+                Spacer()
+                Button {
+                    toggleScenePower(scene)
+                } label: {
+                    Image(systemName: "power")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(scene.isAppointmentOn ? p.mint : p.text2)
+                        .frame(width: 42, height: 42)
+                        .background(Circle().fill(scene.isAppointmentOn ? p.mintSoft : p.surface2))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(scene.isAppointmentOn ? "关闭预约开关" : "开启预约开关")
+            }
+            Text(scene.sceneCode == "winter" || scene.name.contains("冬")
+                 ? "出发前预热座舱，打开空调与座椅加热，让上车就是舒服的温度。"
+                 : "出发前给座舱降温通风，打开空调与座椅通风，上车即享清凉。")
+                .font(.system(size: 12, weight: .medium)).foregroundStyle(p.text2)
+        }
+        .carCard(padding: 16, radius: 22)
+    }
+
+    private func functionsCard(_ scene: TravelScene, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("包含功能").font(.system(size: 14, weight: .bold)).foregroundStyle(p.text).padding(.bottom, 4)
+            if scene.functions.isEmpty {
+                Text("官方场景没有返回可识别的功能项").font(.system(size: 12)).foregroundStyle(p.text3).padding(.vertical, 10)
+            } else {
+                ForEach(scene.functions) { fn in
+                    Button {
+                        toggleFunction(scene: scene, function: fn)
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: fn.enabled ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundStyle(fn.enabled ? color : p.text3)
+                            Text(fn.name).font(.system(size: 14, weight: .semibold)).foregroundStyle(p.text)
+                            Spacer()
+                            if let param = fn.params.first(where: { $0.paramValue != nil }) {
+                                Text(paramText(param))
+                                    .font(.system(size: 11, weight: .medium)).foregroundStyle(p.text3)
+                            }
+                        }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            Text("功能开关与参数以官方返回的 functionArray 为准；当前只做 openStatus 开关。")
+                .font(.system(size: 10, weight: .medium)).foregroundStyle(p.text3).padding(.top, 4)
+        }
+        .carCard(padding: 14, radius: 22)
+    }
+
+    private func paramText(_ param: TravelSceneParam) -> String {
+        guard let value = param.paramValue, !value.isEmpty else { return "" }
+        if let unit = param.unit, !unit.isEmpty { return "\(value) \(unit)" }
+        return value
+    }
+
+    private func toggleFunction(scene: TravelScene, function: TravelSceneFunction) {
+        guard let raw = scene.rawDetail else {
+            store.showToast("场景详情未载入，无法保存")
+            return
+        }
+        let key = function.functionCode ?? function.functionId.map(String.init) ?? function.name
+        guard let updated = TravelSceneEditor.setFunctionEnabled(raw, functionId: key, enabled: !function.enabled) else {
+            store.showToast("官方详情里没有找到该功能项")
+            return
+        }
+        Task { _ = await store.updateScene(updated) }
+    }
+
+    private func periodsCard(_ scene: TravelScene, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("预约出行").font(.system(size: 14, weight: .bold)).foregroundStyle(p.text)
+                Spacer()
+                Text("\(scene.periods.count)/\(TravelSceneEditor.maxPeriods)")
+                    .font(.system(size: 11, weight: .semibold)).foregroundStyle(p.text3)
+            }
+            if scene.periods.isEmpty {
+                Text("还没有预约时间").font(.system(size: 12)).foregroundStyle(p.text3).padding(.vertical, 10)
+            }
+            ForEach(Array(scene.periods.enumerated()), id: \.offset) { index, period in
+                HStack(spacing: 10) {
+                    Button {
+                        togglePeriod(scene: scene, index: index)
+                    } label: {
+                        Image(systemName: period.enabled ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(period.enabled ? color : p.text3)
+                            .frame(width: 32, height: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(period.enabled ? "停用该时间" : "启用该时间")
+
+                    Button {
+                        editorTarget = TimeEditorTarget(index: index, period: period)
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(period.timeText)
+                                    .font(.system(size: 17, weight: .bold, design: .rounded))
+                                    .foregroundStyle(period.enabled ? p.text : p.text3)
+                                Text(period.repeatText)
+                                    .font(.system(size: 11, weight: .medium)).foregroundStyle(p.text3)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold)).foregroundStyle(p.text3)
+                        }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                if index != scene.periods.count - 1 { Divider().overlay(p.hairline) }
+            }
+
+            Button {
+                editorTarget = TimeEditorTarget(index: nil, period: defaultNewPeriod())
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "plus").font(.system(size: 12, weight: .bold))
+                    Text(scene.periods.count >= TravelSceneEditor.maxPeriods ? "最多 3 个预约时间" : "添加预约时间")
+                        .font(.system(size: 13, weight: .semibold))
+                }
+                .foregroundStyle(scene.periods.count >= TravelSceneEditor.maxPeriods ? p.text3 : p.accent)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(p.surface2))
+            }
+            .buttonStyle(PressableButtonStyle())
+            .disabled(scene.periods.count >= TravelSceneEditor.maxPeriods)
+            .padding(.top, 4)
+        }
+        .carCard(padding: 14, radius: 22)
+    }
+
+    private func defaultNewPeriod() -> TravelScenePeriod {
+        TravelScenePeriod(appointmentSwitch: 1, hour: 7, minutes: 30, days: [1, 2, 3, 4, 5])
+    }
+
+    private func executeButton(_ scene: TravelScene, color: Color) -> some View {
+        Button {
+            Task {
+                if scene.isRunning {
+                    await store.closeScene(scene)
+                } else {
+                    await store.executeScene(scene)
+                }
+            }
+        } label: {
+            HStack(spacing: 8) {
+                if store.syncingSceneId == scene.sceneId {
+                    ProgressView().controlSize(.small).tint(scene.isRunning ? color : p.accentInk)
+                } else {
+                    Image(systemName: scene.isRunning ? "stop.fill" : "bolt.fill").font(.system(size: 13, weight: .bold))
+                }
+                Text(scene.isRunning ? "关闭执行" : "立即执行一次").font(.system(size: 15, weight: .semibold))
+            }
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .foregroundStyle(scene.isRunning ? color : p.accentInk)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(scene.isRunning ? color.opacity(0.16) : p.accent))
+        }
+        .buttonStyle(PressableButtonStyle())
+        .disabled(store.syncingSceneId == scene.sceneId || store.activeSceneJob != nil)
+    }
+
+    // MARK: - 编辑预约
+
+    private func togglePeriod(scene: TravelScene, index: Int) {
+        guard let raw = scene.rawDetail, scene.periods.indices.contains(index) else { return }
+        var periods = scene.periods
+        periods[index].appointmentSwitch = periods[index].enabled ? 0 : 1
+        guard let updated = TravelSceneEditor.setPeriods(raw, periods: periods) else { return }
+        Task { _ = await store.updateScene(updated) }
+    }
+
+    private func save(period: TravelScenePeriod, delete: Bool, scene: TravelScene) {
+        guard let raw = scene.rawDetail else {
+            store.showToast("场景详情未载入，无法保存")
+            return
+        }
+        var periods = scene.periods
+        if delete {
+            guard let index = editorTarget?.index, periods.indices.contains(index) else { return }
+            periods.remove(at: index)
+        } else if let index = editorTarget?.index, periods.indices.contains(index) {
+            periods[index] = period
+        } else {
+            guard periods.count < TravelSceneEditor.maxPeriods else {
+                store.showToast("最多 3 个预约时间")
+                return
+            }
+            periods.append(period)
+        }
+        guard let updated = TravelSceneEditor.setPeriods(raw, periods: periods) else { return }
+        Task { _ = await store.updateScene(updated) }
+    }
+}
+
+// MARK: - 时间编辑弹层
+
+struct TimeEditorSheet: View {
+    let target: TimeEditorTarget
+    let onSave: (TravelScenePeriod, Bool) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.carPalette) private var p
+
+    @State private var hour: Int
+    @State private var minute: Int
+    @State private var days: Set<Int>
+    @State private var enabled: Bool
+
+    private let hours = Array(0...23)
+    private let minutes = Array(stride(from: 0, through: 55, by: 5))
+    private let weekdayNames = ["一", "二", "三", "四", "五", "六", "日"]
+
+    init(target: TimeEditorTarget, onSave: @escaping (TravelScenePeriod, Bool) -> Void) {
+        self.target = target
+        self.onSave = onSave
+        _hour = State(initialValue: min(23, max(0, target.period.hour)))
+        let rounded = (target.period.minutes / 5) * 5
+        _minute = State(initialValue: min(55, max(0, rounded)))
+        _days = State(initialValue: Set(target.period.days.filter { (1...7).contains($0) }))
+        _enabled = State(initialValue: target.period.enabled)
+    }
+
+    private var isEditing: Bool { target.index != nil }
+
+    private var timeText: String { String(format: "%02d:%02d", hour, minute) }
+
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: 16) {
+                CarSheetHeader(title: isEditing ? "编辑预约时间" : "添加预约时间", subtitle: "到点由官方云端执行场景") { dismiss() }
+
+                VStack(spacing: 4) {
+                    Text("预约完成时间").font(.system(size: 11, weight: .semibold)).foregroundStyle(p.text3)
+                    Text(timeText).font(.system(size: 46, weight: .heavy, design: .rounded)).foregroundStyle(p.text)
+                }
+
+                HStack(spacing: 0) {
+                    Picker("小时", selection: $hour) {
+                        ForEach(hours, id: \.self) { value in
+                            Text(String(format: "%02d 时", value)).tag(value)
+                        }
+                    }
+                    .pickerStyle(.wheel)
+                    .frame(maxWidth: .infinity)
+                    .clipped()
+
+                    Picker("分钟", selection: $minute) {
+                        ForEach(minutes, id: \.self) { value in
+                            Text(String(format: "%02d 分", value)).tag(value)
+                        }
+                    }
+                    .pickerStyle(.wheel)
+                    .frame(maxWidth: .infinity)
+                    .clipped()
+                }
+                .frame(height: 130)
+                .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(p.surface2))
+
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("重复").font(.system(size: 13, weight: .bold)).foregroundStyle(p.text)
+                        Spacer()
+                        Text(days.isEmpty ? "仅一次" : repeatPreview)
+                            .font(.system(size: 11, weight: .semibold)).foregroundStyle(p.text2)
+                    }
+                    HStack(spacing: 8) {
+                        quickDay("工作日", days: [1, 2, 3, 4, 5])
+                        quickDay("周末", days: [6, 7])
+                        quickDay("每天", days: [1, 2, 3, 4, 5, 6, 7])
+                    }
+                    HStack(spacing: 6) {
+                        ForEach(1...7, id: \.self) { day in
+                            Button {
+                                if days.contains(day) { days.remove(day) } else { days.insert(day) }
+                            } label: {
+                                Text(weekdayNames[day - 1])
+                                    .font(.system(size: 13, weight: .bold))
+                                    .foregroundStyle(days.contains(day) ? p.accentInk : p.text2)
+                                    .frame(maxWidth: .infinity, minHeight: 40)
+                                    .background(Circle().fill(days.contains(day) ? p.accent : p.surface2))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("周" + weekdayNames[day - 1])
+                        }
+                    }
+                }
+                .carCard(padding: 14, radius: 20)
+
+                Toggle(isOn: $enabled) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("启用这个时间").font(.system(size: 14, weight: .semibold)).foregroundStyle(p.text)
+                        Text("关闭后保留时间但不参与预约").font(.system(size: 11)).foregroundStyle(p.text3)
+                    }
+                }
+                .tint(p.mint)
+                .carCard(padding: 14, radius: 20)
+
+                Button {
+                    let period = TravelScenePeriod(appointmentSwitch: enabled ? 1 : 0, hour: hour,
+                                                   minutes: minute, days: days.sorted())
+                    onSave(period, false)
+                } label: {
+                    Text("保存").frame(maxWidth: .infinity, minHeight: 48)
+                }
+                .buttonStyle(CarPrimaryButtonStyle())
+
+                if isEditing {
+                    Button(role: .destructive) {
+                        let period = TravelScenePeriod(appointmentSwitch: enabled ? 1 : 0, hour: hour,
+                                                       minutes: minute, days: days.sorted())
+                        onSave(period, true)
+                    } label: {
+                        Text("删除这个时间").frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(p.red)
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(18)
+        }
+    }
+
+    private var repeatPreview: String {
+        let unique = days.sorted()
+        if unique == Array(1...7) { return "每天" }
+        if unique == [1, 2, 3, 4, 5] { return "工作日" }
+        if unique == [6, 7] { return "周末" }
+        return unique.map { "周" + weekdayNames[$0 - 1] }.joined(separator: "、")
+    }
+
+    private func quickDay(_ title: String, days target: Set<Int>) -> some View {
+        let selected = days == target
+        return Button {
+            days = target
+        } label: {
+            Text(title)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(selected ? p.accent : p.text2)
+                .frame(maxWidth: .infinity, minHeight: 34)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(selected ? p.accentSoft : p.surface2))
+        }
+        .buttonStyle(.plain)
+    }
+}
