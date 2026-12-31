@@ -53,7 +53,7 @@ struct AccountPageView: View {
             Text("退出不会改变车辆的车主授权，只清除本机的登录状态。")
         }
         .sheet(isPresented: $showProbe) {
-            ProbeSheet()
+            ProbeSheet(snapshotProvider: { CarSnapshotMapper.summaryLine(store.snapshot) })
                 .environment(\.carPalette, p)
                 .presentationDetents([.large])
                 .presentationBackground(p.sheet)

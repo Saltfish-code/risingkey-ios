@@ -133,7 +133,7 @@ struct CarRootView: View {
         case .execLog:
             ExecLogSheet()
         case .probe:
-            ProbeSheet()
+            ProbeSheet(snapshotProvider: { CarSnapshotMapper.summaryLine(store.snapshot) })
         }
     }
 }

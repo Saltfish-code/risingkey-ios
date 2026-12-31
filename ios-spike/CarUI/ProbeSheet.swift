@@ -2,10 +2,12 @@ import SwiftUI
 
 /// 真机字段探测页（我的 → 车控联调）。逐条试发候选 `application` 字段，确认后写入「已确认档位」。
 struct ProbeSheet: View {
-    @EnvironmentObject private var store: CarStore
     @EnvironmentObject private var runner: ProbeRunner
     @Environment(\.dismiss) private var dismiss
     @Environment(\.carPalette) private var p
+
+    /// 发送前后用于对照的车况摘要；不传时显示「未提供车况」。
+    var snapshotProvider: (() -> String)? = nil
 
     @State private var planId: String = ProbeCatalog.plans.first?.id ?? ""
     @State private var candidateIndex = 0
@@ -246,11 +248,6 @@ struct ProbeSheet: View {
     }
 
     private func snapshotSummary() -> String {
-        let s = store.snapshot
-        let lockText = s.security?.locked == true ? "locked" : (s.security?.locked == false ? "unlocked" : "unknown")
-        let soc = s.battery?.soc.map { String(format: "%.0f%%", $0) } ?? "--"
-        let ac = s.climate?.power == true ? "on" : (s.climate?.power == false ? "off" : "unknown")
-        let trunk = s.security?.trunkOpen == true ? "open" : (s.security?.trunkOpen == false ? "closed" : "unknown")
-        return "lock=\(lockText) soc=\(soc) ac=\(ac) trunk=\(trunk)"
+        snapshotProvider?() ?? "未提供车况"
     }
 }

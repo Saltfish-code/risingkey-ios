@@ -105,6 +105,16 @@ enum CarSnapshotMapper {
         return snapshot
     }
 
+    /// 给探测记录、操作记录用的单行车况摘要（不含坐标、VIN 或标识）。
+    static func summaryLine(_ s: CarSnapshot) -> String {
+        let lockText = s.security?.locked == true ? "locked" : (s.security?.locked == false ? "unlocked" : "unknown")
+        let soc = s.battery?.soc.map { String(format: "%.0f%%", $0) } ?? "--"
+        let ac = s.climate?.power == true ? "on" : (s.climate?.power == false ? "off" : "unknown")
+        let trunk = s.security?.trunkOpen == true ? "open" : (s.security?.trunkOpen == false ? "closed" : "unknown")
+        let online = s.vehicle.online == true ? "online" : (s.vehicle.online == false ? "offline" : "unknown")
+        return "online=\(online) lock=\(lockText) soc=\(soc) ac=\(ac) trunk=\(trunk)"
+    }
+
     // MARK: - 字段辅助
 
     private static func number(_ value: CarJSON?) -> Double? {
