@@ -1,6 +1,6 @@
 # RK-CAR-001 新版根接入与无感适配器
 
-状态：待处理（等无感 0.98 定版后接线）
+状态：部分完成（2027-01-01：0.98 已并入 main；数据采集页已用真实 SessionVault + PresenceModel 只读导出接通；仍待新 UI 正式根、PresenceVehicleKeyBridge、PresenceAccountService）
 涉及：`ios-spike/KeyPresenceApp.swift`、`ios-spike/SnapshotPanel.swift`、`ios-spike/CarUI/`、`ios-spike/Car/VehicleKeyBridge.swift`、`ios-spike/Car/AccountStore.swift`
 
 ## 背景
