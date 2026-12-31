@@ -1,7 +1,7 @@
 # RK-CAR-003 分支编译工作流
 
-状态：已处理（2026-12-31 通过 Git 凭据 API 写入 `feat/car-control` 分支，提交 `68ed912` 起；后续修正见 `24a1bdc`/`7ad1cc2`）
-需要：有 `workflow` 权限的人（你在 GitHub 网页或本地 git push）把 `.github/workflows/branch-build.yml` 加到 `feat/car-control` 分支。
+状态：已处理（2026-12-31 通过 Git 凭据 API 写入 `feat/car-control` 分支，提交 `68ed912` 起；后续修正见 `24a1bdc`/`7ad1cc2`/`178990f`）
+结果：`178990f` 的 `Branch build (car-control)` 运行（run `52988515095`）branch-checks 通过、macOS 构建成功并上传工件 `KeyPresence-car-control-ipa`；IPA 已下载到 `C:\Users\Admin\Downloads\RisingKey-IOS\KeyPresence-car-control-52988515095.ipa`。
 
 ## 原因
 
