@@ -18,7 +18,7 @@ jobs:
       - name: Run car-control offline Swift checks (Linux Swift 6.0)
         run: |
           docker run --rm -v "$PWD":/src:ro -w /src swift:6.0 \
-            sh -c 'set -e; cat ios-spike/Car/CarJSON.swift ios-spike/Car/CarModels.swift ios-spike/Car/CarCommand.swift ios-spike/Car/CommandRunPolicy.swift Tests/CarCommandChecks.swift > /tmp/car-command.swift && swift /tmp/car-command.swift; cat ios-spike/Car/CarJSON.swift ios-spike/Car/CarModels.swift ios-spike/Car/CarCommand.swift ios-spike/Car/CloudCommandTable.swift ios-spike/Car/CommandRunPolicy.swift ios-spike/Car/CommandResultParsing.swift ios-spike/Car/CarSnapshotMapper.swift ios-spike/Car/TravelScene.swift ios-spike/Car/ProbeHarness.swift Tests/CarCloudChecks.swift > /tmp/car-cloud.swift && swift /tmp/car-cloud.swift'
+            sh -c 'set -e; swiftc -parse-as-library ios-spike/Car/CarJSON.swift ios-spike/Car/CarModels.swift ios-spike/Car/CarCommand.swift ios-spike/Car/CommandRunPolicy.swift Tests/CarCommandChecks.swift -o /tmp/car-command && /tmp/car-command; swiftc -parse-as-library ios-spike/Car/CarJSON.swift ios-spike/Car/CarModels.swift ios-spike/Car/CarCommand.swift ios-spike/Car/CloudCommandTable.swift ios-spike/Car/CommandRunPolicy.swift ios-spike/Car/CommandResultParsing.swift ios-spike/Car/CarSnapshotMapper.swift ios-spike/Car/TravelScene.swift ios-spike/Car/ProbeHarness.swift Tests/CarCloudChecks.swift -o /tmp/car-cloud && /tmp/car-cloud'
 
   build:
     needs: branch-checks
