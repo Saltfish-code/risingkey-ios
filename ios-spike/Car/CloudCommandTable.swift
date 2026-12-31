@@ -177,7 +177,9 @@ enum CloudCommandTable {
     private static func windowCandidates(action: CarWindowAction, targets: Set<CarWindow>) -> [CloudCommandCandidate] {
         // WindowAction: close=1/open=2/vent=3（A 数值）。官方字符串有 setter 名：
         // setFrontLeftWindowAction / setFrontRightWindowAction / setBackLeftWindowAction / setBackRightWindowAction（B）。
-        func keys(_ prefix: String) -> [String: CarJSON] {
+        // 属性名风格：frontLeftWindowAction / frontRightWindowAction / backLeftWindowAction / backRightWindowAction；
+        // set 原样风格：setFrontLeftWindowAction ...
+        func keys(propertyStyle: Bool) -> [String: CarJSON] {
             var out: [String: CarJSON] = [:]
             for target in targets {
                 let suffix: String
@@ -187,13 +189,19 @@ enum CloudCommandTable {
                 case .rearLeft: suffix = "BackLeftWindowAction"
                 case .rearRight: suffix = "BackRightWindowAction"
                 }
-                out[prefix + suffix] = .int(Int64(action.rawValue))
+                let key: String
+                if propertyStyle {
+                    key = suffix.prefix(1).lowercased() + suffix.dropFirst()
+                } else {
+                    key = "set" + suffix
+                }
+                out[key] = .int(Int64(action.rawValue))
             }
             return out
         }
         return [
-            CloudCommandCandidate(application: keys(""), note: "每个目标窗一个字段（属性名小写）", evidence: "A 数值；B setter 推断"),
-            CloudCommandCandidate(application: keys("set"), note: "每个目标窗一个字段（set 前缀原样）", evidence: "A 数值；B 字符串原样"),
+            CloudCommandCandidate(application: keys(propertyStyle: true), note: "每个目标窗一个字段（属性名小写）", evidence: "A 数值；B setter 推断"),
+            CloudCommandCandidate(application: keys(propertyStyle: false), note: "每个目标窗一个字段（set 前缀原样）", evidence: "A 数值；B 字符串原样"),
             CloudCommandCandidate(application: ["vehWindowSwitchState": .int(Int64(action.rawValue))],
                                   note: "单个 vehWindowSwitchState", evidence: "A 数值；B 状态同名字段"),
             CloudCommandCandidate(application: ["windowAction": .int(Int64(action.rawValue))],
