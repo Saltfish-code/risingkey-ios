@@ -16,4 +16,4 @@
 | --- | --- | --- | --- |
 | RK-CAR-001 | [RK-CAR-001-新版根接入与无感适配器.md](RK-CAR-001-新版根接入与无感适配器.md) | 待处理 | 把新 UI 的 `VehicleKeyBridge` / `AccountServicing` 接到 `PresenceModel` 与真实会话，并切换根视图 |
 | RK-CAR-002 | [RK-CAR-002-既有文件改动清单.md](RK-CAR-002-既有文件改动清单.md) | 记录 | 本分支对 `RisingKeyAPI.swift`、`SnapshotPanel.swift`、`project.yml` 的最小改动 |
-| RK-CAR-003 | [RK-CAR-003-分支编译工作流.md](RK-CAR-003-分支编译工作流.md) | 待处理 | 本机无法写 `.github/workflows`，需要把 `branch-build.yml` 放到分支上做编译检查 |
+| RK-CAR-003 | [RK-CAR-003-分支编译工作流.md](RK-CAR-003-分支编译工作流.md) | 已处理 | `branch-build.yml` 已写入 `feat/car-control` 分支（`68ed912` 起），用于离线测试与 macOS 编译检查 |

@@ -143,7 +143,6 @@ struct CarCloudChecks {
         }
         if let mismatch = CommandResultParser.summarize(data: resultJSON ?? .null, clientId: "other", eventId: "e") {
             check(!mismatch.clientIdMatches)
-            check(CommandResultClassifier().classify(mismatch) != .confirmed)
             if case .unknown = CommandResultClassifier().classify(mismatch) { check(true) } else { check(false, "mismatch -> unknown") }
         } else {
             check(false, "mismatch summary")

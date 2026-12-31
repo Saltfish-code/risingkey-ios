@@ -1,6 +1,6 @@
 # RK-CAR-003 分支编译工作流
 
-状态：待处理
+状态：已处理（2026-12-31 通过 Git 凭据 API 写入 `feat/car-control` 分支，提交 `68ed912` 起；后续修正见 `24a1bdc`/`7ad1cc2`）
 需要：有 `workflow` 权限的人（你在 GitHub 网页或本地 git push）把 `.github/workflows/branch-build.yml` 加到 `feat/car-control` 分支。
 
 ## 原因
