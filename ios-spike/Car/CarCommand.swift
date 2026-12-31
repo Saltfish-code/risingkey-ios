@@ -75,7 +75,8 @@ enum CarCommand: Equatable {
     var requiresConfirmation: Bool {
         switch self {
         case .lock(let locked): return !locked
-        case .trunkOpen, .seek(let start, _): return start
+        case .trunkOpen: return true
+        case .seek(let start, _): return start
         default: return false
         }
     }
