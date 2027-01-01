@@ -40,41 +40,50 @@ struct CarCloudChecks {
         check(CloudCommandTable.candidates(for: .climatePower(on: false))[0].application["rmtACSwitchState"] == .int(0))
 
         let target = CloudCommandTable.candidates(for: .climateTarget(celsius: 22.5))
-        check(target[0].application["rmtACTargetTemp"] == .double(22.5))
-        check(target[1].application["rmtACTargetTemp"] == .int(22))
+        check(target.count == 3)
+        check(target[0].application["rmtACTargetTemp"] == .int(23), "rounded int first (official A)")
+        check(target[1].application["rmtACTargetTemp"] == .double(22.5), "double fallback")
+        check(target[2].application["rmtACTargetTemp"] == .string("22.5"), "string fallback")
 
         let heat = CloudCommandTable.candidates(for: .seatHeat(seat: .driver, level: 2))
-        check(heat[0].application["level"] == .int(2))
-        check(heat[0].application["seats"] == .array([.int(1)]), "seat id array")
+        check(heat[0].application["seatHeatingLevel"] == .int(2), "official A field")
+        check(heat[0].application["seatHeatingTypes"] == .array([.int(1)]), "seat id array (official A)")
         let heatOff = CloudCommandTable.candidates(for: .seatHeat(seat: .driver, level: 0))
-        check(heatOff[0].application["level"] == .int(4), "level 4 = off")
+        check(heatOff[0].application["seatHeatingLevel"] == .int(4), "level 4 = off (official A)")
         let ventPassenger = CloudCommandTable.candidates(for: .seatVent(seat: .passenger, level: 1))
-        check(ventPassenger[0].application["seats"] == .array([.int(2)]))
-        check(ventPassenger[2].application["SeatVentLevel"] == .int(1), "level/types candidate")
-        check(ventPassenger[3].application["SeatVentLvl"] == .int(1), "state-name candidate")
+        check(ventPassenger[0].application["seatVentLevel"] == .int(1), "official A field")
+        check(ventPassenger[0].application["seatVentTypes"] == .array([.int(2)]), "seat id array (official A)")
+        check(ventPassenger.first(where: { $0.application["SeatVentLevel"] == .int(1) && $0.application["SeatVentTypes"] == .array([.int(2)]) }) != nil, "legacy SeatVentLevel/Types candidate kept")
+        check(ventPassenger.first(where: { $0.application["SeatVentLvl"] == .int(1) }) != nil, "legacy state-name candidate kept")
+        check(heat.first(where: { $0.application["level"] == .int(2) && $0.application["seats"] == .array([.int(1)]) }) != nil, "legacy level/seats candidate kept")
 
         let ventAll = CloudCommandTable.candidates(for: .windows(action: .vent, targets: Set(CarWindow.allCases)))
-        check(ventAll[0].application["frontLeftWindowAction"] == .int(3))
-        check(ventAll[0].application["frontRightWindowAction"] == .int(3))
-        check(ventAll[0].application["backLeftWindowAction"] == .int(3))
-        check(ventAll[0].application["backRightWindowAction"] == .int(3))
-        check(ventAll[1].application["setFrontLeftWindowAction"] == .int(3))
-        check(ventAll[2].application["vehWindowSwitchState"] == .int(3))
+        check(ventAll.count == 2, "all-windows candidates count")
+        check(ventAll[0].application["vehWindowSwitchState"] == .int(3), "official A whole-vehicle first")
+        check(ventAll[1].application["windowAction"] == .int(3), "legacy fallback kept")
         let closeRearLeft = CloudCommandTable.candidates(for: .windows(action: .close, targets: [.rearLeft]))
-        check(closeRearLeft[0].application == ["backLeftWindowAction": .int(1)], "only target window")
+        check(closeRearLeft.isEmpty, "partial window rejected by validation")
+        let ventPartial = CloudCommandTable.candidates(for: .windows(action: .vent, targets: [.frontLeft, .rearRight]))
+        check(ventPartial.isEmpty, "partial window vent rejected by validation")
 
         check(CloudCommandTable.candidates(for: .trunkOpen)[0].application["ldspcSilentUnlckReq"] == .int(15))
         check(CloudCommandTable.candidates(for: .sunShade(open: true))[0].application["rmtSsdCtrlReq"] == .int(100))
         check(CloudCommandTable.candidates(for: .sunShade(open: false))[0].application["rmtSsdCtrlReq"] == .int(0))
         let seek = CloudCommandTable.candidates(for: .seek(start: true, seconds: 5))
-        check(seek[0].application["start"] == .int(1))
-        check(seek[0].application["durationSeconds"] == .int(5))
+        check(seek[0].application["flashLightAndWhistle"] == .int(1), "official A start")
+        check(seek[0].application["duration"] == .int(5), "keep requested seconds for probe")
         let seekStop = CloudCommandTable.candidates(for: .seek(start: false, seconds: 0))
-        check(seekStop[0].application["start"] == .int(0))
-        check(seekStop.last?.application == ["start": .int(0)], "stop-only candidate")
+        check(seekStop[0].application["flashLightAndWhistle"] == .int(0), "official A stop")
+        check(seekStop[0].application["duration"] == .int(30), "official stop duration=30")
+        check(seekStop.last?.application == ["start": .int(0)], "stop-only candidate kept")
         let unlock = CloudCommandTable.candidates(for: .lock(locked: false))
-        check(unlock[0].application["vehLockSwitchState"] == .int(0))
-        check(CloudCommandTable.candidates(for: .lock(locked: true))[0].application["vehLockSwitchState"] == .int(1))
+        check(unlock[0].application["vehLockSwitchState"] == .int(2), "unlock first (official state machine inference)")
+        check(unlock[1].application["vehLockSwitchState"] == .int(1), "reverse fallback")
+        check(unlock.last?.application["vehLockSwitchState"] == .bool(false), "bool fallback kept")
+        let lock = CloudCommandTable.candidates(for: .lock(locked: true))
+        check(lock[0].application["vehLockSwitchState"] == .int(1), "lock first (official state machine inference)")
+        check(lock[1].application["vehLockSwitchState"] == .int(2), "reverse fallback")
+        check(lock.last?.application["vehLockSwitchState"] == .bool(true), "bool fallback kept")
 
         // MARK: 已确认档位与解析器
 
@@ -107,6 +116,52 @@ struct CarCloudChecks {
             check(false, "probe lookup")
         }
         check(CloudCommandResolver.probe(.frontDefrost(on: true), candidateIndex: 0) == nil)
+
+        // MARK: 已确认档位版本化迁移（v1 数组 -> v2 版本化结构）
+
+        let suiteName = "CarCloudChecks.CommandProfile.\(UUID().uuidString)"
+        if let suite = UserDefaults(suiteName: suiteName) {
+            suite.removePersistentDomain(forName: suiteName)
+            defer { suite.removePersistentDomain(forName: suiteName) }
+
+            let v1Key = "car.commandProfiles.v1"
+            let v2Key = "car.commandProfiles.v2"
+            let legacyProfiles = [
+                ConfirmedCommandProfile(contractType: "climate.setPower", commandType: "acSwitch",
+                                        candidateIndex: 0, confirmedAt: Date(timeIntervalSince1970: 1), note: "legacy")
+            ]
+            let legacyData = try! JSONEncoder().encode(legacyProfiles)
+            suite.set(legacyData, forKey: v1Key)
+
+            let migratedStore = UserDefaultsCommandProfileStore(defaults: suite)
+            check(migratedStore.profile(forContractType: "climate.setPower") == nil, "v1 array ignored after migration")
+            check(suite.data(forKey: v1Key) == nil, "v1 key cleared on init/load")
+
+            let migratedResolver = CloudCommandResolver(store: migratedStore)
+            check(migratedResolver.resolve(.climatePower(on: true)) == nil, "legacy v1 profile must not resolve")
+
+            let freshProfile = ConfirmedCommandProfile(contractType: "climate.setPower", commandType: "acSwitch",
+                                                       candidateIndex: 1, confirmedAt: Date(timeIntervalSince1970: 2), note: "v2")
+            migratedStore.save(freshProfile)
+            let reloadedStore = UserDefaultsCommandProfileStore(defaults: suite)
+            let reloaded = reloadedStore.profile(forContractType: "climate.setPower")
+            check(reloaded?.candidateIndex == 1, "v2 profile round trip")
+            check(reloaded?.commandType == "acSwitch")
+            check(reloaded?.note == "v2")
+
+            let badVersion = #"{"version":999,"profiles":[]}"#.data(using: .utf8)!
+            suite.set(badVersion, forKey: v2Key)
+            let badStore = UserDefaultsCommandProfileStore(defaults: suite)
+            check(badStore.profile(forContractType: "climate.setPower") == nil, "unknown version returns nil")
+            check(suite.data(forKey: v1Key) == nil, "v1 key still cleared")
+
+            // v1 data present but v2 is bad version: must not resolve
+            suite.set(legacyData, forKey: v1Key)
+            suite.set(badVersion, forKey: v2Key)
+            let badStore2 = UserDefaultsCommandProfileStore(defaults: suite)
+            check(CloudCommandResolver(store: badStore2).resolve(.climatePower(on: true)) == nil, "bad v2 + legacy v1 must not resolve")
+            check(suite.data(forKey: v1Key) == nil, "legacy v1 cleared when bad v2 present")
+        }
 
         // MARK: 回执解析与分类
 
@@ -168,7 +223,7 @@ struct CarCloudChecks {
         "battVoltage":13.2,"elecConsumePer100Km":15.8,"eventTime":1798000000},
         "ac":{"acStatus":1,"acLTemDspCmd":22.5,"acRTemDspCmd":22.5,"htdRrWndState":1,"dfstState":0},
         "seat":{"flSeatHeatLvl":2,"frSeatVentLvl":1},
-        "hvBattery":{"bmsChargeStatus":10,"bmsOnboardChargeTargetSoc":90},"imcuCharge":{"imcuChrgTrgtSocDspCmd":85},
+        "hvBattery":{"bmsChargeStatus":10,"bmsOnboardChargeTargetSoc":90},"imcuCharge":{"imcuChrgTrgtSocDspCmd":6},
         "steeringWheel":{"steeringWheelHeatingStatus":1}}
         """) ?? .null
         let s = CarSnapshotMapper.snapshot(fromEntireCarInfo: snapshotJSON)
@@ -177,7 +232,7 @@ struct CarCloudChecks {
         check(s.battery?.soc == 65, "soc rounded")
         check(s.battery?.rangeKm == 300)
         check(s.battery?.charging == true, "charge status 10 = fast charging")
-        check(s.battery?.chargeLimitPct == 85, "imcu charge limit preferred")
+        check(s.battery?.chargeLimitPct == 90, "imcu charge limit 6 -> 90%")
         check(s.security?.locked == true, "vehLockingState 2 = locked")
         check(s.security?.trunkOpen == false)
         check(s.security?.windows == CarSnapshot.Windows(fl: 0, fr: 2, rl: 1, rr: 1))
@@ -211,6 +266,45 @@ struct CarCloudChecks {
         check(CarSnapshotMapper.snapshot(fromEntireCarInfo: .object(["isOnLine": .int(0)])).vehicle.online == false)
         check(CarSnapshotMapper.snapshot(fromEntireCarInfo: .object(["isOnLine": .int(2), "isConnected": .int(1)])).vehicle.online == true)
         check(CarSnapshotMapper.snapshot(fromEntireCarInfo: .object(["door": .object(["trunkOpenStatus": .int(1)])])).security?.trunkOpen == true)
+
+        // 充电上限状态码解码（官方 4.3.2 / 反编译 A）：6->90, 7->100, 其它合法整数->80
+        check(CarSnapshotMapper.snapshot(fromEntireCarInfo: .object(["imcuCharge": .object(["imcuChrgTrgtSocDspCmd": .int(7)])])).battery?.chargeLimitPct == 100, "charge limit 7 -> 100%")
+        check(CarSnapshotMapper.snapshot(fromEntireCarInfo: .object(["imcuCharge": .object(["imcuChrgTrgtSocDspCmd": .int(5)])])).battery?.chargeLimitPct == 80, "charge limit 5 -> 80%")
+        check(CarSnapshotMapper.snapshot(fromEntireCarInfo: .object(["imcuCharge": .object(["imcuChrgTrgtSocDspCmd": .int(8)])])).battery?.chargeLimitPct == 80, "charge limit 8 -> 80%")
+        check(CarSnapshotMapper.snapshot(fromEntireCarInfo: .object(["hvBattery": .object(["bmsOnboardChargeTargetSoc": .int(6)])])).battery?.chargeLimitPct == 90, "hv fallback 6 -> 90%")
+        check(CarSnapshotMapper.snapshot(fromEntireCarInfo: .object(["hvBattery": .object(["BMSOnboardChargeTargetSOC": .int(6)])])).battery?.chargeLimitPct == 90, "hv fallback PascalCase 6 -> 90%")
+        check(CarSnapshotMapper.snapshot(fromEntireCarInfo: .object(["imcuCharge": .object(["IMCUChrgTrgtSOCDspCmd": .int(6)])])).battery?.chargeLimitPct == 90, "imcu PascalCase 6 -> 90%")
+        check(CarSnapshotMapper.snapshot(fromEntireCarInfo: .object([:])).battery?.chargeLimitPct == nil, "charge limit missing -> nil")
+
+        // 真实云端 PascalCase 字段形状（脱敏示例）
+        let pascalJSON = CarJSON.parse(#"{"IsOnLine":1,"IsConnected":1,"UpdateTime":1798808826393,"OffLineTime":1798808826393,"OnLineTime":1798808511176,"Period":{"EventTime":1798808823201,"BattSOC":86,"BMSPackSOCDsp":86.7,"IMCUVehElecRng":414,"VehOdo":72141,"BattVoltage":12.559545,"FrontLeftTirePressure":276,"FrontRightTirePressure":276,"RearLeftTirePressure":272,"RearRightTirePressure":280,"FLTireTem":10,"FRTireTem":10,"RLTireTem":10,"RRTireTem":10,"FrontLeftWindowPosition":0,"FrontRightWindowPosition":0,"RearLeftWindowPosition":0,"RearRightWindowPosition":0,"latitude":29.700359,"longitude":106.590438},"Lock":{"VehLockingState":3},"Door":{"TrunkOpenStatus":0},"AC":{"ACStatus":0,"ACOnOffDspCmd":0,"ACLTemDspCmd":26,"ACRTemDspCmd":26,"HtdRrWndState":0},"Seat":{"FLSeatHeatLvl":0,"FRSeatHeatLvl":0,"FLSeatVentLvl":0,"FRSeatVentLvl":0},"SteeringWheel":{"SteeringWheelHeatingStatus":0},"HVBattery":{"BMSChargeStatus":0,"BMSOnboardChargeTargetSOC":6},"IMCUCharge":{"IMCUChrgTrgtSOCDspCmd":6}}"#) ?? .null
+        let p = CarSnapshotMapper.snapshot(fromEntireCarInfo: pascalJSON)
+        check(p.vehicle.online == true, "pascal online")
+        check(p.security?.locked == true, "pascal locked")
+        check(p.battery?.soc == 87, "pascal soc prefers BMSPackSOCDsp")
+        check(p.battery?.rangeKm == 414, "pascal range")
+        check(p.telemetry?.odometerKm == 72141, "pascal odo")
+        if let v = p.telemetry?.voltage12v { check(abs(v - 12.559545) < 0.0001, "pascal voltage") } else { check(false, "pascal voltage missing") }
+        check(p.tires?.fl?.bar == 2.76, "pascal tire bar kPa/100")
+        check(p.tires?.fl?.tempC == 10, "pascal tire temp")
+        check(p.security?.windows == CarSnapshot.Windows(fl: 0, fr: 0, rl: 0, rr: 0), "pascal windows")
+        check(p.security?.anyWindowOpen == false, "pascal anyWindowOpen")
+        check(p.security?.trunkOpen == false, "pascal trunk")
+        check(p.climate?.power == false, "pascal ac off")
+        check(p.climate?.targetC == 26, "pascal ac target")
+        check(p.battery?.charging == false, "pascal not charging")
+        check(p.battery?.chargeLimitPct == 90, "pascal charge limit 6 -> 90%")
+        check(p.location?.lat == 29.700359, "pascal lat")
+        check(p.location?.lng == 106.590438, "pascal lng")
+        check(p.location?.updatedAt == Date(timeIntervalSince1970: 1_798_808_823_201.0 / 1000.0), "pascal location updatedAt from Period.EventTime")
+        check(p.vehicle.lastSyncAt == Date(timeIntervalSince1970: 1_798_808_826_393.0 / 1000.0), "pascal lastSyncAt from UpdateTime")
+        if let sync = p.vehicle.lastSyncAt, let ev = p.location?.updatedAt { check(sync > ev, "UpdateTime newer than EventTime") } else { check(false, "pascal times missing") }
+
+        let pascalOffline = CarJSON.parse(#"{"IsOnLine":0,"IsConnected":0,"Lock":{"VehLockingState":3},"HVBattery":{"BMSChargeStatus":0}}"#) ?? .null
+        let po = CarSnapshotMapper.snapshot(fromEntireCarInfo: pascalOffline)
+        check(po.vehicle.online == false, "pascal offline")
+        check(po.security?.locked == true, "pascal lock state 3")
+        check(po.battery?.charging == false, "pascal BMSChargeStatus 0 not charging")
 
         // MARK: 车辆列表
 
@@ -310,6 +404,42 @@ struct CarCloudChecks {
         check(ProbeEvaluation.summaryLine(record).contains("HTTP 200"))
         check(ProbeEvaluation.summaryLine(record).contains("已确认有效"))
 
+        // MARK: ExtraProbe 日志：最新在前，最多 40 条
+
+        let probeSuiteName = "CarCloudChecks.ExtraProbeLog.\(UUID().uuidString)"
+        if let probeSuite = UserDefaults(suiteName: probeSuiteName) {
+            probeSuite.removePersistentDomain(forName: probeSuiteName)
+            defer { probeSuite.removePersistentDomain(forName: probeSuiteName) }
+            let store = UserDefaultsExtraProbeLogStore(defaults: probeSuite)
+            var records: [ExtraProbeRecord] = []
+            for i in 1...41 {
+                // i=1 最旧 ... i=41 最新；构造为“最新在前”
+                let record = ExtraProbeRecord(
+                    id: UUID(),
+                    at: Date(timeIntervalSince1970: Double(i)),
+                    title: "r\(i)",
+                    kind: "charge",
+                    requestSummary: "s\(i)",
+                    httpStatus: 200,
+                    businessCode: 200,
+                    businessMessage: nil,
+                    resultSummary: "ok",
+                    note: "n\(i)"
+                )
+                records.insert(record, at: 0)
+            }
+            check(records.count == 41)
+            check(records.first?.title == "r41", "newest first before save")
+            check(records.last?.title == "r1", "oldest last before save")
+            store.save(records)
+            let reloadedStore = UserDefaultsExtraProbeLogStore(defaults: probeSuite)
+            let loaded = reloadedStore.load()
+            check(loaded.count == 40, "trimmed to 40")
+            check(loaded.first?.title == "r41", "newest kept")
+            check(loaded.last?.title == "r2", "oldest dropped")
+            check(!loaded.contains(where: { $0.title == "r1" }), "oldest r1 dropped")
+        }
+
         // MARK: 请求体
 
         let request = CloudCommandRequest(commandType: "acSwitch", application: ["rmtACSwitchState": .int(2)],
@@ -322,6 +452,17 @@ struct CarCloudChecks {
         check(CloudCommandRequest(commandType: "acSwitch", application: ["a": 1], clientId: "bad client", needSendMsg: 0, timestampMs: 1).body() == nil)
         check(CloudCommandRequest(commandType: "acSwitch", application: [:], clientId: "client", needSendMsg: 0, timestampMs: 1).body() == nil)
         check(CloudCommandRequest(commandType: "acSwitch", application: ["a": 1], clientId: "client", needSendMsg: 0, timestampMs: 0).body() == nil)
+        let chargeRequest = ChargeCommandRequest(path: "car/charge/chrgng", application: ["chargeStatus": .int(1)],
+                                                 clientId: "LSVCHARGETESTVIN1", timestampMs: 1700000000000)
+        let chargeBody = chargeRequest.body()
+        check(chargeBody?.objectValue?["clientId"] == .string("LSVCHARGETESTVIN1"))
+        check(chargeBody?.objectValue?["timestamp"] == .int(1700000000000))
+        check(chargeBody?.objectValue?["application"] == .object(["chargeStatus": .int(1)]))
+        check(chargeBody?.objectValue?["needSendMsg"] == nil, "charge body has no needSendMsg")
+        check(ChargeCommandRequest(path: "", application: ["a": 1], clientId: "VIN", timestampMs: 1).body() == nil)
+        check(ChargeCommandRequest(path: "car/charge/chrgng", application: [:], clientId: "VIN", timestampMs: 1).body() == nil)
+        check(ChargeCommandRequest(path: "car/charge/chrgng", application: ["a": 1], clientId: "bad client", timestampMs: 1).body() == nil)
+        check(ChargeCommandRequest(path: "car/charge/chrgng", application: ["a": 1], clientId: "VIN", timestampMs: 0).body() == nil)
 
 
         // MARK: M06 位置/时间/坐标

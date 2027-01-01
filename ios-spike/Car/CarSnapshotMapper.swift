@@ -3,40 +3,55 @@ import Foundation
 /// `getEntireCarInfo` 的字段名来自 `reverse/extra/models/VehicleInfo*.java` 与 `docs/06`。
 /// 数值语义（锁态、门窗、充电码、胎压单位、车窗开度）尚未真机核对，集中放在这里，
 /// 核对后只改本文件；无法确定的字段返回 nil，界面显示「未知」。
+private extension Dictionary where Key == String, Value == CarJSON {
+    /// 大小写不敏感取值：云端字段名可能是 PascalCase（如 IsOnLine/Period/FLTireTem），也可能是 lowerCamelCase。
+    func ci(_ key: String) -> CarJSON? {
+        if let value = self[key] { return value }
+        let lower = key.lowercased()
+        for (k, v) in self where k.lowercased() == lower {
+            return v
+        }
+        return nil
+    }
+}
+
 enum CarSnapshotMapper {
     static func snapshot(fromEntireCarInfo data: CarJSON, now: Date = Date()) -> CarSnapshot {
         let root = data.objectValue ?? [:]
         var snapshot = CarSnapshot()
 
         // 车辆在线与报告时间（语义见 VehicleStatus.isVehicleOnline / getLatestVehicleReportTimeMs）
-        let online = root["isOnLine"]?.intValue
+        let online = root.ci("isOnLine")?.intValue
         if let online {
-            snapshot.vehicle.online = online == 1 ? true : (online == 0 ? false : root["isConnected"]?.intValue == 1)
-        } else if let connected = root["isConnected"]?.intValue {
+            snapshot.vehicle.online = online == 1 ? true : (online == 0 ? false : root.ci("isConnected")?.intValue == 1)
+        } else if let connected = root.ci("isConnected")?.intValue {
             snapshot.vehicle.online = connected == 1
         }
         snapshot.vehicle.requestedAt = now
         snapshot.vehicle.lastSyncAt = latestReportDate(root: root)
 
-        let period = root["period"]?.objectValue ?? [:]
-        let ac = root["ac"]?.objectValue ?? [:]
-        let lock = root["lock"]?.objectValue ?? [:]
-        let door = root["door"]?.objectValue ?? [:]
-        let seat = root["seat"]?.objectValue ?? [:]
-        let steering = root["steeringWheel"]?.objectValue ?? [:]
-        let hv = root["hvBattery"]?.objectValue ?? [:]
-        let charge = root["imcuCharge"]?.objectValue ?? [:]
+        let period = root.ci("period")?.objectValue ?? [:]
+        let ac = root.ci("ac")?.objectValue ?? [:]
+        let lock = root.ci("lock")?.objectValue ?? [:]
+        let door = root.ci("door")?.objectValue ?? [:]
+        let seat = root.ci("seat")?.objectValue ?? [:]
+        let steering = root.ci("steeringWheel")?.objectValue ?? [:]
+        let hv = root.ci("hvBattery")?.objectValue ?? [:]
+        let charge = root.ci("imcuCharge")?.objectValue ?? [:]
 
         // 电量与充电（VehicleStatus.getSocPercent / chargeStatusLabel）
         var battery = CarSnapshot.Battery()
-        if let soc = number(period["bmsPackSocDsp"]) ?? number(period["bmsPackSoc"]) ?? number(period["battSoc"]) {
+        if let soc = number(period.ci("bmsPackSocDsp")) ?? number(period.ci("bmsPackSoc")) ?? number(period.ci("battSoc")) {
             battery.soc = soc.rounded()
         }
-        if let range = number(period["imcuVehElecRng"]) { battery.rangeKm = range.rounded() }
-        battery.sohPct = number(period["bmsPackSoh"])
-        if let remain = number(period["chargingRemainTime"]) { battery.remainMin = Int(remain.rounded()) }
-        battery.chargeLimitPct = number(charge["imcuChrgTrgtSocDspCmd"]) ?? number(hv["bmsOnboardChargeTargetSoc"])
-        if let status = hv["bmsChargeStatus"]?.intValue {
+        if let range = number(period.ci("imcuVehElecRng")) { battery.rangeKm = range.rounded() }
+        battery.sohPct = number(period.ci("bmsPackSoh"))
+        if let remain = number(period.ci("chargingRemainTime")) { battery.remainMin = Int(remain.rounded()) }
+        battery.chargeLimitPct = decodeChargeLimitPct(
+            primary: charge.ci("imcuChrgTrgtSocDspCmd"),
+            fallback: hv.ci("bmsOnboardChargeTargetSoc")
+        )
+        if let status = hv.ci("bmsChargeStatus")?.intValue {
             // 1 慢充中、10 快充中、12 混合充电中；其余（含 2 充电完成）不算正在充电。
             battery.charging = [1, 10, 12].contains(Int(status))
             battery.chargeStatusCode = Int(status)
@@ -47,67 +62,67 @@ enum CarSnapshotMapper {
 
         // 门锁、尾门、车窗（VehicleStatus.isLocked：0/1 未锁，2/3/4 已锁）
         var security = CarSnapshot.Security()
-        if let rawLock = lock["vehLockingState"]?.intValue {
+        if let rawLock = lock.ci("vehLockingState")?.intValue {
             switch rawLock {
             case 0, 1: security.locked = false
             case 2, 3, 4: security.locked = true
             default: security.locked = nil
             }
         }
-        if let trunk = door["trunkOpenStatus"]?.intValue {
+        if let trunk = door.ci("trunkOpenStatus")?.intValue {
             // getAnyDoorOpen 把非 0 一律当作开启。
             security.trunkOpen = trunk != 0
         }
         var windows = CarSnapshot.Windows()
-        windows.fl = normalizeWindow(period["frontLeftWindowPosition"])
-        windows.fr = normalizeWindow(period["frontRightWindowPosition"])
-        windows.rl = normalizeWindow(period["rearLeftWindowPosition"])
-        windows.rr = normalizeWindow(period["rearRightWindowPosition"])
+        windows.fl = normalizeWindow(period.ci("frontLeftWindowPosition"))
+        windows.fr = normalizeWindow(period.ci("frontRightWindowPosition"))
+        windows.rl = normalizeWindow(period.ci("rearLeftWindowPosition"))
+        windows.rr = normalizeWindow(period.ci("rearRightWindowPosition"))
         security.windows = windows
         snapshot.security = security
 
         // 空调与座椅（acStatus != 0 表示运行；温度占位值 -1/254/255 视为未知）
         var climate = CarSnapshot.Climate()
-        if let acStatus = ac["acStatus"]?.intValue {
+        if let acStatus = ac.ci("acStatus")?.intValue {
             climate.power = acStatus != 0
         }
-        climate.targetC = temperature(ac["acLTemDspCmd"]) ?? temperature(ac["acRTemDspCmd"])
-        climate.cabinC = temperature(period["acInCarTemperature"])
-        climate.outsideC = temperature(period["outsideCarTemperature"])
-        if let rear = ac["htdRrWndState"]?.intValue { climate.rearDefrost = rear == 1 ? true : (rear == 0 ? false : nil) }
-        if let front = ac["dfstState"]?.intValue { climate.frontDefrost = front == 1 ? true : (front == 0 ? false : nil) }
-        climate.driverHeat = level(seat["flSeatHeatLvl"])
-        climate.passengerHeat = level(seat["frSeatHeatLvl"])
-        climate.driverVent = level(seat["flSeatVentLvl"])
-        climate.passengerVent = level(seat["frSeatVentLvl"])
-        if let heat = steering["steeringWheelHeatingStatus"]?.intValue {
+        climate.targetC = temperature(ac.ci("acLTemDspCmd")) ?? temperature(ac.ci("acRTemDspCmd"))
+        climate.cabinC = temperature(period.ci("acInCarTemperature"))
+        climate.outsideC = temperature(period.ci("outsideCarTemperature"))
+        if let rear = ac.ci("htdRrWndState")?.intValue { climate.rearDefrost = rear == 1 ? true : (rear == 0 ? false : nil) }
+        if let front = ac.ci("dfstState")?.intValue { climate.frontDefrost = front == 1 ? true : (front == 0 ? false : nil) }
+        climate.driverHeat = level(seat.ci("flSeatHeatLvl"))
+        climate.passengerHeat = level(seat.ci("frSeatHeatLvl"))
+        climate.driverVent = level(seat.ci("flSeatVentLvl"))
+        climate.passengerVent = level(seat.ci("frSeatVentLvl"))
+        if let heat = steering.ci("steeringWheelHeatingStatus")?.intValue {
             climate.wheelHeat = heat == 1 ? true : (heat == 0 ? false : nil)
         }
         snapshot.climate = climate
 
         // 胎压与温度（display 按 value/100 换算成 bar，见 VehicleStatus.formatTirePressureBar）
         var tires = CarSnapshot.Tires()
-        tires.fl = tire(bar: period["frontLeftTirePressure"], temp: period["flTireTem"])
-        tires.fr = tire(bar: period["frontRightTirePressure"], temp: period["frTireTem"])
-        tires.rl = tire(bar: period["rearLeftTirePressure"], temp: period["rlTireTem"])
-        tires.rr = tire(bar: period["rearRightTirePressure"], temp: period["rrTireTem"])
+        tires.fl = tire(bar: period.ci("frontLeftTirePressure"), temp: period.ci("flTireTem"))
+        tires.fr = tire(bar: period.ci("frontRightTirePressure"), temp: period.ci("frTireTem"))
+        tires.rl = tire(bar: period.ci("rearLeftTirePressure"), temp: period.ci("rlTireTem"))
+        tires.rr = tire(bar: period.ci("rearRightTirePressure"), temp: period.ci("rrTireTem"))
         snapshot.tires = tires
 
         // 里程、能耗、12V（odometer 负值视为未知）
         var telemetry = CarSnapshot.Telemetry()
-        if let odo = number(period["vehOdo"]), odo >= 0 { telemetry.odometerKm = odo.rounded() }
-        telemetry.consumptionKwhPer100Km = number(period["elecConsumePer100Km"]) ?? number(period["elecConsumeRunning"])
-        telemetry.voltage12v = number(period["battVoltage"])
+        if let odo = number(period.ci("vehOdo")), odo >= 0 { telemetry.odometerKm = odo.rounded() }
+        telemetry.consumptionKwhPer100Km = number(period.ci("elecConsumePer100Km")) ?? number(period.ci("elecConsumeRunning"))
+        telemetry.voltage12v = number(period.ci("battVoltage"))
         snapshot.telemetry = telemetry
 
         // 位置：只接受有效坐标；时间只绑定 period 同源采集时间，缺失保持 nil。
-        let lat = number(period["latitude"])
-        let lng = number(period["longitude"])
+        let lat = number(period.ci("latitude"))
+        let lng = number(period.ci("longitude"))
         if CarCoordinate.isValid(latitude: lat, longitude: lng) {
             var location = CarSnapshot.Location()
             location.lat = lat
             location.lng = lng
-            location.updatedAt = normalizedDate(period["eventTime"])
+            location.updatedAt = normalizedDate(period.ci("eventTime"))
             snapshot.location = location
         } else {
             snapshot.location = nil
@@ -131,6 +146,18 @@ enum CarSnapshotMapper {
         value?.doubleValue
     }
 
+    /// 充电上限状态码解码（官方 4.3.2/反编译 A）：6->90%，7->100%，其它合法整数默认 80%。
+    /// IMCUCharge.IMCUChrgTrgtSOCDspCmd 优先；HVBattery.BMSOnboardChargeTargetSOC 兜底同码域。
+    private static func decodeChargeLimitPct(primary: CarJSON?, fallback: CarJSON?) -> Double? {
+        let raw = primary?.intValue ?? fallback?.intValue
+        guard let raw else { return nil }
+        switch Int(raw) {
+        case 6: return 90
+        case 7: return 100
+        default: return 80
+        }
+    }
+
     private static func dateFromMillis(_ value: CarJSON?) -> Date? {
         normalizedDate(value)
     }
@@ -147,10 +174,10 @@ enum CarSnapshotMapper {
     /// `getLatestVehicleReportTimeMs()`：取 period / basic / lock / updateTime 中最新有效时间；没有可解析时间返回 nil。
     private static func latestReportDate(root: [String: CarJSON]) -> Date? {
         let candidates: [CarJSON?] = [
-            root["updateTime"],
-            root["period"]?.objectValue?["eventTime"],
-            root["basic"]?.objectValue?["eventTime"],
-            root["lock"]?.objectValue?["eventTime"]
+            root.ci("updateTime"),
+            root.ci("period")?.objectValue?.ci("eventTime"),
+            root.ci("basic")?.objectValue?.ci("eventTime"),
+            root.ci("lock")?.objectValue?.ci("eventTime")
         ]
         var best: Date?
         for candidate in candidates {

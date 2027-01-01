@@ -645,8 +645,13 @@ final class PresenceModel: ObservableObject {
     private var lastHeartbeatByte14: UInt8?
     /// 0.91：本连接见过解锁（0c/0d/b14=00）后，车端回锁（0b 或 b14=23）才允许“锁车走远提前重建”。
     private var connectionUnlockedOnce = false
+    private var connectionUnlockedAt: TimeInterval?
+    private var connectionSawCarInUse = false
+    private var lastCarStatusLockNotifyAt: TimeInterval?
     private var awayRebuildArmed = false
     private var awayRebuildPolicy = AwayRebuildPolicy()
+    /// 0.98：超时回锁恢复（离开证据 -> 再接近证据）
+    private var timeoutRelockRecovery = TimeoutRelockRecoveryPolicy()
     /// 0.92：锁车离开后的短暂活跃窗口（默认 2 分钟）；窗口结束后进入后台静默，只保留系统 BLE 回调与挂起连接。
     private static let postLeaveActiveWindow: TimeInterval = 120.0
     private static let quietRSSIInterval: TimeInterval = 15.0
@@ -2252,6 +2257,7 @@ final class PresenceModel: ObservableObject {
         maybeEnterPostLeaveQuiet()
         observeAutoRearm(rssi: rssi)
         observeAwayRebuild(rssi: rssi)
+        observeTimeoutRelockRecovery(rssi: rssi)
     }
 
     /// 0.83：按原厂 UAES SDK 的 DigitalKeyService.b.onSensorChanged 逻辑，认证成功后每 5 秒最多上报一次 03/01：
@@ -2416,10 +2422,13 @@ final class PresenceModel: ObservableObject {
     /// 0.89：收到车端解锁 0c 后清掉走远残留，避免刚解锁又因旧的 away 状态触发一次多余的重连。
     /// 0.91：同步记录本连接已见过解锁，并取消“锁车走远提前重建”等待。
     private func clearRearmAfterUnlock() {
+        connectionUnlockedAt = MonotonicClock.now()
+        connectionSawCarInUse = false
         connectionUnlockedOnce = true
         clearWeakSignalHold()
         awayRebuildArmed = false
         awayRebuildPolicy.reset()
+        timeoutRelockRecovery.cancel()
         clearPostLeaveState()
         awaitingFreshConnectionAfterLock = false
         freshConnectionAfterLock = false
@@ -2430,10 +2439,12 @@ final class PresenceModel: ObservableObject {
 
     /// 0.91：车端 0d（上车/上高压）说明本连接已解锁且进入用车阶段，清掉锁车重建等待并启用行车保护。
     private func noteCarInUse() {
+        connectionSawCarInUse = true
         connectionUnlockedOnce = true
         clearWeakSignalHold()
         awayRebuildArmed = false
         awayRebuildPolicy.reset()
+        timeoutRelockRecovery.cancel()
         clearPostLeaveState()
         awaitingFreshConnectionAfterLock = false
         freshConnectionAfterLock = false
@@ -2451,6 +2462,7 @@ final class PresenceModel: ObservableObject {
               linkUp, connectionRangingStarted, autoRearmEligible,
               knownPeripheralID != nil, !awayRebuildArmed else { return }
         awayRebuildPolicy.reset()
+        timeoutRelockRecovery.cancel()
         awayRebuildArmed = true
         awaitingFreshConnectionAfterLock = true
         freshConnectionAfterLock = false
@@ -2465,13 +2477,28 @@ final class PresenceModel: ObservableObject {
         case 0x00:
             noteParkingLockState(.unlocked, source: "heartbeatB14")
             connectionUnlockedOnce = true
+            connectionUnlockedAt = MonotonicClock.now()
+            connectionSawCarInUse = false
             awayRebuildArmed = false
             awayRebuildPolicy.reset()
+            timeoutRelockRecovery.cancel()
             clearPostLeaveState()
             refreshRearmStatus()
         case 0x23:
+            let now = MonotonicClock.now()
+            let timeoutRelock = TimeoutRelockPolicy.shouldRearmNear(
+                unlockedAt: connectionUnlockedAt, now: now,
+                sawCarInUse: connectionSawCarInUse,
+                lastLockNotifyAt: lastCarStatusLockNotifyAt,
+                carInUseGuard: carInUseGuard)
             noteParkingLockState(.locked, source: "heartbeatB14")
             noteCarLocked(reason: "b14")
+            if timeoutRelock {
+                timeoutRelockRecovery.arm()
+                field.noteProtocol("passiveTimeoutRelock", detail: "armed")
+                append("常驻无感：解锁后未开门超时回锁，等待离开后再靠近")
+                refreshRearmStatus()
+            }
         default:
             break
         }
@@ -2488,6 +2515,17 @@ final class PresenceModel: ObservableObject {
         append("常驻无感：锁车后已走远，提前重建一次连接")
         field.noteProtocol("passiveLockRebuild", detail: "farHold=3s")
         beginAutoRearm(requireFreshSample: false, trigger: "lockAway")
+    }
+
+    /// 0.98：超时回锁后恢复。必须先离开再接近才重连；静止近场、锁通知晚到不触发。
+    private func observeTimeoutRelockRecovery(rssi: Int) {
+        guard timeoutRelockRecovery.isArmed, autoRearmEligible, !autoRearmDisconnecting, !postLeaveQuiet else { return }
+        let now = MonotonicClock.now()
+        if timeoutRelockRecovery.observe(rssi: rssi, at: now) {
+            field.noteProtocol("passiveTimeoutRelockRecover", detail: "leaveThenNear")
+            append("常驻无感：超时回锁后已离开再靠近，自动重连一次")
+            performAutoRearm()
+        }
     }
 
     /// 0.82：靠近后自动断开旧连接并重连一次；只在本轮内执行，失败/超时由原有逻辑终止，不反复重试。
@@ -2553,7 +2591,11 @@ final class PresenceModel: ObservableObject {
         lastRearmSampleAt = nil
         awayRebuildArmed = false
         awayRebuildPolicy.reset()
+        timeoutRelockRecovery.cancel()
         connectionUnlockedOnce = false
+        connectionUnlockedAt = nil
+        connectionSawCarInUse = false
+        lastCarStatusLockNotifyAt = nil
         let notifyVehicle = noteBleDisconnectAppStatus()
         if isPassiveOn {
             append("常驻无感：已有连接，主动断开并重连一次（第 \(n) 次）")
@@ -3009,7 +3051,11 @@ final class PresenceModel: ObservableObject {
             passiveResumeToken += 1
             awayRebuildArmed = false
             awayRebuildPolicy.reset()
+            timeoutRelockRecovery.cancel()
             connectionUnlockedOnce = false
+            connectionUnlockedAt = nil
+            connectionSawCarInUse = false
+            lastCarStatusLockNotifyAt = nil
             clearPostLeaveState()
             passiveStatus = "已开启，准备扫描"
             append(mode == "auto" ? "常驻无感：已自动开启" : "常驻无感：已开启")
@@ -3152,7 +3198,11 @@ final class PresenceModel: ObservableObject {
         clearManualTakeoverDeadline()
         awayRebuildArmed = false
         awayRebuildPolicy.reset()
+        timeoutRelockRecovery.cancel()
         connectionUnlockedOnce = false
+        connectionUnlockedAt = nil
+        connectionSawCarInUse = false
+        lastCarStatusLockNotifyAt = nil
         clearPostLeaveState()
         autoRearmEnabled = false
         passiveStatus = "已停止"
@@ -3223,6 +3273,7 @@ final class PresenceModel: ObservableObject {
            knownPeripheralID != nil || targetPeripheral != nil {
             awayRebuildArmed = false
             awayRebuildPolicy.reset()
+            timeoutRelockRecovery.cancel()
             // 0.92 审查：先清已过期窗口，避免 beginAutoRearm 提前返回时每 0.5 秒重复触发；启动成功由新连接重开窗口。
             postLeaveActiveUntil = nil
             // E73：只统计“窗口到期补重建”分支进入次数；不把可选观察到期接到这里。
@@ -3237,6 +3288,7 @@ final class PresenceModel: ObservableObject {
         clearWeakSignalHold()
         awayRebuildArmed = false
         awayRebuildPolicy.reset()
+        timeoutRelockRecovery.cancel()
         rearm.reset()
         lastRearmSampleAt = nil
         lastConnRSSIRequestAt = nil
@@ -4054,7 +4106,11 @@ final class PresenceModel: ObservableObject {
             }
             awayRebuildArmed = false
             awayRebuildPolicy.reset()
+            timeoutRelockRecovery.cancel()
             connectionUnlockedOnce = false
+            connectionUnlockedAt = nil
+            connectionSawCarInUse = false
+            lastCarStatusLockNotifyAt = nil
             cancelProbe()
             resumeScan = false
             manual = false
@@ -4178,12 +4234,16 @@ final class PresenceModel: ObservableObject {
                     if up {
                         self.passiveLinkBusinessReady = false
                         self.connectionUnlockedOnce = false
+                        self.connectionUnlockedAt = nil
+                        self.connectionSawCarInUse = false
+                        self.lastCarStatusLockNotifyAt = nil
                         self.clearWeakSignalHold()
                         self.signalGate.resetConnectionSamples()
                         self.signalGate.resetScanSamples()
                         self.manualTakeoverRequested = false
                         self.awayRebuildArmed = false
                         self.awayRebuildPolicy.reset()
+                        self.timeoutRelockRecovery.cancel()
                         // 0.92：新连接退出后台静默；若这是锁车后的新连接，重新起算 2 分钟活跃窗口，到期再静默。
                         self.postLeaveQuiet = false
                         if self.awaitingFreshConnectionAfterLock {
@@ -4218,8 +4278,12 @@ final class PresenceModel: ObservableObject {
                             self.append("人工接手连接已断开，自动常驻恢复接管")
                         }
                         self.connectionUnlockedOnce = false
+                        self.connectionUnlockedAt = nil
+                        self.connectionSawCarInUse = false
+                        self.lastCarStatusLockNotifyAt = nil
                         self.awayRebuildArmed = false
                         self.awayRebuildPolicy.reset()
+                        self.timeoutRelockRecovery.cancel()
                         self.rkeBusy = false
                         self.rkeActionUsed = false
                         self.rkeStatus = "连接已断开，未测试"
@@ -4351,7 +4415,11 @@ final class PresenceModel: ObservableObject {
             clearWeakSignalHold()
             awayRebuildArmed = false
             awayRebuildPolicy.reset()
+            timeoutRelockRecovery.cancel()
             connectionUnlockedOnce = false
+            connectionUnlockedAt = nil
+            connectionSawCarInUse = false
+            lastCarStatusLockNotifyAt = nil
             // 0.98（E53/E58）：内部换轮保留锁后活跃窗口/静默观察状态，避免每轮重建把窗口清掉。
             if !passiveInternalRestart { clearPostLeaveState() }
             refreshRearmStatus()
@@ -4617,6 +4685,9 @@ final class PresenceModel: ObservableObject {
                     // 0.91：车端回锁通知。本连接解锁过才允许进入“锁车走远提前重建”等待。
                     field.noteProtocol("carStatusLock", detail: "msg=3/2 value=0b")
                     append("车端通知已上锁")
+                    lastCarStatusLockNotifyAt = MonotonicClock.now()
+                    connectionUnlockedAt = nil
+                    timeoutRelockRecovery.cancel()
                     noteParkingLockState(.locked, source: "carStatus0b")
                     noteCarLocked(reason: "0b")
                 } else if valueHex == "0c" {

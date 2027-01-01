@@ -23,6 +23,7 @@ struct DebugDataView: View {
 
     @Environment(\.carPalette) private var p
     @State private var showProbe = false
+    @State private var showExtraProbe = false
     @State private var expandedStepIDs: Set<String> = []
     @State private var expandedSectionIDs: Set<String> = []
     @State private var copiedLabel: String?
@@ -31,6 +32,7 @@ struct DebugDataView: View {
     @State private var sharePayload: PreparedSharePayload?
     @State private var sharedLabel: String?
     @State private var showNewRoundConfirm = false
+    @State private var guideExpanded = true
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -38,6 +40,7 @@ struct DebugDataView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     topBar
                     goalCard
+                    guideCard
                     statusCard
                     storageWarningCard
                     progressCard
@@ -64,6 +67,16 @@ struct DebugDataView: View {
             ProbeSheet(snapshotProvider: { center.currentSnapshotLine() },
                        refreshSnapshot: { await center.refreshSnapshotSummaryForProbe() })
                 .environmentObject(center.probeRunner)
+                .environment(\.carPalette, p)
+                .presentationDetents([.large])
+                .presentationBackground(p.sheet)
+        }
+
+        .sheet(isPresented: $showExtraProbe, onDismiss: {
+            center.syncExtraProbeSection()
+        }) {
+            ExtraProbeSheet(snapshotProvider: { center.currentSnapshotLine() })
+                .environmentObject(center.extraProbeRunner)
                 .environment(\.carPalette, p)
                 .presentationDetents([.large])
                 .presentationBackground(p.sheet)
@@ -158,7 +171,7 @@ struct DebugDataView: View {
             .buttonStyle(CarSecondaryButtonStyle())
             .disabled(cloudBusy)
 
-            Text("必须现场：第 7 步本机无感日志（后台事件/停车周期/现场摘要）；可联网补采：云端车辆列表/整车/驾驶/场景，每段记录实际采集时间并标注补采；第 8 步车控联调可选，可跳过，不计入只读采集完成条件。")
+            Text("必须现场：第 7 步本机无感日志（后台事件/停车周期/现场摘要）。云端车辆/整车/驾驶/场景可事后联网补采，按实际时间记录并标注补采。第 8 步车控联调与充电/唤醒联调都可选，均不计入只读采集完成条件。")
                 .font(.car(11))
                 .foregroundStyle(p.text3)
                 .fixedSize(horizontal: false, vertical: true)
@@ -202,6 +215,151 @@ struct DebugDataView: View {
         } message: {
             Text("会新开空白轮次，不继承旧轮完成度；历史轮次保留在归档中。")
         }
+    }
+
+    // MARK: - 现场采集引导
+
+    private var guideCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.18)) { guideExpanded.toggle() }
+            } label: {
+                HStack(spacing: 8) {
+                    Text("现场采集引导").font(.car(14, weight: .bold)).foregroundStyle(p.text)
+                    Spacer()
+                    Text(guideExpanded ? "收起" : "展开")
+                        .font(.car(11, weight: .semibold))
+                        .foregroundStyle(p.text3)
+                    Image(systemName: guideExpanded ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(p.text3)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Text("下一步建议：\(guideNextSuggestion)")
+                .font(.car(12, weight: .semibold))
+                .foregroundStyle(p.accent)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if guideExpanded {
+                VStack(alignment: .leading, spacing: 8) {
+                    guideStepRow(index: "1", title: "现场实测", state: guideLocalState,
+                                 detail: "自然接近/离车；可顺手加手动标记。至少两个不同时间标记才会记为“覆盖已核实”，不标记也能导出但会标未核实。停稳后点“仅采无感日志”。")
+                    guideStepRow(index: "2", title: "云端只读", state: guideCloudState,
+                                 detail: "点“补采云端车况”（车辆列表/整车/驾驶/场景列表/场景详情）。地库无网可回家或信号好时再补。")
+                    guideStepRow(index: "3", title: "可选联调", state: guideProbeState,
+                                 detail: "第 8 步车控联调与充电/唤醒联调可选，不做不影响只读采集完成度。充电/唤醒会实际操作车辆，需安全确认。")
+                    guideStepRow(index: "4", title: "导出", state: guideExportState,
+                                 detail: "第 9 步复制/分享会先固化结束时间、刷新第 7 步本机日志再生成清单；缺项与覆盖核实会如实标注。")
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .carCard(padding: 14, radius: 20)
+    }
+
+    private func guideStepRow(index: String, title: String, state: (label: String, color: Color), detail: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text(index)
+                .font(.car(11, weight: .bold))
+                .foregroundStyle(p.accent)
+                .frame(width: 20, height: 20)
+                .background(Circle().fill(p.accentSoft))
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(title).font(.car(12, weight: .bold)).foregroundStyle(p.text)
+                    Text(state.label)
+                        .font(.car(10, weight: .semibold))
+                        .foregroundStyle(state.color)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(state.color.opacity(0.12)))
+                }
+                Text(detail)
+                    .font(.car(11))
+                    .foregroundStyle(p.text2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func stepStatus(for id: String) -> DebugStepStatus {
+        center.steps.first(where: { $0.id == id })?.status ?? .pending
+    }
+
+    private func isDone(_ status: DebugStepStatus) -> Bool {
+        status == .success || status == .warning || status == .skipped
+    }
+
+    private var guideLocalState: (label: String, color: Color) {
+        let status = stepStatus(for: DebugStepID.localLogs)
+        if isDone(status) { return ("已采集", p.mint) }
+        if status == .running { return ("采集中", p.accent) }
+        if status == .failed { return ("失败可重试", p.red) }
+        return ("待现场采集", p.amber)
+    }
+
+    private var guideCloudState: (label: String, color: Color) {
+        let ids = [DebugStepID.session, DebugStepID.vehicles, DebugStepID.entire, DebugStepID.driver, DebugStepID.sceneList, DebugStepID.sceneDetails]
+        let relevant = ids.filter { id in
+            if id == DebugStepID.sceneDetails { return center.hasUsableSceneList || stepStatus(for: id) != .pending }
+            return true
+        }
+        let statuses = relevant.map { stepStatus(for: $0) }
+        if statuses.contains(.running) { return ("采集中", p.accent) }
+        let doneCount = statuses.filter { isDone($0) }.count
+        if doneCount == 0 { return ("待补采", p.amber) }
+        if doneCount == statuses.count { return ("已就绪", p.mint) }
+        if statuses.contains(.failed) { return ("部分失败", p.red) }
+        return ("部分完成", p.amber)
+    }
+
+    private var guideProbeState: (label: String, color: Color) {
+        let status = stepStatus(for: DebugStepID.probe)
+        if isDone(status) { return ("已记录/跳过", p.text3) }
+        if status == .running { return ("进行中", p.accent) }
+        return ("可选", p.text3)
+    }
+
+    private var guideExportState: (label: String, color: Color) {
+        if let prepared = center.preparedExport {
+            if center.localLogsChangedAfterPrepared { return ("待刷新", p.amber) }
+            return (prepared.complete ? "已准备（完整）" : "已准备（部分）", prepared.complete ? p.mint : p.amber)
+        }
+        return ("未准备", p.text3)
+    }
+
+    private var guideNextSuggestion: String {
+        let localStatus = stepStatus(for: DebugStepID.localLogs)
+        let cloudIDs = [DebugStepID.session, DebugStepID.vehicles, DebugStepID.entire, DebugStepID.driver, DebugStepID.sceneList] + (center.hasUsableSceneList ? [DebugStepID.sceneDetails] : [])
+        let cloudReady = cloudIDs.allSatisfy { isDone(stepStatus(for: $0)) }
+        let localReady = isDone(localStatus)
+
+        if !localReady {
+            if localStatus == .running || center.runningStepID == DebugStepID.localLogs {
+                return "第 7 步本机无感日志正在采集中，稍等完成后再看云端缺项。"
+            }
+            if localStatus == .failed {
+                return "第 7 步本机日志采集失败，可在现场停稳后重试“仅采无感日志”。"
+            }
+            return "现场停稳后先点“仅采无感日志”（第 7 步），这是本次现场证据的关键。"
+        }
+        if !cloudReady {
+            if center.isCollecting || (center.runningStepID != nil && center.runningStepID != DebugStepID.localLogs) {
+                return "云端车况正在采集中，完成后再看缺项。"
+            }
+            return "联网时点“补采云端车况”，把车辆/整车/驾驶/场景补齐；地库无网可稍后补。"
+        }
+        if center.preparedExport == nil {
+            return "本机与云端已就绪，去第 9 步“准备并保存数据包”，再复制或分享。"
+        }
+        if center.localLogsChangedAfterPrepared {
+            return "导出包已过旧（本机日志有新记录），去第 9 步重新准备后再复制/分享。"
+        }
+        return "已准备好，可复制/分享全部；如又做了新的现场测试，请新建本次采集。"
     }
 
     private var statusCard: some View {
@@ -316,7 +474,7 @@ struct DebugDataView: View {
                 .font(.car(11))
                 .foregroundStyle(p.text3)
                 .fixedSize(horizontal: false, vertical: true)
-            Text("第 8 步车控联调可选跳过，不计入只读采集完成条件；云端各只读步骤相互独立（仅第 6 步场景详情依赖有效场景列表）；失败可重试，已成功的快照与错误历史都会保留。")
+            Text("第 8 步车控联调与充电/唤醒联调可选跳过，不计入只读采集完成条件；云端各只读步骤相互独立（仅第 6 步场景详情依赖有效场景列表）；失败可重试，已成功的快照与错误历史都会保留。")
                 .font(.car(11))
                 .foregroundStyle(p.text3)
                 .fixedSize(horizontal: false, vertical: true)
@@ -633,7 +791,7 @@ struct DebugDataView: View {
             Text("已记录 \(center.probeRunner.records.count) 条探测，已确认档位 \(confirmed)/\(ProbeCatalog.plans.count)。")
                 .font(.car(12, weight: .medium))
                 .foregroundStyle(p.text2)
-            Text("建议顺序：寻车 3 秒 → 停止寻车 → 空调开关/温度 → 后窗除雾 → 座椅加热 → 车窗 → 后备箱 → 锁/解锁。每次只发一条，发完回车旁核实。")
+            Text("建议顺序：寻车 30 秒 → 停止寻车 → 空调开关/温度 → 后窗除雾 → 座椅加热 → 车窗 → 后备箱 → 锁/解锁。每次只发一条，发完回车旁核实。")
                 .font(.car(11))
                 .foregroundStyle(p.text3)
                 .fixedSize(horizontal: false, vertical: true)
@@ -658,6 +816,17 @@ struct DebugDataView: View {
                 }
                 .buttonStyle(CarSecondaryButtonStyle())
             }
+
+            Button {
+                showExtraProbe = true
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "bolt.car")
+                    Text("打开充电与唤醒联调（已记录 \(center.extraProbeRunner.records.count) 条）")
+                }
+                .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(CarSecondaryButtonStyle())
         }
     }
 

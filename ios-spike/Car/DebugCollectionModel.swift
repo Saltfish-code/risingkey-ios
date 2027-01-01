@@ -1,4 +1,5 @@
 import Foundation
+import CoreFoundation
 
 // MARK: - 从 DataCollection.swift 原样迁移的向导步骤与数据段模型
 // 只依赖 Foundation，供离线测试与后续 Center/View 接线共用。
@@ -582,6 +583,178 @@ struct DebugExportInput {
 struct DebugEventCoverage: Equatable {
     let verified: Bool
     let detail: String
+}
+
+enum DebugPrivacyScrub {
+    static func scrubText(sectionID: String, text: String) -> String {
+        guard sectionID.hasPrefix("cloud-") else { return text }
+        return scrubJSONText(text)
+    }
+
+    static func scrubJSONText(_ text: String) -> String {
+        guard let data = text.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data),
+              (object is NSDictionary || object is NSArray) else {
+            return text
+        }
+        let scrubbed = scrubValue(object)
+        guard JSONSerialization.isValidJSONObject(scrubbed),
+              let out = try? JSONSerialization.data(withJSONObject: scrubbed, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]),
+              let string = String(data: out, encoding: .utf8) else {
+            return text
+        }
+        return string
+    }
+
+    static func scrubSection(_ section: CollectedSection) -> CollectedSection {
+        let scrubbed = scrubText(sectionID: section.id, text: section.text)
+        guard scrubbed != section.text else { return section }
+        return CollectedSection(id: section.id, title: section.title, text: scrubbed)
+    }
+
+    static func scrubSnapshot(_ snapshot: DebugSectionSnapshot) -> DebugSectionSnapshot {
+        let scrubbed = scrubText(sectionID: snapshot.sectionID, text: snapshot.text)
+        guard scrubbed != snapshot.text else { return snapshot }
+        return DebugSectionSnapshot(
+            id: snapshot.id,
+            sectionID: snapshot.sectionID,
+            title: snapshot.title,
+            text: scrubbed,
+            collectedAt: snapshot.collectedAt,
+            roundID: snapshot.roundID,
+            isPlaceholder: snapshot.isPlaceholder
+        )
+    }
+
+    static func scrubRound(_ round: DebugRound) -> DebugRound {
+        var copy = round
+        copy.sections = round.sections.map(scrubSection)
+        copy.snapshots = round.snapshots.map(scrubSnapshot)
+        return copy
+    }
+
+    private static func scrubValue(_ value: Any) -> Any {
+        if let dict = value as? NSDictionary {
+            let out = NSMutableDictionary(capacity: dict.count)
+            for case let (rawKey as String, rawValue) in dict {
+                out[rawKey] = scrubValueForKey(rawKey, rawValue)
+            }
+            return out
+        }
+        if let array = value as? NSArray {
+            return array.map { scrubValue($0) }
+        }
+        return value
+    }
+
+    private static func scrubValueForKey(_ key: String, _ value: Any) -> Any {
+        let lower = key.lowercased()
+        if let dict = value as? NSDictionary {
+            let out = NSMutableDictionary(capacity: dict.count)
+            for case let (rawKey as String, rawValue) in dict {
+                out[rawKey] = scrubValueForKey(rawKey, rawValue)
+            }
+            return out
+        }
+        if let array = value as? NSArray {
+            return array.map { scrubValue($0) }
+        }
+
+        if lower == "latitude" || lower == "longitude" {
+            if let number = numericValue(value) {
+                let rounded = (number * 100).rounded() / 100
+                return NSNumber(value: rounded)
+            }
+            return value
+        }
+
+        if isVINKey(lower) {
+            if let string = value as? String { return maskVIN(string) }
+            if let number = value as? NSNumber { return maskVIN(number.stringValue) }
+            return value
+        }
+        if isPlateKey(lower) {
+            if let string = value as? String { return maskPlate(string) }
+            return value
+        }
+        if isPhoneKey(lower) {
+            if let string = value as? String { return maskPhone(string) }
+            if let number = value as? NSNumber { return maskPhone(number.stringValue) }
+            return value
+        }
+        if isIDCardKey(lower) {
+            if let string = value as? String { return maskKeepLast4(string) }
+            if let number = value as? NSNumber { return maskKeepLast4(number.stringValue) }
+            return value
+        }
+        if lower == "enginecode" {
+            if let string = value as? String { return maskKeepLast4(string) }
+            if let number = value as? NSNumber { return maskKeepLast4(number.stringValue) }
+            return value
+        }
+        if isOpaqueIDKey(lower) {
+            if let string = value as? String {
+                return string.isEmpty ? "" : "***"
+            }
+            if let number = value as? NSNumber {
+                return "***"
+            }
+            return value
+        }
+
+        return value
+    }
+
+    private static func numericValue(_ value: Any) -> Double? {
+        if let number = value as? NSNumber {
+            if CFGetTypeID(number) == CFBooleanGetTypeID() { return nil }
+            return number.doubleValue
+        }
+        return nil
+    }
+
+    private static func isVINKey(_ lower: String) -> Bool { lower == "vin" }
+    private static func isPlateKey(_ lower: String) -> Bool { lower == "licenseplate" || lower == "plate" }
+    private static func isPhoneKey(_ lower: String) -> Bool {
+        ["ownerphone", "phone", "mobile", "ownermobile", "tenantphone"].contains(lower)
+    }
+    private static func isIDCardKey(_ lower: String) -> Bool {
+        ["owneridcard", "idcard", "idno", "owneridno"].contains(lower)
+    }
+    private static func isOpaqueIDKey(_ lower: String) -> Bool {
+        ["authuserid", "grantid", "icmid", "userid"].contains(lower)
+    }
+
+    private static func maskVIN(_ raw: String) -> String {
+        if raw.count <= 4 { return String(repeating: "*", count: raw.count) }
+        let suffix = String(raw.suffix(4))
+        return String(repeating: "*", count: raw.count - 4) + suffix
+    }
+
+    private static func maskPlate(_ raw: String) -> String {
+        if raw.isEmpty { return "" }
+        if raw.count > 4 {
+            let prefix = String(raw.prefix(2))
+            let suffix = String(raw.suffix(2))
+            return prefix + "***" + suffix
+        }
+        return "***"
+    }
+
+    private static func maskPhone(_ raw: String) -> String {
+        if raw.isEmpty { return "" }
+        let digits = raw.filter(\.isNumber)
+        if raw.count == 11 && digits.count == 11 {
+            return String(raw.prefix(3)) + "****" + String(raw.suffix(4))
+        }
+        return "***"
+    }
+
+    private static func maskKeepLast4(_ raw: String) -> String {
+        if raw.isEmpty { return "" }
+        if raw.count <= 4 { return String(repeating: "*", count: raw.count) }
+        return String(repeating: "*", count: raw.count - 4) + String(raw.suffix(4))
+    }
 }
 
 enum DebugExportBuilder {
@@ -1293,5 +1466,254 @@ enum DebugExportBuilder {
             resultItems: items,
             localFingerprint: input.localFingerprint
         )
+    }
+}
+
+// MARK: - 充电状态摘要（调试采集附加段，纯逻辑）
+
+enum DebugChargeSummary {
+    /// 当前轮次充电数据段文案：有充电字段时返回摘要；缺失时返回明确占位（不覆盖历史快照）。
+    static func sectionText(fromEntireCarInfo data: CarJSON, snapshot: CarSnapshot) -> String {
+        let text = text(fromEntireCarInfo: data, snapshot: snapshot)
+        if text.isEmpty {
+            return "本次整车响应未包含充电相关字段（历史快照保留）"
+        }
+        return text
+    }
+
+    static func text(fromEntireCarInfo data: CarJSON, snapshot: CarSnapshot) -> String {
+        let root = data.objectValue ?? [:]
+        let hv = ci(root, "hvBattery")?.objectValue ?? [:]
+        let imcu = ci(root, "imcuCharge")?.objectValue ?? [:]
+        let bmsChrgCtrl = ci(root, "bmsChrgCtrl")?.objectValue
+        let bmsDsChrgCtrl = ci(root, "bmsDsChrgCtrl")?.objectValue
+        let door = ci(root, "door")?.objectValue ?? [:]
+        let period = ci(root, "period")?.objectValue ?? [:]
+
+        let hasChargingRelated = !hv.isEmpty || !imcu.isEmpty || bmsChrgCtrl != nil || bmsDsChrgCtrl != nil
+            || periodHasAnyChargingKey(period)
+        guard hasChargingRelated else { return "" }
+
+        var lines: [String] = []
+
+        let statusCode = ci(hv, "bmsChargeStatus")?.intValue
+        let statusLabel = chargeStatusLabel(code: statusCode)
+        if let statusCode {
+            lines.append("充电状态：\(statusCode) \(statusLabel)")
+        } else {
+            lines.append("充电状态：未知")
+        }
+
+        lines.append("充电中：\(yesNoUnknown(isCharging(code: statusCode)))")
+        lines.append("放电中：\(yesNoUnknown(isDischarging(code: statusCode)))")
+
+        lines.append("当前电量：\(percentText(snapshot.battery?.soc))")
+        if let limit = snapshot.battery?.chargeLimitPct, limit.isFinite {
+            lines.append("充电上限：\(formatNumber(limit))%")
+        } else {
+            lines.append("充电上限：未知")
+        }
+        lines.append("续航：\(kmText(snapshot.battery?.rangeKm))")
+        lines.append("电池健康：\(percentText(snapshot.battery?.sohPct))")
+
+        if let remain = snapshot.battery?.remainMin, remain > 0 {
+            lines.append("充电剩余时间：\(remain) 分钟")
+        } else {
+            lines.append("充电剩余时间：未知")
+        }
+
+        lines.append("充电口盖：\(chargeCapText(ci(door, "chargeCapOpenStatus")?.intValue))")
+
+        if let stopReason = ci(hv, "bmsChrgSpRsn")?.intValue {
+            lines.append("充电停止原因码：\(stopReason)")
+        }
+        if let dschrgStop = ci(bmsDsChrgCtrl ?? [:], "bmsDsChrgSpRsn")?.intValue {
+            lines.append("放电停止原因码：\(dschrgStop)")
+        }
+
+        if let v12 = number(ci(period, "battVoltage")) {
+            lines.append("12V 电压：\(formatNumber(v12)) V")
+        } else {
+            lines.append("12V 电压：未知")
+        }
+
+        let packVol = number(ci(period, "bmsPackVol"))
+        let packCrnt = number(ci(period, "bmsPackCrnt"))
+        let packSoc = number(ci(period, "bmsPackSocDsp")) ?? number(ci(period, "bmsPackSoc")) ?? number(ci(period, "battSoc"))
+        lines.append("电池包电压：\(packVol.map { "\(formatNumber($0)) V" } ?? "未知")")
+        lines.append("电池包电流：\(packCrnt.map { "\(formatNumber($0)) A" } ?? "未知")")
+        lines.append("电池包 SOC：\(packSoc.map { "\(formatNumber($0))%" } ?? "未知")")
+
+        if let rawSnippet = rawSnippetJSON(root: root, hv: hv, imcu: imcu, bmsChrgCtrl: bmsChrgCtrl, bmsDsChrgCtrl: bmsDsChrgCtrl, door: door, period: period) {
+            lines.append("")
+            lines.append("充电相关原始字段（不含 PII）：")
+            lines.append(rawSnippet)
+        }
+
+        return lines.joined(separator: "\n")
+    }
+
+    private static let periodChargingKeys: [String] = [
+        "battSoc", "bmsPackSocDsp", "bmsPackSoc", "bmsPackSoh",
+        "bmsPackVol", "bmsPackCrnt", "battVoltage",
+        "chargingRemainTime", "chrgngSpdngTime",
+        "imcuChrgngEstdElecRng", "imcuDschrgngEstdElecRng", "imcuVehElecRng",
+        "eventTime"
+    ]
+
+    private static func periodHasAnyChargingKey(_ period: [String: CarJSON]) -> Bool {
+        guard !period.isEmpty else { return false }
+        for key in periodChargingKeys where ci(period, key) != nil {
+            return true
+        }
+        return false
+    }
+
+    private static func rawSnippetJSON(
+        root: [String: CarJSON],
+        hv: [String: CarJSON],
+        imcu: [String: CarJSON],
+        bmsChrgCtrl: [String: CarJSON]?,
+        bmsDsChrgCtrl: [String: CarJSON]?,
+        door: [String: CarJSON],
+        period: [String: CarJSON]
+    ) -> String? {
+        var out: [String: Any] = [:]
+        if !hv.isEmpty, let obj = jsonObject(ci(root, "hvBattery")) { out["HVBattery"] = obj }
+        if !imcu.isEmpty, let obj = jsonObject(ci(root, "imcuCharge")) { out["IMCUCharge"] = obj }
+        if let bmsChrgCtrl, !bmsChrgCtrl.isEmpty, let obj = jsonObject(ci(root, "bmsChrgCtrl")) { out["BMSChrgCtrl"] = obj }
+        if let bmsDsChrgCtrl, !bmsDsChrgCtrl.isEmpty, let obj = jsonObject(ci(root, "bmsDsChrgCtrl")) { out["BMSDsChrgCtrl"] = obj }
+        if !door.isEmpty, let obj = jsonObject(ci(root, "door")) { out["Door"] = obj }
+
+        if !period.isEmpty {
+            var picked: [String: Any] = [:]
+            for key in periodChargingKeys {
+                if let value = ci(period, key), let any = jsonAny(value) {
+                    picked[canonicalPeriodKey(key, in: period)] = any
+                }
+            }
+            if !picked.isEmpty { out["Period"] = picked }
+        }
+
+        guard !out.isEmpty else { return nil }
+        guard JSONSerialization.isValidJSONObject(out),
+              let data = try? JSONSerialization.data(withJSONObject: out, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]),
+              let text = String(data: data, encoding: .utf8) else {
+            return nil
+        }
+        return text
+    }
+
+    private static func canonicalPeriodKey(_ needle: String, in period: [String: CarJSON]) -> String {
+        let lower = needle.lowercased()
+        for key in period.keys where key.lowercased() == lower {
+            return key
+        }
+        return needle
+    }
+
+    private static func ci(_ dict: [String: CarJSON], _ key: String) -> CarJSON? {
+        if let value = dict[key] { return value }
+        let lower = key.lowercased()
+        for (k, v) in dict where k.lowercased() == lower {
+            return v
+        }
+        return nil
+    }
+
+    private static func number(_ value: CarJSON?) -> Double? {
+        value?.doubleValue
+    }
+
+    private static func chargeStatusLabel(code: Int64?) -> String {
+        guard let code else { return "未知" }
+        switch Int(code) {
+        case 0: return "未插枪"
+        case 1: return "慢充中"
+        case 2: return "充电完成"
+        case 3: return "电池均衡"
+        case 4: return "充电异常"
+        case 5: return "连接中"
+        case 6: return "充放电枪异常"
+        case 7: return "已连接未充电"
+        case 8: return "充电中止"
+        case 9: return "充电已预约"
+        case 10: return "快充中"
+        case 11: return "放电枪已连接"
+        case 12: return "混合充电中"
+        case 13: return "放电中"
+        case 14: return "放电中止"
+        case 15: return "放电结束"
+        default: return "未知"
+        }
+    }
+
+    private static func isCharging(code: Int64?) -> Bool? {
+        guard let code else { return nil }
+        return [1, 10, 12].contains(Int(code))
+    }
+
+    private static func isDischarging(code: Int64?) -> Bool? {
+        guard let code else { return nil }
+        return Int(code) == 13
+    }
+
+    private static func yesNoUnknown(_ value: Bool?) -> String {
+        guard let value else { return "未知" }
+        return value ? "是" : "否"
+    }
+
+    private static func chargeCapText(_ value: Int64?) -> String {
+        guard let value else { return "未知" }
+        switch Int(value) {
+        case 1: return "打开"
+        case 0: return "关闭"
+        default: return "未知(\(value))"
+        }
+    }
+
+    private static func percentText(_ value: Double?) -> String {
+        guard let value, value.isFinite else { return "未知" }
+        return "\(formatNumber(value))%"
+    }
+
+    private static func kmText(_ value: Double?) -> String {
+        guard let value, value.isFinite else { return "未知" }
+        return "\(formatNumber(value)) km"
+    }
+
+    private static func formatNumber(_ value: Double) -> String {
+        if value.rounded() == value {
+            return String(format: "%.0f", value)
+        }
+        let raw = String(format: "%.2f", value)
+        var trimmed = raw
+        while trimmed.contains(".") && trimmed.hasSuffix("0") {
+            trimmed.removeLast()
+        }
+        if trimmed.hasSuffix(".") { trimmed.removeLast() }
+        return trimmed
+    }
+
+    private static func jsonAny(_ value: CarJSON) -> Any? {
+        switch value {
+        case .string(let v): return v
+        case .int(let v): return v
+        case .double(let v): return v
+        case .bool(let v): return v
+        case .null: return NSNull()
+        case .array(let arr): return arr.compactMap { jsonAny($0) }
+        case .object(let obj):
+            var out: [String: Any] = [:]
+            for (k, v) in obj {
+                if let any = jsonAny(v) { out[k] = any }
+            }
+            return out
+        }
+    }
+
+    private static func jsonObject(_ value: CarJSON?) -> Any? {
+        guard let value else { return nil }
+        return jsonAny(value)
     }
 }

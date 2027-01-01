@@ -28,3 +28,23 @@ struct CloudCommandRequest: Equatable {
         "\(commandType) \(CarJSON.object(application).scalarSummary)"
     }
 }
+
+/// 充电命令提交体：`{clientId, timestamp, application}`。
+/// 对应 4.3.2 反编译 A 证据（chrgng/chargeCap/onChargeEndElectric/chargeElectricCurrent）。
+struct ChargeCommandRequest: Equatable {
+    let path: String
+    let application: [String: CarJSON]
+    let clientId: String
+    let timestampMs: Int64
+
+    func body() -> CarJSON? {
+        guard !path.isEmpty, !application.isEmpty, !clientId.isEmpty,
+              clientId.rangeOfCharacter(from: .whitespacesAndNewlines.union(.controlCharacters)) == nil,
+              timestampMs > 0 else { return nil }
+        return .object([
+            "clientId": .string(clientId),
+            "timestamp": .int(timestampMs),
+            "application": .object(application)
+        ])
+    }
+}

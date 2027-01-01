@@ -27,8 +27,10 @@ enum CarSession {
         api.session.keyId = saved["keyId"] ?? ""
         if let uid = saved["userId"], !uid.isEmpty { api.session.userId = uid }
         if let tenant = saved["tenantCode"], !tenant.isEmpty { api.session.tenantCode = tenant }
+        // 官方 4.3.2 CommandExecuteManager.postCommand：CommandRequest.clientId 与 vcResult 查询都用当前车辆 VIN，
+        // 不是设备 ID；服务端按 clientId 查车辆版本中心/控车配置，传设备 ID 会得到业务码 700618。
         return RestoredCloud(client: CarCloudClient(api: api), vin: useVin,
-                             clientId: api.session.deviceHex, saved: saved)
+                             clientId: useVin.count == 17 ? useVin : api.session.deviceHex, saved: saved)
     }
 
     static func maskedVinTail(_ vin: String) -> String {
@@ -74,6 +76,7 @@ final class CarDebugCenter: ObservableObject {
     @Published private(set) var localEvidence: DebugLocalEvidence?
 
     let probeRunner = ProbeRunner()
+    let extraProbeRunner = ExtraProbeRunner()
     private let model: PresenceModel
     private var cloud: CarCloudClient?
     private var cloudVin = ""
@@ -106,6 +109,12 @@ final class CarDebugCenter: ObservableObject {
         loadState()
         didLoadState = true
         syncProbeStepSummary()
+        extraProbeRunner.onChange = { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.syncExtraProbeSection()
+            }
+        }
+        syncExtraProbeSection()
         localLogObserver = self.model.objectWillChange.sink { [weak self] _ in
             Task { @MainActor [weak self] in self?.refreshLocalLogChangeState() }
         }
@@ -139,6 +148,7 @@ final class CarDebugCenter: ObservableObject {
             cloudVin = made.vin
             cloudClientId = made.clientId
             probeRunner.configure(client: made.client, vin: made.vin, clientId: made.clientId)
+            extraProbeRunner.configure(client: made.client, vin: made.vin)
             if made.vin.count == 17 {
                 cloudLine = "云端会话已就绪 · VIN 尾号 \(String(made.vin.suffix(4)))"
             } else {
@@ -149,6 +159,7 @@ final class CarDebugCenter: ObservableObject {
             cloudVin = ""
             cloudClientId = ""
             probeRunner.configure(client: nil, vin: "", clientId: "")
+            extraProbeRunner.configure(client: nil, vin: "")
             cloudLine = "未读取到登录凭证：请先在「我的 > 短信登录」完成登录，回前台后再采集"
         }
         let stageText: String
@@ -225,8 +236,8 @@ final class CarDebugCenter: ObservableObject {
         vehicleKey = round.vehicleKey
         roundStartedAt = round.startedAt
         roundEndedAt = round.endedAt
-        sections = round.sections
-        snapshots = round.snapshots
+        sections = round.sections.map(DebugPrivacyScrub.scrubSection)
+        snapshots = round.snapshots.map(DebugPrivacyScrub.scrubSnapshot)
         latestErrors = round.errors
         markers = round.markers
         snapshotLine = round.snapshotLine.isEmpty ? "车况摘要：尚未采集" : round.snapshotLine
@@ -833,7 +844,7 @@ final class CarDebugCenter: ObservableObject {
             let meaningful = DebugSnapshotQuality.hasMeaningfulContent(jsonObject: jsonObject(data))
             let vehicles = CarVehicleListMapper.vehicles(from: data)
             if !meaningful || vehicles.isEmpty {
-                recordFailure(sectionID: sectionID, title: title, message: "返回空对象或未解析出车辆（原始：\(Self.prettyJSON(data))）")
+                recordFailure(sectionID: sectionID, title: title, message: "返回空对象或未解析出车辆（原始：\(DebugPrivacyScrub.scrubJSONText(Self.prettyJSON(data)))）")
                 let guidance: String
                 if meaningful {
                     guidance = "请求成功但没有解析出车辆，可能字段名不同或账号下暂无车辆；旧的成功车辆数据保持显示，可继续后续步骤并核对接口字段。"
@@ -890,6 +901,13 @@ final class CarDebugCenter: ObservableObject {
             let newLine = "车况摘要：" + CarSnapshotMapper.summaryLine(snapshot)
             snapshotLine = newLine
             upsertSuccessSection(id: sectionID, title: title, text: Self.prettyJSON(data), collectedAt: now)
+            let chargeText = DebugChargeSummary.text(fromEntireCarInfo: data, snapshot: snapshot)
+            let chargeSectionText = DebugChargeSummary.sectionText(fromEntireCarInfo: data, snapshot: snapshot)
+            if !chargeText.isEmpty {
+                upsertSuccessSection(id: "cloud-charge", title: "云端 · 充电状态", text: chargeText, collectedAt: now, persist: false)
+            } else {
+                upsertSection(CollectedSection(id: "cloud-charge", title: "云端 · 充电状态", text: chargeSectionText))
+            }
             let missing = DebugSnapshotQuality.missingFields(snapshot)
             let staleInfo = DebugSnapshotQuality.staleness(lastSyncAt: snapshot.vehicle.lastSyncAt, now: now)
             var issues: [String] = []
@@ -1111,6 +1129,16 @@ final class CarDebugCenter: ObservableObject {
             "RKE：\(model.rkeStatus)"
         ].joined(separator: "\n")
 
+        let sms = model.smsSummary.trimmingCharacters(in: .whitespacesAndNewlines)
+        let loginText: String
+        if !sms.isEmpty {
+            loginText = model.smsSummary
+        } else if model.stage == .ready {
+            loginText = "\(model.diagnosticHeaderText)\n会话状态：已登录（本机保存的会话已恢复；当前进程尚无登录流程事件，未记录本次登录步骤）"
+        } else {
+            loginText = "暂无登录诊断"
+        }
+
         var out: [CollectedSection] = [
             CollectedSection(id: "env", title: "环境与状态", text: env),
             CollectedSection(id: "health", title: "无感常驻健康摘要", text: model.passiveHealthSummary),
@@ -1119,7 +1147,7 @@ final class CarDebugCenter: ObservableObject {
                              text: model.backgroundRuntimeReportText + "\n\n---- 后台事件明细 ----\n" + Self.nonEmpty(model.backgroundRuntimeEventsText, "暂无后台事件")),
             CollectedSection(id: "field", title: "现场摘要与系统日志",
                              text: "---- 现场摘要 ----\n" + Self.nonEmpty(model.fieldSummaryText, "暂无现场摘要") + "\n\n---- 系统日志（脱敏）----\n" + Self.nonEmpty(model.fullLog, "暂无系统日志")),
-            CollectedSection(id: "login", title: "登录诊断", text: Self.nonEmpty(model.smsSummary, "暂无登录诊断"))
+            CollectedSection(id: "login", title: "登录诊断", text: loginText)
         ]
 
         let rawURL = model.rawDiagFileURLForExport
@@ -1197,6 +1225,33 @@ final class CarDebugCenter: ObservableObject {
         return CollectedSection(id: "probe", title: "车控联调探测记录（\(records.count) 条）", text: text)
     }
 
+    func syncExtraProbeSection() {
+        let records = extraProbeRunner.records
+        if records.isEmpty {
+            if sections.contains(where: { $0.id == "extra-probe" }) {
+                sections.removeAll { $0.id == "extra-probe" }
+                stateRevision += 1
+            }
+            return
+        }
+        upsertSection(CollectedSection(id: "extra-probe",
+                                       title: "充电与唤醒联调探测记录（\(records.count) 条）",
+                                       text: extraProbeSection()))
+    }
+
+    private func extraProbeSection() -> String {
+        extraProbeRunner.records.map { record in
+            var lines = ["[\(Self.timestamp(record.at))] \(record.title)",
+                         "请求：\(record.requestSummary)",
+                         "HTTP \(record.httpStatus.map(String.init) ?? "-") · 业务码 \(record.businessCode.map(String.init) ?? "-") · \(record.businessMessage ?? "")",
+                         "回执/结果：\(record.resultSummary ?? "无")"]
+            if !record.note.isEmpty {
+                lines.append("备注：\(record.note)")
+            }
+            return lines.joined(separator: "\n")
+        }.joined(separator: "\n\n")
+    }
+
     func syncProbeStepSummary(opened: Bool = false) {
         let records = probeRunner.records
         let confirmedCount = ProbeCatalog.plans.filter { probeRunner.confirmedProfile(for: $0.command.contractType) != nil }.count
@@ -1209,8 +1264,15 @@ final class CarDebugCenter: ObservableObject {
                 : "可选步骤：尚未进行车控联调。已确认档位 \(confirmedCount)/\(ProbeCatalog.plans.count)。"
         } else {
             let pending = records.filter { $0.verdict == .pending }.count
-            status = pending == 0 ? .success : .warning
-            summary = "可选步骤：已记录 \(records.count) 条，待判定 \(pending) 条，已确认档位 \(confirmedCount)/\(ProbeCatalog.plans.count)。"
+            let failed = records.filter { $0.verdict == .failed }.count
+            let confirmed = records.filter { $0.verdict == .confirmed }.count
+            if pending == 0 && !records.isEmpty && confirmed == 0 && failed == records.count {
+                status = .warning
+                summary = "可选步骤：已记录 \(records.count) 条，全部明确失败，待判定 0 条，已确认档位 \(confirmedCount)/\(ProbeCatalog.plans.count)。"
+            } else {
+                status = pending == 0 ? .success : .warning
+                summary = "可选步骤：已记录 \(records.count) 条，待判定 \(pending) 条，已确认档位 \(confirmedCount)/\(ProbeCatalog.plans.count)。"
+            }
         }
         if step(DebugStepID.probe)?.status != .skipped || opened {
             // 探测步骤的同步不追加 attempts（真实每次探测记录由 ProbeRunner.records 保存，避免页面刷新刷屏历史）。
@@ -1401,7 +1463,8 @@ final class CarDebugCenter: ObservableObject {
 
     /// 成功数据只写这里：更新 sections 并把快照追加到历史（每段保留最近 N 次）。
     private func upsertSuccessSection(id: String, title: String, text: String, collectedAt: Date, isPlaceholder: Bool = false, persist: Bool = true) {
-        let section = CollectedSection(id: id, title: title, text: text)
+        let safeText = DebugPrivacyScrub.scrubText(sectionID: id, text: text)
+        let section = CollectedSection(id: id, title: title, text: safeText)
         if let index = sections.firstIndex(where: { $0.id == id }) {
             sections[index] = section
         } else {
@@ -1410,7 +1473,7 @@ final class CarDebugCenter: ObservableObject {
         let snapshot = DebugSectionSnapshot(
             sectionID: id,
             title: title,
-            text: text,
+            text: safeText,
             collectedAt: collectedAt,
             roundID: roundID,
             isPlaceholder: isPlaceholder
@@ -1456,7 +1519,7 @@ final class CarDebugCenter: ObservableObject {
         // 1) 新格式状态文件。
         if let data = try? Data(contentsOf: persistenceURL),
            let state = try? JSONDecoder().decode(DebugPersistedState.self, from: data) {
-            archivedRounds = state.rounds
+            archivedRounds = state.rounds.map(DebugPrivacyScrub.scrubRound)
             let key = currentVehicleKey
             if let activeID = state.activeRoundIDByVehicle[key],
                let index = archivedRounds.firstIndex(where: { $0.id == activeID }) {
@@ -1473,7 +1536,7 @@ final class CarDebugCenter: ObservableObject {
         if let legacyData = try? Data(contentsOf: legacyPersistenceURL),
            let legacy = try? JSONDecoder().decode(DebugLegacyJournal.self, from: legacyData) {
             let migrated = DebugWizardPolicy.migrateLegacy(legacy, stepsIfEmpty: Self.makeDefaultSteps())
-            archivedRounds = DebugWizardPolicy.archiveRound(migrated, into: archivedRounds)
+            archivedRounds = DebugWizardPolicy.archiveRound(DebugPrivacyScrub.scrubRound(migrated), into: archivedRounds)
         }
         // 3) 当前车辆新建 fresh round。
         startFreshRoundState()

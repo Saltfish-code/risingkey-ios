@@ -66,31 +66,42 @@ struct VehiclePageView: View {
     // MARK: - 状态页
 
     private var statusPage: some View {
-        VStack(spacing: 12) {
-            HStack {
-                Label(cabinText, systemImage: "thermometer.medium")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(p.text2)
+        VStack(spacing: 10) {
+            HStack(alignment: .bottom) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("车内温度")
+                        .font(.car(10.5, weight: .medium))
+                        .foregroundStyle(p.text2)
+                    Text(cabinTempValueText)
+                        .font(.carNumber(17, weight: .bold))
+                        .foregroundStyle(p.text)
+                }
                 Spacer()
-                Text("上次更新 " + syncTimeText)
-                    .font(.car(12, weight: .medium))
-                    .foregroundStyle(p.text3)
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text("上次更新")
+                        .font(.car(10.5, weight: .medium))
+                        .foregroundStyle(p.text2)
+                    Text(syncTimeText)
+                        .font(.carNumber(11.5, weight: .medium))
+                        .foregroundStyle(p.text2)
+                }
             }
+            .padding(.horizontal, 4)
 
             topViewCard
 
             batteryCard
 
-            healthGrid
+            healthCard
 
             detailRows
         }
         .padding(.bottom, 16)
     }
 
-    private var cabinText: String {
-        guard let c = snapshot.climate?.cabinC else { return "车内温度 --" }
-        return String(format: "车内温度 %.0f°C", c)
+    private var cabinTempValueText: String {
+        guard let c = snapshot.climate?.cabinC else { return "--°C" }
+        return String(format: "%.0f°C", c)
     }
 
     private var syncTimeText: String {
@@ -105,135 +116,186 @@ struct VehiclePageView: View {
             openSheet(.tiresDoors)
         } label: {
             ZStack {
-                VStack(spacing: 0) {
-                    HStack {
-                        tireLabel(.frontLeft)
-                        Spacer()
-                        tireLabel(.frontRight)
-                    }
-                    Spacer()
-                    topCarSilhouette
-                        .frame(width: 118, height: 176)
-                    Spacer()
-                    HStack {
-                        tireLabel(.rearLeft)
-                        Spacer()
-                        tireLabel(.rearRight)
-                    }
-                }
-                .padding(14)
-            }
-            .frame(height: 230)
-            .frame(maxWidth: .infinity)
-            .background(
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .fill(LinearGradient(colors: [p.surface, p.surface2], startPoint: .top, endPoint: .bottom))
-                    .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(p.hairline, lineWidth: 1))
-            )
-        }
-        .buttonStyle(PressableButtonStyle())
-        .accessibilityLabel("胎压与门窗")
-    }
+                Ellipse()
+                    .fill(
+                        RadialGradient(
+                            colors: [p.isDark ? Color.white.opacity(0.08) : p.accent.opacity(0.10), Color.clear],
+                            center: .center,
+                            startRadius: 8,
+                            endRadius: 150
+                        )
+                    )
+                    .frame(width: 300, height: 232)
 
-    private var topCarSilhouette: some View {
-        Image(p.isDark ? "R7TopDark" : "R7TopLight")
-            .resizable()
-            .scaledToFit()
-            .accessibilityHidden(true)
+                Image(p.isDark ? "R7TopDark" : "R7TopLight")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(height: 238)
+                    .shadow(color: p.isDark ? .black.opacity(0.35) : .black.opacity(0.12), radius: 14, y: 10)
+
+                GeometryReader { geo in
+                    let cx = geo.size.width / 2
+                    let cy = geo.size.height / 2
+                    tireLabel(.frontLeft)
+                        .frame(width: 64, alignment: .trailing)
+                        .position(x: cx - 104, y: cy - 71)
+                    tireLabel(.frontRight)
+                        .frame(width: 64, alignment: .leading)
+                        .position(x: cx + 104, y: cy - 71)
+                    tireLabel(.rearLeft)
+                        .frame(width: 64, alignment: .trailing)
+                        .position(x: cx - 104, y: cy + 66)
+                    tireLabel(.rearRight)
+                        .frame(width: 64, alignment: .leading)
+                        .position(x: cx + 104, y: cy + 66)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 244)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("胎压与门窗")
     }
 
     private func tireLabel(_ corner: CarCorner) -> some View {
         let reading = snapshot.tires?[corner]
         let pressure = reading?.bar
         let abnormal = pressure.map { $0 < 2.0 || $0 > 2.9 } ?? false
-        return VStack(alignment: .leading, spacing: 2) {
-            Text(corner.label).font(.car(10, weight: .semibold)).foregroundStyle(p.text3)
-            HStack(spacing: 2) {
-                Text(pressure.map { String(format: "%.1f", $0) } ?? "--")
-                    .font(.carNumber(16, weight: .bold))
-                    .foregroundStyle(abnormal ? p.amber : p.text)
-                Text("bar").font(.car(10, weight: .medium)).foregroundStyle(p.text3)
-            }
-            if let temp = reading?.tempC {
-                Text(String(format: "%.0f°C", temp)).font(.car(10, weight: .medium)).foregroundStyle(p.text3)
-            }
+        let color = abnormal ? p.amber : p.text
+        return HStack(alignment: .firstTextBaseline, spacing: 2) {
+            Text(pressure.map { String(format: "%.1f", $0) } ?? "--")
+                .font(.carNumber(19, weight: .bold))
+                .foregroundStyle(color)
+            Text("bar")
+                .font(.car(9.5, weight: .semibold))
+                .foregroundStyle(abnormal ? p.amber : p.text2)
         }
-        .frame(width: 64, alignment: .leading)
+        .lineLimit(1)
+        .fixedSize()
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(corner.label)胎压 \(pressure.map { String(format: "%.1f bar", $0) } ?? "未知")")
     }
 
     private var batteryCard: some View {
         Button {
             openSheet(.charging)
         } label: {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(batteryStatusText)
-                        .font(.car(14, weight: .bold))
-                        .foregroundStyle(batteryStatusColor)
-                    Spacer()
-                    Text(rangeText).font(.car(14, weight: .bold)).foregroundStyle(p.text)
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    HStack(spacing: 6) {
+                        Image(systemName: batteryStateIcon)
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(batteryStateColor)
+                        Text(energyStateLine)
+                            .font(.car(12, weight: .semibold))
+                            .foregroundStyle(batteryStateColor)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    HStack(alignment: .firstTextBaseline, spacing: 3) {
+                        Text(rangeNumberText)
+                            .font(.carNumber(23, weight: .bold))
+                            .foregroundStyle(p.text)
+                        Text("km")
+                            .font(.car(11, weight: .semibold))
+                            .foregroundStyle(p.text2)
+                    }
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .bold))
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(p.text3)
                 }
-                CarBatteryBar(soc: snapshot.battery?.soc, charging: snapshot.charging == true, height: 9)
+                CarBatteryBar(soc: snapshot.battery?.soc, charging: snapshot.charging == true, height: 5)
                 HStack {
-                    Text(socLineText).font(.car(12, weight: .medium)).foregroundStyle(p.text2)
+                    Text(energyStateLine)
+                        .font(.car(11, weight: .medium))
+                        .foregroundStyle(p.text3)
+                        .lineLimit(1)
                     Spacer()
-                    Text(snapshot.charging == true ? "充电详情" : "预约充电 · 充电控制")
-                        .font(.car(11, weight: .semibold))
-                        .foregroundStyle(p.accent)
+                    Text(energyHintText)
+                        .font(.car(11, weight: .bold))
+                        .foregroundStyle(energyHintColor)
                 }
             }
+            .padding(.horizontal, 16)
+            .padding(.top, 11)
+            .padding(.bottom, 13)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .fill(p.surface)
+                    .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(p.hairline, lineWidth: 1))
+            )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .carCard(padding: 14, radius: 20)
         .accessibilityLabel("充电状态、预约充电与充电控制")
     }
 
-    private var batteryStatusText: String {
-        if snapshot.charging == true { return "充电中" }
-        if snapshot.charging == nil { return "充电状态未知" }
-        if snapshot.lowBattery { return "电量偏低" }
-        return "电量正常"
+    private var batteryStateIcon: String {
+        if snapshot.charging == true { return "bolt.fill" }
+        if snapshot.charging == nil { return "bolt.slash" }
+        if snapshot.lowBattery { return "battery.25percent" }
+        return "battery.100percent"
     }
 
-    private var batteryStatusColor: Color {
+    private var batteryStateColor: Color {
         if snapshot.charging == true { return p.mint }
         if snapshot.charging == nil { return p.text2 }
-        if snapshot.lowBattery { return p.red }
-        return p.text
+        if snapshot.lowBattery { return p.amber }
+        return p.text2
     }
 
-    private var rangeText: String {
-        guard let range = snapshot.battery?.rangeKm else { return "-- km" }
-        return String(format: "%.0f km", range)
-    }
-
-    private var socLineText: String {
+    private var energyStateLine: String {
         let soc = snapshot.battery?.soc.map { String(format: "%.0f%%", $0) } ?? "--"
-        if snapshot.charging == true {
-            let limit = snapshot.battery?.chargeLimitPct.map { String(format: "%.0f%%", $0) } ?? "--"
-            let remain = snapshot.battery?.remainMin.map { " · 约 \($0) 分钟" } ?? ""
-            return "充电中 · 到 \(limit)\(remain)"
-        }
-        let soh = snapshot.battery?.sohPct.map { String(format: " · 健康 %.0f%%", $0) } ?? ""
-        return "电量 \(soc)\(soh)"
+        let soh = snapshot.battery?.sohPct.map { String(format: "%.0f%%", $0) } ?? "--"
+        return "电量 \(soc) · 健康 \(soh)"
     }
 
-    private var healthGrid: some View {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-            healthCell(icon: "road.lanes", title: "总行驶里程", value: odometerText, detail: "累计", warn: false)
-            healthCell(icon: "battery.100percent", title: "动力电池", value: hvTitle, detail: hvDetail, warn: snapshot.lowBattery && snapshot.charging != true)
-            healthCell(icon: "bolt.batteryblock", title: "12V 蓄电池", value: voltageTitle, detail: "电压", warn: (snapshot.telemetry?.voltage12v ?? 99) < 12.0)
-            healthCell(icon: "circle.dashed", title: "胎压监测", value: tireTitle, detail: tireDetail, warn: tireWarning)
-        }
+    private var energyHintText: String {
+        snapshot.charging == true ? "充电详情" : "预约充电 · 充电控制"
     }
 
-    private var odometerText: String {
+    private var energyHintColor: Color {
+        if snapshot.charging == true { return p.mint }
+        if snapshot.lowBattery { return p.amber }
+        return p.accent
+    }
+
+    private var rangeNumberText: String {
+        guard let range = snapshot.battery?.rangeKm else { return "--" }
+        return String(format: "%.0f", range)
+    }
+
+    private var healthCard: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                healthCell(icon: "road.lanes", title: "总行驶里程", value: odometerValueText, detail: odometerDetailText, tint: p.accent, warn: false, charging: false)
+                Rectangle().fill(p.hairline).frame(width: 1).padding(.vertical, 10)
+                healthCell(icon: "battery.100percent", title: "动力电池", value: hvTitle, detail: hvDetail, tint: snapshot.charging == true ? p.mint : p.accent, warn: snapshot.lowBattery && snapshot.charging != true, charging: snapshot.charging == true)
+            }
+            Rectangle().fill(p.hairline).frame(height: 1).padding(.horizontal, 10)
+            HStack(spacing: 0) {
+                healthCell(icon: "bolt.batteryblock", title: "12V 蓄电池", value: voltageTitle, detail: voltageDetail, tint: p.accent, warn: (snapshot.telemetry?.voltage12v ?? 99) < 12.0, charging: false)
+                Rectangle().fill(p.hairline).frame(width: 1).padding(.vertical, 10)
+                healthCell(icon: "circle.dashed", title: "胎压监测", value: tireTitle, detail: tireDetail, tint: p.accent, warn: tireWarning, charging: false)
+            }
+        }
+        .padding(2)
+        .background(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .fill(p.surface)
+                .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(p.hairline, lineWidth: 1))
+        )
+    }
+
+    private var odometerValueText: String {
         guard let km = snapshot.telemetry?.odometerKm else { return "--" }
-        return String(format: "%.0f km", km)
+        return String(format: "%.0f", km)
+    }
+
+    private var odometerDetailText: String {
+        "km"
     }
 
     private var hvTitle: String {
@@ -252,6 +314,8 @@ struct VehiclePageView: View {
         guard let v = snapshot.telemetry?.voltage12v else { return "未知" }
         return String(format: "%.1f V", v)
     }
+
+    private var voltageDetail: String { "电压" }
 
     private var tireWarning: Bool {
         guard let tires = snapshot.tires else { return false }
@@ -278,31 +342,69 @@ struct VehiclePageView: View {
         if let corner = lowTireCorner, let bar = snapshot.tires?[corner]?.bar {
             return String(format: "%.1f bar", bar)
         }
+        if let tires = snapshot.tires {
+            let values = [tires.fl?.bar, tires.fr?.bar, tires.rl?.bar, tires.rr?.bar].compactMap { $0 }
+            if let minV = values.min(), let maxV = values.max() {
+                if minV == maxV { return String(format: "%.1f bar", minV) }
+                return String(format: "%.1f–%.1f bar", minV, maxV)
+            }
+        }
         return "四轮压力"
     }
 
-    private func healthCell(icon: String, title: String, value: String, detail: String, warn: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Image(systemName: icon).font(.system(size: 12, weight: .semibold)).foregroundStyle(warn ? p.amber : p.text3)
-                Text(title).font(.car(11, weight: .semibold)).foregroundStyle(p.text2)
+    private func healthCell(icon: String, title: String, value: String, detail: String, tint: Color, warn: Bool, charging: Bool) -> some View {
+        let iconColor = warn ? p.amber : (charging ? p.mint : tint)
+        let iconBg = warn ? p.amberSoft : (charging ? p.mintSoft : p.accentSoft)
+        let valueColor = warn ? p.amber : (charging ? p.mint : p.text)
+        return HStack(spacing: 9) {
+            ZStack {
+                Circle().fill(iconBg)
+                Image(systemName: icon)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(iconColor)
             }
-            Text(value).font(.car(17, weight: .bold)).foregroundStyle(warn ? p.amber : p.text).lineLimit(1).minimumScaleFactor(0.75)
-            Text(detail).font(.car(11, weight: .medium)).foregroundStyle(p.text3)
+            .frame(width: 34, height: 34)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.car(10, weight: .medium))
+                    .foregroundStyle(p.text2)
+                    .lineLimit(1)
+                HStack(alignment: .firstTextBaseline, spacing: 3) {
+                    Text(value)
+                        .font(.car(14, weight: .bold))
+                        .foregroundStyle(valueColor)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                    Text(detail)
+                        .font(.car(10, weight: .semibold))
+                        .foregroundStyle(warn ? p.amber.opacity(0.9) : p.text2)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
+            }
+            Spacer(minLength: 0)
         }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .carCard(padding: 12, radius: 18)
     }
 
     private var detailRows: some View {
         VStack(spacing: 0) {
-            detailRow(icon: "door.left.hand.open", title: "门窗与后备箱", value: doorsSummary) { openSheet(.tiresDoors) }
-            Divider().overlay(p.hairline)
-            detailRow(icon: "fanblades", title: "空调", value: acSummary) { openClimate() }
-            Divider().overlay(p.hairline)
+            detailRow(icon: "lock.fill", title: "门窗与后备箱", value: doorsSummary) { openSheet(.tiresDoors) }
+            Rectangle().fill(p.hairline).frame(height: 1).padding(.leading, 40)
+            detailRow(icon: "fanblades.fill", title: "空调", value: acSummary) { openClimate() }
+            Rectangle().fill(p.hairline).frame(height: 1).padding(.leading, 40)
             detailRow(icon: "mappin.and.ellipse", title: "停放位置", value: parkingSummary) { openSheet(.parking) }
         }
-        .carCard(padding: 4, radius: 20)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 2)
+        .background(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(p.surface)
+                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(p.hairline, lineWidth: 1))
+        )
     }
 
     private var doorsSummary: String {
@@ -323,14 +425,26 @@ struct VehiclePageView: View {
     private func detailRow(icon: String, title: String, value: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                Image(systemName: icon).font(.system(size: 15, weight: .semibold)).foregroundStyle(p.text2).frame(width: 24)
-                Text(title).font(.car(14, weight: .semibold)).foregroundStyle(p.text)
-                Spacer()
-                Text(value).font(.car(12, weight: .medium)).foregroundStyle(p.text2).lineLimit(1)
-                Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold)).foregroundStyle(p.text3)
+                Image(systemName: icon)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(p.text2)
+                    .frame(width: 26, height: 32)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.car(10, weight: .medium))
+                        .foregroundStyle(p.text2)
+                    Text(value)
+                        .font(.car(12.5, weight: .semibold))
+                        .foregroundStyle(p.text)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(p.text3)
             }
-            .padding(.horizontal, 12)
-            .frame(minHeight: 48)
+            .padding(.horizontal, 4)
+            .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

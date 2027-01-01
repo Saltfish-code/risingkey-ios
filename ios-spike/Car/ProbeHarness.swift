@@ -119,7 +119,7 @@ struct ProbePlan: Identifiable, Equatable {
 
 enum ProbeCatalog {
     static let plans: [ProbePlan] = [
-        ProbePlan(id: "seekStart", title: "寻车 3 秒", command: .seek(start: true, seconds: 3),
+        ProbePlan(id: "seekStart", title: "寻车 30 秒", command: .seek(start: true, seconds: 30),
                   safetyNote: "车辆会闪灯或鸣笛，确认周围无人受惊。"),
         ProbePlan(id: "seekStop", title: "停止寻车", command: .seek(start: false, seconds: 0),
                   safetyNote: "停止寻车，一般无副作用。"),
@@ -171,5 +171,42 @@ enum ProbeEvaluation {
         if let result = record.resultSummary, !result.isEmpty { parts.append(result) }
         parts.append(record.verdict.label)
         return parts.joined(separator: " · ")
+    }
+}
+
+/// 额外探测（充电/唤醒/绑定/权限）记录。不保存 VIN、账号、令牌或原始响应全文。
+struct ExtraProbeRecord: Codable, Equatable, Identifiable {
+    let id: UUID
+    let at: Date
+    let title: String
+    let kind: String
+    let requestSummary: String
+    var httpStatus: Int?
+    var businessCode: Int?
+    var businessMessage: String?
+    var resultSummary: String?
+    var note: String
+}
+
+final class UserDefaultsExtraProbeLogStore {
+    private let defaults: UserDefaults
+    private let key = "car.extraProbeLog.v1"
+    private let limit = 40
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    func load() -> [ExtraProbeRecord] {
+        guard let data = defaults.data(forKey: key),
+              let list = try? JSONDecoder().decode([ExtraProbeRecord].self, from: data) else { return [] }
+        return Array(list.prefix(limit))
+    }
+
+    func save(_ records: [ExtraProbeRecord]) {
+        let trimmed = Array(records.prefix(limit))
+        if let data = try? JSONEncoder().encode(trimmed) {
+            defaults.set(data, forKey: key)
+        }
     }
 }

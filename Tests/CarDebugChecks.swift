@@ -819,6 +819,170 @@ struct CarDebugChecks {
         let token4 = UUID()
         check(gate.begin(stepID: DebugStepID.entire, token: token4) == true, "begin after finish ok")
 
+        // MARK: 10. 调试采集/导出自动脱敏
+        let piiJSON = #"{"vin":"LSJWK4097PS129926","licensePlate":"渝ADD5406","ownerPhone":"13162231510","ownerIdCard":"429006199404144250","engineCode":"A123C23A10168764","grantId":"1580466400561996466","authUserId":552982,"license":{"plate":"","vin":"LSJWK4097PS129926"},"Period":{"latitude":29.700359,"longitude":106.590438}}"#
+        let scrubbedVehicles = DebugPrivacyScrub.scrubText(sectionID: "cloud-vehicles", text: piiJSON)
+        let scrubbedData = scrubbedVehicles.data(using: .utf8)!
+        let scrubbedObj = try? JSONSerialization.jsonObject(with: scrubbedData) as? [String: Any]
+        check(scrubbedObj != nil, "scrubbed cloud-vehicles JSON should parse")
+        check(!scrubbedVehicles.contains("LSJWK4097PS129926"), "raw VIN must not leak")
+        check(!scrubbedVehicles.contains("渝ADD5406"), "raw plate must not leak")
+        check(!scrubbedVehicles.contains("13162231510"), "raw phone must not leak")
+        check(!scrubbedVehicles.contains("429006199404144250"), "raw idcard must not leak")
+        check(!scrubbedVehicles.contains("A123C23A10168764"), "raw engineCode must not leak")
+        check(!scrubbedVehicles.contains("1580466400561996466"), "raw grantId must not leak")
+        check(!scrubbedVehicles.contains("552982"), "raw authUserId must not leak")
+        check((scrubbedObj?["vin"] as? String) == "*************9926", "VIN keeps last 4")
+        check((scrubbedObj?["ownerPhone"] as? String) == "131****1510", "phone keeps 3+4")
+        check((scrubbedObj?["licensePlate"] as? String) == "渝A***06", "plate keeps 2+2")
+        check((scrubbedObj?["ownerIdCard"] as? String) == "**************4250", "idcard keeps last 4")
+        check((scrubbedObj?["engineCode"] as? String) == "************8764", "engineCode keeps last 4")
+        check((scrubbedObj?["grantId"] as? String) == "***", "grantId masked")
+        check((scrubbedObj?["authUserId"] as? String) == "***", "authUserId masked")
+        let licenseObj = scrubbedObj?["license"] as? [String: Any]
+        check((licenseObj?["vin"] as? String) == "*************9926", "nested license.vin scrubbed")
+        check((licenseObj?["plate"] as? String) == "", "nested license.plate stays empty")
+        let periodObj = scrubbedObj?["Period"] as? [String: Any]
+        let latNum = (periodObj?["latitude"] as? NSNumber)?.doubleValue ?? 0
+        let lonNum = (periodObj?["longitude"] as? NSNumber)?.doubleValue ?? 0
+        check(abs(latNum - 29.70) < 0.001, "latitude rounded to ~29.70, got \(latNum)")
+        check(abs(lonNum - 106.59) < 0.001, "longitude rounded to ~106.59, got \(lonNum)")
+        check(abs(latNum - 29.700359) > 0.0001, "latitude no longer original precision")
+        check(abs(lonNum - 106.590438) > 0.0001, "longitude no longer original precision")
+
+        let rawDiagPassthrough = DebugPrivacyScrub.scrubText(sectionID: "rawdiag", text: piiJSON)
+        check(rawDiagPassthrough == piiJSON, "rawdiag section must not be scrubbed")
+        let nonJSONPassthrough = DebugPrivacyScrub.scrubText(sectionID: "cloud-entire", text: "not-json {")
+        check(nonJSONPassthrough == "not-json {", "non-JSON cloud text stays unchanged")
+        let nonCloudPassthrough = DebugPrivacyScrub.scrubText(sectionID: "env", text: piiJSON)
+        check(nonCloudPassthrough == piiJSON, "non-cloud section stays unchanged")
+
+        let scrubbedSection = DebugPrivacyScrub.scrubSection(CollectedSection(id: "cloud-vehicles", title: "t", text: piiJSON))
+        check(!scrubbedSection.text.contains("LSJWK4097PS129926"), "scrubSection masks VIN")
+        let untouchedSection = DebugPrivacyScrub.scrubSection(CollectedSection(id: "probe", title: "t", text: piiJSON))
+        check(untouchedSection.text == piiJSON, "scrubSection keeps non-cloud section")
+        let scrubbedRound = DebugPrivacyScrub.scrubRound(makeRound(id: "r-pii", startedAt: t1, sections: [CollectedSection(id: "cloud-vehicles", title: "t", text: piiJSON)], snapshots: [DebugSectionSnapshot(sectionID: "cloud-vehicles", title: "t", text: piiJSON, collectedAt: t1, roundID: "r-pii", isPlaceholder: false)]))
+        check(!scrubbedRound.sections[0].text.contains("LSJWK4097PS129926"), "scrubRound masks section text")
+        check(!scrubbedRound.snapshots[0].text.contains("LSJWK4097PS129926"), "scrubRound masks snapshot text")
+
+        // MARK: 11. 充电状态摘要（调试采集）
+        let chargeJSON = CarJSON.parse(#"{"HVBattery":{"BMSChargeStatus":1,"BMSChrgSpRsn":2},"IMCUCharge":{"IMCUChrgTrgtSOCDspCmd":6},"BMSChrgCtrl":{"A":1},"BMSDsChrgCtrl":{"B":1},"Door":{"ChargeCapOpenStatus":1},"Period":{"BattSOC":86,"BMSPackSOCDsp":86.7,"BMSPackSOH":95.6,"BMSPackVol":444,"BMSPackCrnt":0,"BattVoltage":12.56,"ChargingRemainTime":32,"IMCUVehElecRng":414,"EventTime":1798808823201}}"#) ?? .null
+        let chargeSnapshot = CarSnapshotMapper.snapshot(fromEntireCarInfo: chargeJSON)
+        let chargeText = DebugChargeSummary.text(fromEntireCarInfo: chargeJSON, snapshot: chargeSnapshot)
+        check(!chargeText.isEmpty, "charge summary not empty")
+        check(chargeText.contains("充电状态：1 慢充中"), "charge status label")
+        check(chargeText.contains("充电中：是"), "charging yes")
+        check(chargeText.contains("放电中：否"), "discharging no")
+        check(chargeText.contains("当前电量："), "soc present")
+        check(chargeText.contains("充电上限：90%"), "charge limit 90")
+        check(chargeText.contains("充电口盖：打开"), "charge cap open")
+        check(chargeText.contains("充电剩余时间：32 分钟"), "remain minutes")
+        check(chargeText.contains("充电停止原因码：2"), "charge stop reason")
+        check(chargeText.contains("95.6"), "soh present")
+        check(chargeText.contains("414"), "range present")
+        check(chargeText.contains("12V 电压：12.56 V"), "12v voltage")
+        check(chargeText.contains("电池包电压：444 V"), "pack voltage")
+        check(chargeText.contains("BMSChargeStatus"), "raw snippet contains BMSChargeStatus")
+        check(chargeText.contains("充电相关原始字段（脱敏前原样，不含 PII）："), "raw snippet header")
+
+        let unpluggedJSON = CarJSON.parse(#"{"HVBattery":{"BMSChargeStatus":0},"Period":{"BattSOC":50}}"#) ?? .null
+        let unpluggedSnapshot = CarSnapshotMapper.snapshot(fromEntireCarInfo: unpluggedJSON)
+        let unpluggedText = DebugChargeSummary.text(fromEntireCarInfo: unpluggedJSON, snapshot: unpluggedSnapshot)
+        check(unpluggedText.contains("充电状态：0 未插枪"), "unplugged status")
+        check(unpluggedText.contains("充电上限：未知"), "missing limit unknown")
+        check(unpluggedText.contains("充电中：否"), "unplugged not charging")
+
+        let emptyCharge = DebugChargeSummary.text(fromEntireCarInfo: .object([:]), snapshot: CarSnapshot())
+        check(emptyCharge.isEmpty, "empty object -> empty summary")
+
+        // MARK: 12. 充电段缺失占位（有值 -> 缺失 -> 重开导出）
+        let valuedChargeJSON = CarJSON.parse(#"{"HVBattery":{"BMSChargeStatus":1},"Period":{"BattSOC":86,"BMSPackSOCDsp":86.7}}"#) ?? .null
+        let valuedChargeSnapshot = CarSnapshotMapper.snapshot(fromEntireCarInfo: valuedChargeJSON)
+        let valuedChargeText = DebugChargeSummary.sectionText(fromEntireCarInfo: valuedChargeJSON, snapshot: valuedChargeSnapshot)
+        check(!valuedChargeText.isEmpty, "valued charge section text")
+        check(!valuedChargeText.contains("本次整车响应未包含充电相关字段"), "valued charge should not be placeholder")
+
+        let missingChargeText = DebugChargeSummary.sectionText(fromEntireCarInfo: .object([:]), snapshot: CarSnapshot())
+        check(missingChargeText == "本次整车响应未包含充电相关字段（历史快照保留）", "missing charge placeholder text")
+
+        var chargeRound = makeRound(id: "r-charge", startedAt: t1)
+        allRequiredSuccess(&chargeRound, at: t2)
+        chargeRound.sections = [
+            CollectedSection(id: "env", title: "环境与状态", text: "ok"),
+            CollectedSection(id: "cloud-entire", title: "云端 · 整车信息 getEntireCarInfo", text: "{\"ok\":1}"),
+            CollectedSection(id: "cloud-charge", title: "云端 · 充电状态", text: valuedChargeText),
+            CollectedSection(id: "background", title: "后台运行", text: "后台运行报告\n" + realText),
+            CollectedSection(id: "parking", title: "停车周期与只读影子", text: "停车 1 次")
+        ]
+        chargeRound.snapshots = [
+            DebugSectionSnapshot(sectionID: "cloud-entire", title: "云端 · 整车信息 getEntireCarInfo", text: "{\"ok\":1}", collectedAt: t2, roundID: "r-charge", isPlaceholder: false),
+            DebugSectionSnapshot(sectionID: "cloud-charge", title: "云端 · 充电状态", text: valuedChargeText, collectedAt: t2, roundID: "r-charge", isPlaceholder: false),
+            DebugSectionSnapshot(sectionID: "background", title: "后台运行", text: "后台运行报告\n" + realText, collectedAt: t2, roundID: "r-charge", isPlaceholder: false),
+            DebugSectionSnapshot(sectionID: "parking", title: "停车周期与只读影子", text: "停车 1 次", collectedAt: t2, roundID: "r-charge", isPlaceholder: false),
+            DebugSectionSnapshot(sectionID: "env", title: "环境与状态", text: "ok", collectedAt: t2, roundID: "r-charge", isPlaceholder: false)
+        ]
+        // 有值 -> 缺失：只更新当前段为占位，不追加快照
+        if let idx = chargeRound.sections.firstIndex(where: { $0.id == "cloud-charge" }) {
+            chargeRound.sections[idx] = CollectedSection(id: "cloud-charge", title: "云端 · 充电状态", text: missingChargeText)
+        }
+        check(chargeRound.sections.first(where: { $0.id == "cloud-charge" })?.text == missingChargeText, "current charge section replaced by placeholder")
+        check(chargeRound.snapshots.filter { $0.sectionID == "cloud-charge" }.count == 1, "no new snapshot appended on missing")
+        check(chargeRound.snapshots.first(where: { $0.sectionID == "cloud-charge" })?.text == valuedChargeText, "old valued snapshot preserved")
+
+        let chargePrepared = DebugExportBuilder.makePrepared(DebugExportInput(
+            round: chargeRound,
+            preparedAt: t3,
+            endedAt: t3,
+            hasUsableSceneList: false,
+            localRawStatus: .ok,
+            localEvidence: realEvidence
+        ))
+        let fullExport = chargePrepared.text
+        let currentMarker = "==================== 当前数据段 ===================="
+        let historyMarker = "==================== 历史快照 ·"
+        if let currentRange = fullExport.range(of: currentMarker) {
+            let afterCurrent = String(fullExport[currentRange.lowerBound...])
+            let currentBlock: String
+            if let histRange = afterCurrent.range(of: historyMarker) {
+                currentBlock = String(afterCurrent[..<histRange.lowerBound])
+            } else {
+                currentBlock = afterCurrent
+            }
+            check(currentBlock.contains(missingChargeText), "export current section shows missing placeholder")
+            check(!currentBlock.contains(valuedChargeText), "export current section does not keep old charge value")
+        } else {
+            check(false, "export missing current marker")
+        }
+        let historyBlock = fullExport.components(separatedBy: historyMarker).dropFirst().joined(separator: historyMarker)
+        check(historyBlock.contains(valuedChargeText), "export history keeps old valued snapshot")
+
+        let encodedRound = try! JSONEncoder().encode(chargeRound)
+        let decodedRound2 = try! JSONDecoder().decode(DebugRound.self, from: encodedRound)
+        let reopenedPrepared = DebugExportBuilder.makePrepared(DebugExportInput(
+            round: decodedRound2,
+            preparedAt: t3,
+            endedAt: t3,
+            hasUsableSceneList: false,
+            localRawStatus: .ok,
+            localEvidence: realEvidence
+        ))
+        let reopenedExport = reopenedPrepared.text
+        if let currentRange = reopenedExport.range(of: currentMarker) {
+            let afterCurrent = String(reopenedExport[currentRange.lowerBound...])
+            let currentBlock: String
+            if let histRange = afterCurrent.range(of: historyMarker) {
+                currentBlock = String(afterCurrent[..<histRange.lowerBound])
+            } else {
+                currentBlock = afterCurrent
+            }
+            check(currentBlock.contains(missingChargeText), "reopened export current section shows placeholder")
+            check(!currentBlock.contains(valuedChargeText), "reopened export current section does not keep old charge value")
+        } else {
+            check(false, "reopened export missing current marker")
+        }
+        let reopenedHistory = reopenedExport.components(separatedBy: historyMarker).dropFirst().joined(separator: historyMarker)
+        check(reopenedHistory.contains(valuedChargeText), "reopened export history keeps old valued snapshot")
+
         print("现场采集复审离线检查通过 \(count) 项")
     }
 }

@@ -55,38 +55,37 @@ struct CarRootView: View {
         let scheme = appearance.preferredScheme()
         let palette = CarPalette.of(scheme)
         ZStack(alignment: .top) {
-            palette.bg.ignoresSafeArea()
+            CarAmbientBackground(palette: palette)
 
-            VStack(spacing: 0) {
-                Group {
-                    switch tab {
-                    case .control:
-                        ControlHomeView(
-                            openSmartPage: { target, sceneId in
-                                smartTab = target
-                                smartSceneId = sceneId
-                                showSmartPage = true
-                            },
-                            openSheet: { sheet = $0 },
-                            openAccount: { sheet = .account },
-                            openVehicle: {
-                                vehicleSegment = .status
-                                tab = .vehicle
-                            }
-                        )
-                    case .vehicle:
-                        VehiclePageView(segment: $vehicleSegment,
-                                        openSheet: { sheet = $0 },
-                                        openClimate: {
-                                            smartTab = .climate
-                                            smartSceneId = nil
-                                            showSmartPage = true
-                                        })
-                    }
+            Group {
+                switch tab {
+                case .control:
+                    ControlHomeView(
+                        openSmartPage: { target, sceneId in
+                            smartTab = target
+                            smartSceneId = sceneId
+                            showSmartPage = true
+                        },
+                        openSheet: { sheet = $0 },
+                        openAccount: { sheet = .account },
+                        openVehicle: {
+                            vehicleSegment = .status
+                            tab = .vehicle
+                        }
+                    )
+                case .vehicle:
+                    VehiclePageView(segment: $vehicleSegment,
+                                    openSheet: { sheet = $0 },
+                                    openClimate: {
+                                        smartTab = .climate
+                                        smartSceneId = nil
+                                        showSmartPage = true
+                                    })
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                CarTabBar(tab: $tab)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .safeAreaInset(edge: .bottom) {
+                Color.clear.frame(height: 84)
             }
 
             VStack(spacing: 8) {
@@ -94,6 +93,14 @@ struct CarRootView: View {
                 CarReceiptOverlay()
             }
             .animation(.easeOut(duration: 0.2), value: store.activeReceipt)
+
+            VStack {
+                Spacer()
+                CarDock(tab: $tab)
+                    .padding(.bottom, 18)
+            }
+            .ignoresSafeArea(.container, edges: .bottom)
+            .ignoresSafeArea(.keyboard)
         }
         .overlay(alignment: .bottom) {
             CarToastLayer(bottomPadding: 86)
@@ -134,6 +141,35 @@ struct CarRootView: View {
         }
     }
 
+}
+
+/// 原型顶部 ambient 光晕（styles.css: --ambient-1/--ambient-2）。
+private struct CarAmbientBackground: View {
+    let palette: CarPalette
+
+    var body: some View {
+        ZStack {
+            palette.bg.ignoresSafeArea()
+            GeometryReader { geo in
+                let w = geo.size.width
+                let h = geo.size.height
+                RadialGradient(colors: [palette.ambient1, Color.clear],
+                               center: UnitPoint(x: 0.5, y: 0.0),
+                               startRadius: 0,
+                               endRadius: max(w * 0.78, 280))
+                    .frame(width: w * 1.2, height: h * 0.56)
+                    .position(x: w * 0.5, y: h * 0.02)
+                RadialGradient(colors: [palette.ambient2, Color.clear],
+                               center: .center,
+                               startRadius: 0,
+                               endRadius: max(w * 0.55, 220))
+                    .frame(width: w * 0.95, height: h * 0.46)
+                    .position(x: w * 0.84, y: h * 0.24)
+            }
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+        }
+    }
 }
 
 /// 统一的二级弹层内容；根视图与账号弹层各自用本地 sheet 承载，避免弹层上再叠弹层时互相抢占。
@@ -186,36 +222,47 @@ struct CarSheetContent: View {
     }
 }
 
-private struct CarTabBar: View {
+/// 原型悬浮 Dock：190×58 胶囊，底部 18pt，90×48 选中滑块，横向图标+文字。
+private struct CarDock: View {
     @Binding var tab: CarTab
     @Environment(\.carPalette) private var p
 
     var body: some View {
-        HStack(spacing: 0) {
-            item(.control, "车控", "car.side")
-            item(.vehicle, "车辆", "gauge.medium")
-        }
-        .padding(.top, 6)
-        .padding(.bottom, 4)
-        .background(
-            p.bg.overlay(alignment: .top) {
-                Rectangle().fill(p.hairline).frame(height: 1)
+        ZStack(alignment: .leading) {
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .fill(p.dockActive)
+                .frame(width: 90, height: 48)
+                .offset(x: tab == .vehicle ? 90 : 0)
+                .animation(.spring(response: 0.4, dampingFraction: 0.82), value: tab)
+
+            HStack(spacing: 0) {
+                item(.control, "车控", "car.side")
+                item(.vehicle, "车辆", "gauge.medium")
             }
+        }
+        .padding(5)
+        .frame(width: 190, height: 58)
+        .background(
+            Capsule()
+                .fill(p.glass)
+                .shadow(color: Color.black.opacity(p.isDark ? 0.48 : 0.16),
+                        radius: p.isDark ? 17 : 14, x: 0, y: p.isDark ? 14 : 12)
         )
+        .accessibilityElement(children: .contain)
     }
 
     private func item(_ target: CarTab, _ title: String, _ icon: String) -> some View {
         Button {
             tab = target
         } label: {
-            VStack(spacing: 3) {
+            HStack(spacing: 6) {
                 Image(systemName: icon)
-                    .font(.system(size: 20, weight: .semibold))
-                    .frame(width: 44, height: 26)
-                Text(title).font(.car(11, weight: .semibold))
+                    .font(.system(size: 19, weight: .semibold))
+                Text(title)
+                    .font(.car(12, weight: .semibold))
             }
-            .foregroundStyle(tab == target ? p.accent : p.dockText)
-            .frame(maxWidth: .infinity, minHeight: 48)
+            .foregroundStyle(tab == target ? p.dockActiveText : p.dockText)
+            .frame(width: 90, height: 48)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

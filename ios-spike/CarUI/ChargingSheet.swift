@@ -25,7 +25,7 @@ struct ChargingSheet: View {
 
     var body: some View {
         ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 12) {
                 CarSheetHeader(title: "充电", subtitle: statusSubtitle) { dismiss() }
                 statusCard
                 scheduleCard
@@ -34,6 +34,8 @@ struct ChargingSheet: View {
                     .font(.car(11))
                     .foregroundStyle(p.text3)
                     .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 4)
+                    .padding(.top, 2)
             }
             .padding(18)
         }
@@ -52,7 +54,7 @@ struct ChargingSheet: View {
 
     private var statusSubtitle: String {
         if charging == true {
-            if let remain = snapshot.battery?.remainMin, remain > 0 { return "\(chargeStatusLabel) · 约 \(remain) 分钟" }
+            if let remain = snapshot.battery?.remainMin, remain > 0 { return "\(chargeStatusLabel) · 还需 \(remain) 分钟" }
         }
         return chargeStatusLabel
     }
@@ -91,97 +93,175 @@ struct ChargingSheet: View {
     }
 
     private var sohText: String {
-        guard let soh = snapshot.battery?.sohPct else { return "电池健康 --" }
-        return String(format: "电池健康 %.0f%%", soh)
+        guard let soh = snapshot.battery?.sohPct else { return "--" }
+        return String(format: "%.0f%%", soh)
     }
 
     private var chargingLine: String {
-        if let remain = snapshot.battery?.remainMin, remain > 0 { return "\(chargeStatusLabel) · 约 \(remain) 分钟" }
+        if let remain = snapshot.battery?.remainMin, remain > 0 { return "还需 \(remain) 分钟" }
         return chargeStatusLabel
     }
 
     private var statusCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline) {
-                Text(statusTitle).font(.car(16, weight: .bold)).foregroundStyle(statusColor)
+                Text(statusTitle)
+                    .font(.car(16, weight: .bold))
+                    .foregroundStyle(statusColor)
                 Spacer()
-                Text(sohText).font(.car(12, weight: .medium)).foregroundStyle(p.text2)
+                HStack(spacing: 4) {
+                    Text("电池健康")
+                        .font(.car(12, weight: .medium))
+                        .foregroundStyle(p.text3)
+                    Text(sohText)
+                        .font(.car(12, weight: .bold))
+                        .foregroundStyle(p.text2)
+                }
             }
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(socText).font(.carNumber(40, weight: .heavy)).foregroundStyle(charging == true ? p.mint : p.text)
-                Text("电量").font(.car(12, weight: .medium)).foregroundStyle(p.text3)
+            .padding(.bottom, 10)
+
+            HStack(alignment: .firstTextBaseline) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(socText)
+                        .font(.carNumber(40, weight: .heavy))
+                        .foregroundStyle(charging == true ? p.mint : p.text)
+                    Text("电量")
+                        .font(.car(13, weight: .bold))
+                        .foregroundStyle(p.text3)
+                }
                 Spacer()
-                Text(rangeText).font(.carNumber(20, weight: .bold)).foregroundStyle(p.text)
+                Text(rangeText)
+                    .font(.carNumber(18, weight: .bold))
+                    .foregroundStyle(p.text2)
             }
-            CarBatteryBar(soc: snapshot.battery?.soc, charging: charging == true, height: 10)
+            .padding(.bottom, 12)
+
+            CarBatteryBar(soc: snapshot.battery?.soc, charging: charging == true, height: 8)
+                .padding(.bottom, 12)
             HStack(spacing: 6) {
                 Image(systemName: charging == true ? "bolt.fill" : (charging == false ? "bolt.slash" : "questionmark.circle"))
-                    .font(.system(size: 12, weight: .bold))
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(charging == true ? p.mint : p.text3)
                 Text(charging == true ? chargingLine : chargeStatusLabel)
-                    .font(.car(13, weight: .semibold))
+                    .font(.car(12, weight: .semibold))
+                    .foregroundStyle(charging == true ? p.mint : p.text2)
                 Spacer()
                 if charging == true, let powerText = snapshot.battery?.confirmedChargePowerText {
                     Text(powerText + " · ")
                         .font(.carNumber(12, weight: .medium))
-                        .foregroundStyle(p.text2)
+                        .foregroundStyle(p.text3)
                 }
                 Text(snapshot.battery?.chargeLimitText ?? "上限未知")
-                    .font(.car(12, weight: .medium))
-                    .foregroundStyle(p.text2)
+                    .font(.car(12, weight: .semibold))
+                    .foregroundStyle(p.text3)
             }
-            .foregroundStyle(charging == true ? p.mint : p.text2)
         }
-        .carCard(padding: 14, radius: 22)
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(p.surface)
+                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(p.hairline, lineWidth: 1))
+        )
     }
 
     private var scheduleCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("预约充电").font(.car(14, weight: .bold)).foregroundStyle(p.text)
-                    Text("到设定时间后自动开始充电").font(.car(11)).foregroundStyle(p.text3)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("预约充电")
+                        .font(.car(15, weight: .bold))
+                        .foregroundStyle(p.text)
+                    Text("到设定时间后自动开始充电")
+                        .font(.car(12))
+                        .foregroundStyle(p.text3)
                 }
                 Spacer()
                 Toggle("", isOn: $scheduleEnabled).labelsHidden().tint(p.mint)
             }
             if scheduleEnabled {
-                DatePicker("开始时间", selection: $scheduleTime, displayedComponents: .hourAndMinute)
-                    .font(.car(13, weight: .semibold))
-                    .foregroundStyle(p.text)
-                    .environment(\.locale, Locale(identifier: "zh_CN"))
+                Divider().overlay(p.hairline).padding(.vertical, 14)
+                HStack {
+                    Text("开始时间")
+                        .font(.car(14, weight: .semibold))
+                        .foregroundStyle(p.text2)
+                    Spacer()
+                    DatePicker("开始时间", selection: $scheduleTime, displayedComponents: .hourAndMinute)
+                        .labelsHidden()
+                        .font(.car(15, weight: .semibold))
+                        .foregroundStyle(p.text)
+                        .environment(\.locale, Locale(identifier: "zh_CN"))
+                }
             }
         }
-        .carCard(padding: 14, radius: 22)
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(p.surface)
+                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(p.hairline, lineWidth: 1))
+        )
     }
 
     private var controlCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("充电控制").font(.car(14, weight: .bold)).foregroundStyle(p.text)
+        VStack(alignment: .leading, spacing: 0) {
+            Text("充电控制")
+                .font(.car(15, weight: .bold))
+                .foregroundStyle(p.text)
+
             HStack(spacing: 6) {
-                Text("充电上限").font(.car(13, weight: .medium)).foregroundStyle(p.text2)
+                Text("充电上限")
+                    .font(.car(14, weight: .medium))
+                    .foregroundStyle(p.text2)
                 Text("演示草稿")
                     .font(.car(10, weight: .semibold))
                     .foregroundStyle(p.text3)
                 Spacer()
                 Text(String(format: "%.0f%%", chargeLimit))
-                    .font(.carNumber(15, weight: .bold))
+                    .font(.carNumber(16, weight: .bold))
                     .foregroundStyle(p.text)
             }
+            .padding(.top, 14)
+            .padding(.bottom, 10)
+
             Slider(value: limitDraftBinding, in: 50...100, step: 5)
                 .tint(p.accent)
                 .accessibilityLabel("充电上限")
+
+            HStack {
+                Text("50%")
+                Spacer()
+                Text("100%")
+            }
+            .font(.car(11, weight: .semibold))
+            .foregroundStyle(p.text3)
+            .padding(.top, 6)
+            .padding(.bottom, 14)
+
             Button {
                 store.showToast(charging == true ? "停止充电接口待接入，当前仅展示" : (charging == false ? "开始充电接口待接入，当前仅展示" : "充电控制接口待接入，当前仅展示"))
             } label: {
-                Label(charging == true ? "停止充电" : (charging == false ? "开始充电" : "充电控制"),
-                      systemImage: charging == true ? "stop.fill" : (charging == false ? "bolt.fill" : "questionmark.circle"))
-                    .frame(maxWidth: .infinity, minHeight: 48)
+                HStack(spacing: 8) {
+                    Image(systemName: charging == true ? "stop.fill" : (charging == false ? "bolt.fill" : "questionmark.circle"))
+                        .font(.system(size: 15, weight: .bold))
+                    Text(charging == true ? "停止充电" : (charging == false ? "开始充电" : "充电控制"))
+                }
+                .frame(maxWidth: .infinity, minHeight: 48)
             }
             .buttonStyle(CarPrimaryButtonStyle())
+
             Text("当前车辆状态：\(snapshot.chargingStateLabel)")
-                .font(.car(11))
+                .font(.car(12))
                 .foregroundStyle(p.text3)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 10)
         }
-        .carCard(padding: 14, radius: 22)
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(p.surface)
+                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(p.hairline, lineWidth: 1))
+        )
     }
 }

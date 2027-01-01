@@ -230,22 +230,25 @@ struct ParkingSheet: View {
 
     var body: some View {
         ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 12) {
                 CarSheetHeader(title: "车辆位置", subtitle: "实时位置与导航") { dismiss() }
 
                 mapCard
 
                 if isDemoCoordinate {
                     Text("当前是本地预览的演示位置；真实车辆需先由接口层上报经纬度。")
-                        .font(.car(11))
+                        .font(.car(11, weight: .medium))
                         .foregroundStyle(p.amber)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(p.amberSoft))
                 }
 
                 VStack(spacing: 0) {
                     infoRow("位置", resolvedPlaceName ?? location?.title ?? (isDemoCoordinate ? "演示位置" : "未知"))
                     Divider().overlay(p.hairline)
-                    infoRow("停放点", location?.parkedLabel ?? location?.subtitle ?? "未知")
+                    infoRow("停放地", location?.parkedLabel ?? location?.subtitle ?? "未知")
                     Divider().overlay(p.hairline)
                     infoRow("坐标", coordinateText)
                     Divider().overlay(p.hairline)
@@ -255,7 +258,13 @@ struct ParkingSheet: View {
                     Divider().overlay(p.hairline)
                     infoRow("请求时间", store.snapshot.vehicle.requestedAt.map(timeText) ?? "未知")
                 }
-                .carCard(padding: 4, radius: 20)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 2)
+                .background(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .fill(p.surface)
+                        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(p.hairline, lineWidth: 1))
+                )
 
                 HStack(spacing: 10) {
                     Button {
@@ -288,20 +297,21 @@ struct ParkingSheet: View {
                 }
 
                 Button {
-                    store.send(.seek(start: true, seconds: 3))
+                    store.send(.seek(start: true, seconds: 30))
                     dismiss()
                 } label: {
                     HStack(spacing: 8) {
-                        Image(systemName: "megaphone.fill").font(.system(size: 13, weight: .bold))
-                        Text("寻车 · 闪灯鸣笛 3 秒").frame(maxWidth: .infinity)
+                        Image(systemName: "speaker.wave.2.fill").font(.system(size: 13, weight: .bold))
+                        Text("寻车 · 闪灯鸣笛 30 秒")
                     }
-                    .frame(minHeight: 48)
+                    .frame(maxWidth: .infinity, minHeight: 48)
                 }
                 .buttonStyle(CarSecondaryButtonStyle())
 
                 Text("点「导航到车辆」会打开 Apple 地图并规划到车辆位置的行车路线；地图与坐标以车辆上报为准，不编造位置。")
                     .font(.car(11)).foregroundStyle(p.text3)
                     .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 2)
             }
             .padding(18)
         }
@@ -328,7 +338,7 @@ struct ParkingSheet: View {
             Map(position: $camera) {
                 Annotation("车辆位置", coordinate: coord) {
                     ZStack {
-                        Circle().fill(p.accent.opacity(0.20)).frame(width: 44, height: 44)
+                        Circle().fill(p.accent.opacity(0.18)).frame(width: 44, height: 44)
                         Circle().fill(p.accent).frame(width: 24, height: 24)
                         Image(systemName: "car.fill")
                             .font(.system(size: 11, weight: .bold))
@@ -338,9 +348,9 @@ struct ParkingSheet: View {
                 }
             }
             .mapStyle(.standard(elevation: .flat))
-            .frame(height: 200)
-            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(p.hairline, lineWidth: 1))
+            .frame(height: 210)
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(p.hairline, lineWidth: 1))
             .overlay(alignment: .bottomLeading) {
                 if isDemoCoordinate {
                     Text("演示位置")
@@ -353,23 +363,28 @@ struct ParkingSheet: View {
                 }
             }
         } else {
-            ZStack {
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .fill(LinearGradient(colors: [p.surface2, p.surface], startPoint: .topLeading, endPoint: .bottomTrailing))
-                VStack(spacing: 8) {
+            VStack(spacing: 8) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous).fill(p.surface2)
                     Image(systemName: "mappin.slash")
-                        .font(.system(size: 30, weight: .semibold))
+                        .font(.system(size: 22, weight: .semibold))
                         .foregroundStyle(p.text3)
-                    Text("车辆未上报实时坐标")
-                        .font(.car(15, weight: .bold)).foregroundStyle(p.text)
-                    Text("可点下方「刷新位置」重试；有坐标后这里会显示地图。")
-                        .font(.car(12, weight: .medium)).foregroundStyle(p.text2)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 18)
                 }
+                .frame(width: 44, height: 44)
+                Text("车辆未上报实时坐标")
+                    .font(.car(15, weight: .bold)).foregroundStyle(p.text)
+                Text("可点下方「刷新位置」重试；有坐标后这里会显示地图。")
+                    .font(.car(12, weight: .medium)).foregroundStyle(p.text3)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 18)
             }
+            .frame(maxWidth: .infinity)
             .frame(height: 200)
-            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(p.hairline, lineWidth: 1))
+            .background(
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .fill(p.surface)
+                    .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(p.hairline, lineWidth: 1))
+            )
         }
     }
 
@@ -461,12 +476,11 @@ struct ParkingSheet: View {
 
     private func infoRow(_ title: String, _ value: String) -> some View {
         HStack {
-            Text(title).font(.car(13, weight: .medium)).foregroundStyle(p.text2)
+            Text(title).font(.car(13, weight: .medium)).foregroundStyle(p.text3)
             Spacer()
             Text(value).font(.car(13, weight: .semibold)).foregroundStyle(p.text).lineLimit(1)
         }
-        .padding(.horizontal, 12)
-        .frame(minHeight: 42)
+        .frame(minHeight: 44)
     }
 }
 
@@ -483,31 +497,121 @@ struct DigitalKeySheet: View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
                 CarSheetHeader(title: "数字钥匙", subtitle: statusSubtitle) { dismiss() }
-                headerCard
-                healthCard
-                infoCard
+
+                hero
+
+                HStack {
+                    Spacer()
+                    CarPill(text: pillText, color: pillColor, background: pillBackground)
+                    Spacer()
+                }
+
+                VStack(spacing: 0) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("无感解锁")
+                                .font(.car(13.5, weight: .semibold))
+                                .foregroundStyle(p.text)
+                            Text("靠近车辆自动解锁，离开后由车端决定落锁")
+                                .font(.car(11))
+                                .foregroundStyle(p.text3)
+                        }
+                        Spacer()
+                        Toggle("", isOn: passiveBinding).labelsHidden().tint(p.accent)
+                    }
+                    .padding(.horizontal, 2)
+                    .padding(.vertical, 12)
+
+                    Divider().overlay(p.hairline)
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("感应距离")
+                                .font(.car(12, weight: .semibold))
+                                .foregroundStyle(p.text)
+                            Spacer()
+                            Text(key.sensitivity.label)
+                                .font(.car(11, weight: .medium))
+                                .foregroundStyle(p.text2)
+                        }
+                        HStack(spacing: 3) {
+                            ForEach(KeySensitivity.allCases, id: \.self) { level in
+                                sensitivityButton(level)
+                            }
+                        }
+                        .padding(3)
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(p.surface2))
+                        Text("5 档对应原厂标定资料；默认第 3 档「默认」。")
+                            .font(.car(11)).foregroundStyle(p.text3)
+                    }
+                    .padding(.top, 12)
+                    .padding(.bottom, 2)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 4)
+                .background(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .fill(p.surface)
+                        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(p.hairline, lineWidth: 1))
+                )
+
+                VStack(spacing: 10) {
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                        infoCell(icon: "iphone", title: "设备", value: store.snapshot.key?.deviceName ?? "未命名")
+                        infoCell(icon: "dot.radiowaves.left.and.right", title: "通道", value: key.connected ? "蓝牙已连接" : "未连接")
+                        infoCell(icon: "clock", title: "最近认证", value: timeText(key.lastAuthAt ?? store.snapshot.key?.lastAuthAt))
+                        infoCell(icon: "shield", title: "有效期", value: key.validUntil ?? store.snapshot.key?.validUntil ?? "未知")
+                    }
+                    Divider().overlay(p.hairline)
+                    HStack(spacing: 8) {
+                        Image(systemName: "number").font(.system(size: 13, weight: .semibold)).foregroundStyle(p.text3).frame(width: 18)
+                        Text("钥匙编号").font(.car(10, weight: .medium)).foregroundStyle(p.text3)
+                        Spacer()
+                        Text(key.keyIdMasked ?? store.snapshot.key?.keyIdMasked ?? "未知")
+                            .font(.car(12, weight: .semibold)).foregroundStyle(p.text2)
+                    }
+                }
+                .padding(14)
+                .background(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .fill(p.surface)
+                        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(p.hairline, lineWidth: 1))
+                )
+
                 Text("无感解锁、RKE 与感应距离由现有无感引擎负责；此页目前通过 VehicleKeyBridge 适配器读取状态。未接入真实引擎时显示的是预览替身数据。")
                     .font(.car(11))
                     .foregroundStyle(p.text3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 2)
             }
             .padding(18)
         }
     }
 
-    private var headerCard: some View {
-        HStack(spacing: 12) {
+    private var hero: some View {
+        ZStack {
+            Circle()
+                .stroke(p.accent.opacity(key.passiveArmed ? 0.18 : 0.08), lineWidth: 1.5)
+                .frame(width: 106, height: 106)
+            Circle()
+                .stroke(p.accent.opacity(key.passiveArmed ? 0.22 : 0.10), lineWidth: 1.5)
+                .frame(width: 84, height: 84)
+            Circle()
+                .stroke(p.accent.opacity(key.passiveArmed ? 0.28 : 0.12), lineWidth: 1.5)
+                .frame(width: 62, height: 62)
+            Circle()
+                .fill(
+                    key.canSendRKE || key.passiveArmed
+                    ? LinearGradient(colors: [p.accent.opacity(0.95), p.accent], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    : LinearGradient(colors: [p.surface2, p.surface3], startPoint: .topLeading, endPoint: .bottomTrailing)
+                )
+                .frame(width: 54, height: 54)
+                .shadow(color: (key.canSendRKE || key.passiveArmed) ? p.accent.opacity(0.28) : .clear, radius: 14, y: 8)
             CarKeyGlyph(size: 24)
-                .foregroundStyle(key.canSendRKE ? p.accent : p.text3)
-                .frame(width: 48, height: 48)
-                .background(Circle().fill(key.canSendRKE ? p.accentSoft : p.surface2))
-            VStack(alignment: .leading, spacing: 3) {
-                Text(bleTitle).font(.car(15, weight: .bold)).foregroundStyle(p.text)
-                Text(healthText).font(.car(12, weight: .medium)).foregroundStyle(key.healthIsWarning ? p.amber : p.text2)
-            }
-            Spacer()
-            CarPill(text: pillText, color: pillColor, background: pillBackground)
+                .foregroundStyle((key.canSendRKE || key.passiveArmed) ? p.accentInk : p.text2)
         }
-        .carCard(padding: 14, radius: 20)
+        .frame(maxWidth: .infinity)
+        .frame(height: 116)
     }
 
     private var pillText: String {
@@ -528,68 +632,40 @@ struct DigitalKeySheet: View {
         })
     }
 
-    private var healthCard: some View {
-        VStack(spacing: 0) {
-            Toggle(isOn: passiveBinding) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("无感解锁").font(.car(14, weight: .semibold)).foregroundStyle(p.text)
-                    Text("靠近车辆自动解锁，离开后由车端决定落锁")
-                        .font(.car(11)).foregroundStyle(p.text3)
-                }
-            }
-            .tint(p.mint)
-            .padding(.horizontal, 12)
-            .frame(minHeight: 56)
-
-            Divider().overlay(p.hairline)
-            sensitivitySection
-        }
-        .carCard(padding: 4, radius: 20)
-    }
-
-    private var sensitivitySection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("感应距离").font(.car(14, weight: .semibold)).foregroundStyle(p.text)
-            HStack(spacing: 6) {
-                ForEach(KeySensitivity.allCases, id: \.self) { level in
-                    sensitivityButton(level)
-                }
-            }
-            Text("5 档对应原厂标定资料；默认第 3 档「默认」。")
-                .font(.car(11)).foregroundStyle(p.text3)
-        }
-        .padding(12)
-    }
-
     private func sensitivityButton(_ level: KeySensitivity) -> some View {
         let selected = key.sensitivity == level
         return Button {
             Task { @MainActor in try? await store.keyBridge.setSensitivity(level) }
         } label: {
             Text(level.label)
-                .font(.car(12, weight: .semibold))
+                .font(.car(11, weight: .semibold))
                 .foregroundStyle(selected ? p.accentInk : p.text2)
-                .frame(maxWidth: .infinity, minHeight: 36)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(selected ? p.accent : p.surface2))
+                .frame(maxWidth: .infinity, minHeight: 34)
+                .background(RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(selected ? p.accent : Color.clear))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("感应距离" + level.label)
     }
 
-    private var infoCard: some View {
-        VStack(spacing: 0) {
-            keyRow("设备", store.snapshot.key?.deviceName ?? "未命名")
-            Divider().overlay(p.hairline)
-            keyRow("通道", key.connected ? "蓝牙已连接" : "未连接")
-            Divider().overlay(p.hairline)
-            keyRow("最近认证", timeText(key.lastAuthAt ?? store.snapshot.key?.lastAuthAt))
-            Divider().overlay(p.hairline)
-            keyRow("有效期", key.validUntil ?? store.snapshot.key?.validUntil ?? "未知")
-            Divider().overlay(p.hairline)
-            keyRow("钥匙编号", key.keyIdMasked ?? store.snapshot.key?.keyIdMasked ?? "未知")
+    private func infoCell(icon: String, title: String, value: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(p.text3)
+                .frame(width: 18)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.car(10, weight: .medium))
+                    .foregroundStyle(p.text3)
+                Text(value)
+                    .font(.car(12, weight: .semibold))
+                    .foregroundStyle(p.text2)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            Spacer(minLength: 0)
         }
-        .carCard(padding: 4, radius: 20)
     }
 
     private var statusSubtitle: String {
@@ -626,16 +702,6 @@ struct DigitalKeySheet: View {
         let formatter = DateFormatter()
         formatter.dateFormat = "MM-dd HH:mm"
         return formatter.string(from: date)
-    }
-
-    private func keyRow(_ title: String, _ value: String) -> some View {
-        HStack {
-            Text(title).font(.car(13, weight: .medium)).foregroundStyle(p.text2)
-            Spacer()
-            Text(value).font(.car(13, weight: .semibold)).foregroundStyle(p.text)
-        }
-        .padding(.horizontal, 12)
-        .frame(minHeight: 42)
     }
 }
 

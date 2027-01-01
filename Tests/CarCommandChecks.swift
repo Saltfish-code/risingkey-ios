@@ -38,7 +38,7 @@ struct CarCommandChecks {
             .lock(locked: true), .climatePower(on: false), .climateTarget(celsius: 22),
             .climateTarget(celsius: 22.5), .rearDefrost(on: true), .frontDefrost(on: false),
             .seatHeat(seat: .driver, level: 0), .seatVent(seat: .passenger, level: 3),
-            .windows(action: .vent, targets: [.frontLeft, .rearRight]), .trunkOpen,
+            .windows(action: .vent, targets: Set(CarWindow.allCases)), .trunkOpen,
             .seek(start: true, seconds: 3), .seek(start: false, seconds: 0), .sunShade(open: true)
         ]
         for command in valid { check(command.validated() == command, "valid \(command)") }
@@ -46,6 +46,7 @@ struct CarCommandChecks {
             .climateTarget(celsius: 17.5), .climateTarget(celsius: 32.5), .climateTarget(celsius: 22.3),
             .climateTarget(celsius: .nan), .seatHeat(seat: .driver, level: 4),
             .seatVent(seat: .passenger, level: -1), .windows(action: .open, targets: []),
+            .windows(action: .vent, targets: [.frontLeft, .rearRight]), .windows(action: .close, targets: [.rearLeft]),
             .seek(start: true, seconds: 0), .seek(start: true, seconds: 61), .seek(start: false, seconds: -1)
         ]
         for command in invalid { check(command.validated() == nil, "invalid \(command)") }

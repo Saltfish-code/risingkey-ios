@@ -25,7 +25,7 @@ struct AccountPageView: View {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .center) {
                     Text(account.isLoggedIn ? "我的" : "登录")
-                        .font(.car(23, weight: .heavy))
+                        .font(.car(20, weight: .bold))
                         .foregroundStyle(p.text)
                     Spacer()
                     if showsCloseButton {
@@ -35,7 +35,7 @@ struct AccountPageView: View {
                             Image(systemName: "xmark")
                                 .font(.system(size: 13, weight: .bold))
                                 .foregroundStyle(p.text2)
-                                .frame(width: 34, height: 34)
+                                .frame(width: 32, height: 32)
                                 .background(Circle().fill(p.surface2))
                         }
                         .buttonStyle(.plain)
@@ -49,11 +49,11 @@ struct AccountPageView: View {
                     if let presence, presence.stage == .ready, presence.normalizedVIN.count != 17 {
                         vehicleChooserCard(presence)
                     }
-                    menuCard
-                    appearanceCard
-                    preferenceCard
+                    menuGroup
+                    appearanceGroup
+                    settingsGroup
                     if store.service.isMock { presetCard }
-                    logoutButton
+                    logoutGroup
                 } else {
                     if let presence {
                         PresenceLoginPanel(model: presence)
@@ -62,17 +62,17 @@ struct AccountPageView: View {
                     }
                 }
 
-                                Text((presence != nil || !store.service.isMock)
+                Text((presence != nil || !store.service.isMock)
                      ? "新版车控界面 · 登录复用现有短信/易盾链路；偏好仅保存在本机"
                      : "新版车控界面预览 · 这里的账号仅本地展示")
-                    .font(.car(11))
+                    .font(.car(10.5))
                     .foregroundStyle(p.text3)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
-                    .padding(.top, 6)
+                    .padding(.top, 2)
             }
-            .padding(.horizontal, 18)
-            .padding(.top, 8)
+            .padding(.horizontal, 20)
+            .padding(.top, 10)
             .padding(.bottom, 24)
         }
         .preferredColorScheme(appearance.preferredScheme())
@@ -120,56 +120,69 @@ struct AccountPageView: View {
     // MARK: - 登录表单
 
     private var loginForm: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("登录飞凡账号").font(.car(20, weight: .bold)).foregroundStyle(p.text)
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(spacing: 10) {
+                ZStack {
+                    Circle().fill(p.accentSoft)
+                    Image(systemName: "person.fill")
+                        .font(.system(size: 24, weight: .semibold))
+                        .foregroundStyle(p.accent)
+                }
+                .frame(width: 60, height: 60)
+                Text("登录飞凡账号")
+                    .font(.car(20, weight: .bold))
+                    .foregroundStyle(p.text)
                 Text("用短信验证码登录，登录后读取车辆列表、车况与智慧出行场景。")
-                    .font(.car(12, weight: .medium)).foregroundStyle(p.text2)
+                    .font(.car(12, weight: .medium))
+                    .foregroundStyle(p.text2)
+                    .multilineTextAlignment(.center)
             }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 6)
 
             VStack(spacing: 10) {
                 HStack(spacing: 8) {
-                    Image(systemName: "iphone").foregroundStyle(p.text3).frame(width: 22)
+                    Image(systemName: "iphone").foregroundStyle(p.text2).frame(width: 20)
                     TextField("手机号", text: $account.phone)
                         .keyboardType(.phonePad)
                         .textContentType(.telephoneNumber)
-                        .font(.car(15, weight: .semibold))
+                        .font(.car(14, weight: .semibold))
                         .foregroundStyle(p.text)
                 }
                 .padding(.horizontal, 12)
-                .frame(minHeight: 48)
-                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(p.inputBg))
+                .frame(minHeight: 50)
+                .background(RoundedRectangle(cornerRadius: 17, style: .continuous).fill(p.inputBg))
 
                 HStack(spacing: 8) {
-                    Image(systemName: "number").foregroundStyle(p.text3).frame(width: 22)
+                    Image(systemName: "number").foregroundStyle(p.text2).frame(width: 20)
                     TextField("短信验证码", text: $account.code)
                         .keyboardType(.numberPad)
                         .textContentType(.oneTimeCode)
-                        .font(.car(15, weight: .semibold))
+                        .font(.car(14, weight: .semibold))
                         .foregroundStyle(p.text)
                     Button {
                         Task { await account.sendCode() }
                     } label: {
                         Text(account.secondsLeft > 0 ? "\(account.secondsLeft) 秒" : (account.codeSent ? "重新获取" : "获取验证码"))
-                            .font(.car(12, weight: .semibold))
+                            .font(.car(11.5, weight: .bold))
                             .foregroundStyle(account.secondsLeft > 0 ? p.text3 : p.accent)
-                            .frame(minWidth: 72, minHeight: 36)
-                            .background(Capsule().fill(p.surface2))
+                            .padding(.horizontal, 10)
+                            .frame(minHeight: 34)
+                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(account.secondsLeft > 0 ? p.surface2 : p.accentSoft))
                     }
                     .buttonStyle(.plain)
                     .disabled(account.secondsLeft > 0)
                 }
                 .padding(.horizontal, 12)
-                .frame(minHeight: 48)
-                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(p.inputBg))
+                .frame(minHeight: 50)
+                .background(RoundedRectangle(cornerRadius: 17, style: .continuous).fill(p.inputBg))
             }
-            .carCard(padding: 14, radius: 20)
 
             if let error = account.error {
-                Text(error).font(.car(12, weight: .semibold)).foregroundStyle(p.red)
+                Text(error).font(.car(11, weight: .semibold)).foregroundStyle(p.red)
             }
             if let info = account.info {
-                Text(info).font(.car(12, weight: .semibold)).foregroundStyle(p.mint)
+                Text(info).font(.car(11, weight: .semibold)).foregroundStyle(p.mint)
             }
 
             Button {
@@ -185,39 +198,61 @@ struct AccountPageView: View {
             .disabled(account.busy)
 
             Text(account.demoHint)
-                .font(.car(11, weight: .medium)).foregroundStyle(p.text3)
+                .font(.car(10.5, weight: .medium)).foregroundStyle(p.text3)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .carCard(padding: 16, radius: 22)
     }
 
     // MARK: - 资料
 
     private var profileCard: some View {
         HStack(spacing: 12) {
-            AvatarView(preset: account.avatarPreset, photo: account.avatarPhoto, size: 54)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(account.profile?.name ?? "R7 车主").font(.car(17, weight: .bold)).foregroundStyle(p.text)
-                Text(account.maskedPhone).font(.car(12, weight: .medium)).foregroundStyle(p.text2)
-            }
-            Spacer()
             Button {
                 showAvatarPicker.toggle()
             } label: {
-                Text("更换头像")
-                    .font(.car(12, weight: .semibold))
-                    .foregroundStyle(p.accent)
-                    .padding(.horizontal, 10)
-                    .frame(minHeight: 34)
-                    .background(Capsule().fill(p.accentSoft))
+                ZStack(alignment: .bottomTrailing) {
+                    AvatarView(preset: account.avatarPreset, photo: account.avatarPhoto, size: 52)
+                    Circle()
+                        .fill(p.surface)
+                        .frame(width: 18, height: 18)
+                        .overlay(
+                            Image(systemName: "camera.fill")
+                                .font(.system(size: 8, weight: .bold))
+                                .foregroundStyle(p.text2)
+                        )
+                        .offset(x: 2, y: 2)
+                }
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("更换头像")
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(account.profile?.name ?? "R7 车主")
+                    .font(.car(17, weight: .bold))
+                    .foregroundStyle(p.text)
+                Text(account.maskedPhone)
+                    .font(.carNumber(11.5, weight: .medium))
+                    .foregroundStyle(p.text2)
+            }
+            Spacer()
+            Text("已登录")
+                .font(.car(10.5, weight: .bold))
+                .foregroundStyle(p.mint)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(Capsule().fill(p.mintSoft))
         }
-        .carCard(padding: 14, radius: 22)
+        .padding(.horizontal, 2)
+        .padding(.vertical, 4)
     }
 
     private var avatarPicker: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("选择头像").font(.car(13, weight: .bold)).foregroundStyle(p.text)
+            HStack {
+                Text("选择头像").font(.car(13, weight: .bold)).foregroundStyle(p.text)
+                Spacer()
+                Text("点头像可更换").font(.car(11)).foregroundStyle(p.text3)
+            }
             HStack(spacing: 10) {
                 ForEach(0..<6, id: \.self) { index in
                     Button {
@@ -242,59 +277,48 @@ struct AccountPageView: View {
             Text("照片只在本机内存中预览与显示，不上传。")
                 .font(.car(11)).foregroundStyle(p.text3)
         }
-        .carCard(padding: 14, radius: 20)
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(p.surface)
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(p.hairline, lineWidth: 1)))
     }
 
     // MARK: - 功能入口
 
-    private var menuCard: some View {
+    private var menuGroup: some View {
         VStack(spacing: 0) {
             menuRow(icon: "key.fill", title: "数字钥匙", value: keySummary) { localSheet = .key }
-            Divider().overlay(p.hairline)
+            rowDivider
             menuRow(icon: "clock.arrow.circlepath", title: "操作记录", value: store.operationLog.isEmpty ? "暂无" : "\(store.operationLog.count) 条") {
                 localSheet = .operationLog
             }
-            Divider().overlay(p.hairline)
+            rowDivider
             menuRow(icon: "wrench.and.screwdriver", title: "车控联调（手动探测）", value: "高级调试") {
                 localSheet = .probe
             }
-            Divider().overlay(p.hairline)
+            rowDivider
             menuRow(icon: "ladybug", title: "数据采集 · 调试向导", value: "向导式采集") {
                 showDebug = true
             }
-            Divider().overlay(p.hairline)
-            menuRow(icon: "clock.arrow.circlepath", title: "旧版车库（无感与诊断）", value: "诊断/旧测试") {
+            rowDivider
+            menuRow(icon: "clock.arrow.circlepath", title: "旧版车库（无感与诊断）", value: "诊断/旧能力") {
                 showLegacy = true
             }
         }
-        .carCard(padding: 4, radius: 22)
+        .groupCard()
     }
 
-    private var keySummary: String {
-        let state = store.keyState
-        if state.canSendRKE { return "蓝牙已连接" }
-        return state.passiveArmed ? "无感已开启 · 未连接" : "未连接"
-    }
-
-    private func menuRow(icon: String, title: String, value: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                Image(systemName: icon).font(.system(size: 14, weight: .semibold)).foregroundStyle(p.text2).frame(width: 24)
-                Text(title).font(.car(14, weight: .semibold)).foregroundStyle(p.text)
-                Spacer()
-                Text(value).font(.car(12, weight: .medium)).foregroundStyle(p.text2).lineLimit(1)
-                Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold)).foregroundStyle(p.text3)
-            }
-            .padding(.horizontal, 12)
-            .frame(minHeight: 48)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var appearanceCard: some View {
+    private var appearanceGroup: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("外观").font(.car(13, weight: .bold)).foregroundStyle(p.text)
+            HStack {
+                Text("外观")
+                    .font(.car(13, weight: .semibold))
+                    .foregroundStyle(p.text)
+                Spacer()
+                Text(appearance.theme.label)
+                    .font(.car(11, weight: .medium))
+                    .foregroundStyle(p.text2)
+            }
             HStack(spacing: 8) {
                 ForEach(AppTheme.allCases) { theme in
                     Button {
@@ -313,27 +337,21 @@ struct AccountPageView: View {
                     .buttonStyle(.plain)
                 }
             }
-            Text("跟随系统时，外观随 iOS 的浅色 / 深色设置切换；也可以手动固定为日间或夜间。")
+            Text("跟随系统时，外观会随 iOS 的浅色 / 深色设置切换；也可以手动固定为日间或夜间。")
                 .font(.car(11)).foregroundStyle(p.text3)
         }
-        .carCard(padding: 14, radius: 22)
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .groupCardBackground()
     }
 
-    private var preferenceCard: some View {
+    private var settingsGroup: some View {
         VStack(spacing: 0) {
-            Toggle(isOn: $appearance.notificationsEnabled) {
-                Text("状态通知").font(.car(14, weight: .semibold)).foregroundStyle(p.text)
-            }
-            .tint(p.mint)
-            .frame(minHeight: 48)
-            Divider().overlay(p.hairline)
-            Toggle(isOn: $appearance.hapticsEnabled) {
-                Text("触感反馈").font(.car(14, weight: .semibold)).foregroundStyle(p.text)
-            }
-            .tint(p.mint)
-            .frame(minHeight: 48)
+            toggleRow(icon: "bell.fill", title: "状态通知", isOn: $appearance.notificationsEnabled)
+            rowDivider
+            toggleRow(icon: "hand.tap.fill", title: "触感反馈", isOn: $appearance.hapticsEnabled)
         }
-        .carCard(padding: 14, radius: 22)
+        .groupCard()
     }
 
     private var presetCard: some View {
@@ -354,7 +372,9 @@ struct AccountPageView: View {
                 }
             }
         }
-        .carCard(padding: 14, radius: 22)
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .groupCardBackground()
     }
 
     private func vehicleChooserCard(_ presence: PresenceModel) -> some View {
@@ -409,19 +429,105 @@ struct AccountPageView: View {
             .buttonStyle(.plain)
             .disabled(presence.busy)
         }
-        .carCard(padding: 14, radius: 20)
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .groupCardBackground()
     }
 
-    private var logoutButton: some View {
-        Button(role: .destructive) {
-            showLogoutConfirm = true
-        } label: {
-            Text("退出登录")
-                .font(.car(14, weight: .semibold))
-                .foregroundStyle(p.red)
-                .frame(maxWidth: .infinity, minHeight: 48)
-                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(p.redSoft))
+    private var logoutGroup: some View {
+        VStack(spacing: 0) {
+            Button(role: .destructive) {
+                showLogoutConfirm = true
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "rectangle.portrait.and.arrow.right")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(p.red)
+                        .frame(width: 24)
+                    Text("退出登录")
+                        .font(.car(14, weight: .semibold))
+                        .foregroundStyle(p.red)
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .frame(minHeight: 50)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
         }
-        .buttonStyle(PressableButtonStyle())
+        .groupCard()
+    }
+
+    private var keySummary: String {
+        let state = store.keyState
+        if state.canSendRKE { return "蓝牙已连接" }
+        return state.passiveArmed ? "无感已开启 · 未连接" : "未连接"
+    }
+
+    private func menuRow(icon: String, title: String, value: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: icon)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(p.text2)
+                    .frame(width: 24)
+                Text(title)
+                    .font(.car(13, weight: .semibold))
+                    .foregroundStyle(p.text)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Text(value)
+                    .font(.car(11, weight: .medium))
+                    .foregroundStyle(p.text2)
+                    .lineLimit(1)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(p.text3)
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 50)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func toggleRow(icon: String, title: String, isOn: Binding<Bool>) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(p.text2)
+                .frame(width: 24)
+            Text(title)
+                .font(.car(13, weight: .semibold))
+                .foregroundStyle(p.text)
+            Spacer()
+            Toggle("", isOn: isOn).labelsHidden().tint(p.mint)
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: 50)
+    }
+
+    private var rowDivider: some View {
+        Rectangle().fill(p.hairline).frame(height: 1).padding(.leading, 46)
+    }
+}
+
+private extension View {
+    func groupCard() -> some View {
+        self.padding(.horizontal, 0)
+            .background(CarGroupCardBackground())
+    }
+
+    func groupCardBackground() -> some View {
+        self.background(CarGroupCardBackground())
+    }
+}
+
+private struct CarGroupCardBackground: View {
+    @Environment(\.carPalette) private var p
+    var body: some View {
+        RoundedRectangle(cornerRadius: 22, style: .continuous)
+            .fill(p.surface)
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(p.hairline, lineWidth: 1))
     }
 }

@@ -174,7 +174,7 @@ final class RisingKeyAPI {
         req.setValue("2", forHTTPHeaderField: "t-devicetype")
         req.setValue(session.deviceHex, forHTTPHeaderField: "t-deviceid")
         req.setValue("26", forHTTPHeaderField: "t-deviceversion")
-        req.setValue("iPhone17,1", forHTTPHeaderField: "t-devicename")
+        req.setValue("iPhone14,5", forHTTPHeaderField: "t-devicename")
         req.setValue("APP", forHTTPHeaderField: "t-channel")
         req.setValue("2", forHTTPHeaderField: "t-usertype")
         req.setValue("yzc", forHTTPHeaderField: "t-username")

@@ -168,7 +168,19 @@ struct TravelRootView: View {
 
     private var list: some View {
         ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("预约出行")
+                        .font(.car(23, weight: .bold))
+                        .foregroundStyle(p.text)
+                    Text("预约出发时间，车辆会提前开启空调和座椅，上车就是舒服的温度。")
+                        .font(.car(12, weight: .medium))
+                        .foregroundStyle(p.text2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 4)
+                .padding(.top, 2)
+
                 sceneActionResultCard
                 sceneReloadNoticeCard
 
@@ -188,10 +200,16 @@ struct TravelRootView: View {
 
                 if store.scenes.isEmpty {
                     VStack(spacing: 10) {
-                        Image(systemName: "calendar.badge.clock").font(.system(size: 26)).foregroundStyle(p.text3)
-                        Text("暂无出行场景").font(.car(15, weight: .semibold)).foregroundStyle(p.text)
+                        Image(systemName: "calendar.badge.clock")
+                            .font(.system(size: 26))
+                            .foregroundStyle(p.text3)
+                        Text("暂无出行场景")
+                            .font(.car(15, weight: .semibold))
+                            .foregroundStyle(p.text)
                         Text("登录并同步后会从官方接口读取夏日出行 / 冬日出行。")
-                            .font(.car(12)).foregroundStyle(p.text3).multilineTextAlignment(.center)
+                            .font(.car(12))
+                            .foregroundStyle(p.text3)
+                            .multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity, minHeight: 180)
                     .carCard(padding: 18, radius: 22)
@@ -204,18 +222,28 @@ struct TravelRootView: View {
                 Button {
                     showExecLog = true
                 } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "list.bullet.rectangle").font(.system(size: 14, weight: .semibold))
-                        Text("执行记录").font(.car(14, weight: .semibold))
-                        Spacer()
-                        Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold))
+                    HStack(spacing: 6) {
+                        Image(systemName: "clock")
+                            .font(.system(size: 14, weight: .medium))
+                        Text("执行记录")
+                            .font(.car(12, weight: .semibold))
                     }
                     .foregroundStyle(p.text2)
-                    .padding(.horizontal, 14)
-                    .frame(minHeight: 48)
-                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(p.surface2))
+                    .padding(.horizontal, 16)
+                    .frame(height: 36)
+                    .background(Capsule().fill(p.surface2))
                 }
                 .buttonStyle(PressableButtonStyle())
+                .frame(maxWidth: .infinity)
+                .padding(.top, 6)
+
+                Text("开启预约后，车辆会在设定时间自动执行；点卡片可编辑功能与时间。首页卡片为手动执行一次。夏日场景与冬日场景不可同时执行。")
+                    .font(.car(10.5, weight: .medium))
+                    .foregroundStyle(p.text2)
+                    .multilineTextAlignment(.center)
+                    .lineSpacing(3)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 2)
             }
             .padding(.horizontal, 18)
             .padding(.bottom, 20)
@@ -253,33 +281,38 @@ struct TravelRootView: View {
                 selectedSceneId = scene.sceneId
                 Task { _ = await store.loadSceneDetail(scene) }
             } label: {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 10) {
+                HStack(spacing: 12) {
+                    ZStack {
+                        Circle()
+                            .fill(p.isDark ? Color.black.opacity(0.26) : Color.white.opacity(0.68))
                         Image(systemName: icon(for: scene))
-                            .font(.system(size: 20, weight: .semibold))
-                            .foregroundStyle(on ? color : p.text3)
-                            .frame(width: 46, height: 46)
-                            .background(Circle().fill(on ? color.opacity(0.16) : p.surface2))
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(scene.name).font(.car(18, weight: .bold)).foregroundStyle(p.text)
-                            Text(scene.isRunning ? "备车中…" : scene.summaryText)
-                                .font(.car(12, weight: .semibold))
-                                .foregroundStyle(scene.isRunning ? color : p.text2)
-                        }
-                        Spacer()
+                            .font(.system(size: 22, weight: .semibold))
+                            .foregroundStyle(color)
                     }
-                    Text(sceneSubtitle(scene))
-                        .font(.car(12, weight: .medium))
-                        .foregroundStyle(p.text3)
-                        .multilineTextAlignment(.leading)
+                    .frame(width: 46, height: 46)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(scene.name)
+                            .font(.car(16, weight: .bold))
+                            .foregroundStyle(p.text)
+                        Text(scene.isRunning ? "备车中..." : scene.summaryText)
+                            .font(.car(11, weight: .medium))
+                            .foregroundStyle(scene.isRunning ? color : p.text2)
+                            .lineLimit(2)
+                    }
+                    Spacer(minLength: 44)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(16)
-                .padding(.trailing, 44)
+                .padding(.leading, 16)
+                .padding(.trailing, 14)
+                .padding(.vertical, 18)
+                .frame(maxWidth: .infinity, minHeight: 92, alignment: .leading)
                 .background(
                     RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .fill(LinearGradient(colors: [color.opacity(on ? 0.20 : 0.08), p.surface], startPoint: .topLeading, endPoint: .bottomTrailing))
-                        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(color.opacity(on ? 0.35 : 0.12), lineWidth: 1))
+                        .fill(cardGradient(for: scene, on: on))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                .stroke(color.opacity(on ? 0.18 : 0.10), lineWidth: 1)
+                        )
                 )
                 .contentShape(Rectangle())
             }
@@ -289,16 +322,33 @@ struct TravelRootView: View {
                 toggleScenePower(scene)
             } label: {
                 Image(systemName: "power")
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(appointmentOn ? p.mint : p.text2)
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(appointmentOn ? (p.isDark ? Color(hex: 0x052018) : .white) : p.text2)
                     .frame(width: 38, height: 38)
-                    .background(Circle().fill(appointmentOn ? p.mintSoft : p.surface2))
+                    .background(Circle().fill(appointmentOn ? p.mint : (p.isDark ? Color.black.opacity(0.30) : Color.white.opacity(0.78))))
+                    .shadow(color: appointmentOn ? p.mint.opacity(0.28) : .clear, radius: 8, y: 4)
             }
             .buttonStyle(.plain)
             .disabled(store.isSceneActionBusy || store.syncingSceneId != nil)
             .opacity((store.isSceneActionBusy || store.syncingSceneId != nil) ? 0.6 : 1)
-            .padding(16)
+            .padding(.top, 14)
+            .padding(.trailing, 14)
             .accessibilityLabel(appointmentOn ? "关闭\(scene.name)预约" : "开启\(scene.name)预约")
+        }
+    }
+
+    private func cardGradient(for scene: TravelScene, on: Bool) -> LinearGradient {
+        let summer = scene.sceneCode == "summer" || scene.name.contains("夏")
+        if summer {
+            let colors: [Color] = p.isDark
+                ? [Color(hex: 0x13263D), Color(hex: 0x101A2A), Color(hex: 0x2A1A2E)]
+                : [Color(hex: 0xE3F1FF), Color(hex: 0xF4F7FF), Color(hex: 0xFFEFF3)]
+            return LinearGradient(colors: colors.map { $0.opacity(on ? 1 : 0.82) }, startPoint: .topLeading, endPoint: .bottomTrailing)
+        } else {
+            let colors: [Color] = p.isDark
+                ? [Color(hex: 0x35231A), Color(hex: 0x1C1920), Color(hex: 0x2C1A26)]
+                : [Color(hex: 0xFFF1E3), Color(hex: 0xFFF8F1), Color(hex: 0xFFE7DA)]
+            return LinearGradient(colors: colors.map { $0.opacity(on ? 1 : 0.82) }, startPoint: .topLeading, endPoint: .bottomTrailing)
         }
     }
 
@@ -375,7 +425,7 @@ struct TravelRootView: View {
         let color = tint(for: scene)
         let loading = store.syncingSceneId == scene.sceneId && !scene.detailLoaded
         return ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 12) {
                 sceneActionResultCard
                 sceneReloadNoticeCard
 
@@ -391,12 +441,15 @@ struct TravelRootView: View {
                 Button {
                     selectedSceneId = nil
                 } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "chevron.left").font(.system(size: 12, weight: .bold))
-                        Text("全部出行").font(.car(13, weight: .semibold))
+                    HStack(spacing: 2) {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 12, weight: .semibold))
+                        Text("全部出行")
+                            .font(.car(13, weight: .semibold))
                     }
                     .foregroundStyle(p.text2)
-                    .frame(minHeight: 36)
+                    .frame(minHeight: 32)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
 
@@ -412,21 +465,24 @@ struct TravelRootView: View {
                         functionsCard(scene, color: color)
                         periodsCard(scene, color: color)
                         executeButton(scene, color: color)
+
                         Button {
                             showExecLog = true
                         } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: "list.bullet.rectangle").font(.system(size: 13, weight: .semibold))
-                                Text("执行记录").font(.car(13, weight: .semibold))
-                                Spacer()
-                                Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold))
+                            HStack(spacing: 6) {
+                                Image(systemName: "clock")
+                                    .font(.system(size: 13, weight: .medium))
+                                Text("执行记录")
+                                    .font(.car(12, weight: .semibold))
                             }
                             .foregroundStyle(p.text2)
-                            .padding(.horizontal, 14)
-                            .frame(minHeight: 46)
-                            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(p.surface2))
+                            .padding(.horizontal, 16)
+                            .frame(height: 36)
+                            .background(Capsule().fill(p.surface2))
                         }
                         .buttonStyle(PressableButtonStyle())
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 2)
                     } else {
                         Button("重新读取场景详情") {
                             Task { _ = await store.loadSceneDetail(scene) }
@@ -463,72 +519,115 @@ struct TravelRootView: View {
 
     private func detailHeader(_ scene: TravelScene, color: Color) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                Image(systemName: icon(for: scene))
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(color)
-                    .frame(width: 50, height: 50)
-                    .background(Circle().fill(color.opacity(0.18)))
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(scene.name).font(.car(20, weight: .bold)).foregroundStyle(p.text)
-                    Text(scene.isRunning ? "正在备车" : scene.summaryText)
-                        .font(.car(12, weight: .semibold)).foregroundStyle(p.text2)
+            HStack(alignment: .top, spacing: 12) {
+                ZStack {
+                    Circle().fill(color.opacity(p.isDark ? 0.22 : 0.14))
+                    Image(systemName: icon(for: scene))
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundStyle(color)
                 }
-                Spacer()
+                .frame(width: 50, height: 50)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(scene.name)
+                        .font(.car(20, weight: .bold))
+                        .foregroundStyle(p.text)
+                    Text(scene.isRunning ? "正在备车" : scene.summaryText)
+                        .font(.car(12, weight: .semibold))
+                        .foregroundStyle(scene.isRunning ? color : p.text2)
+                }
+                Spacer(minLength: 8)
+
                 Button {
                     toggleScenePower(scene)
                 } label: {
                     Image(systemName: "power")
                         .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(scene.isAppointmentOn ? p.mint : p.text2)
+                        .foregroundStyle(scene.isAppointmentOn ? (p.isDark ? Color(hex: 0x052018) : .white) : p.text2)
                         .frame(width: 42, height: 42)
-                        .background(Circle().fill(scene.isAppointmentOn ? p.mintSoft : p.surface2))
+                        .background(Circle().fill(scene.isAppointmentOn ? p.mint : p.surface2))
                 }
                 .buttonStyle(.plain)
                 .disabled(store.isSceneActionBusy || store.syncingSceneId != nil)
                 .opacity((store.isSceneActionBusy || store.syncingSceneId != nil) ? 0.6 : 1)
                 .accessibilityLabel(scene.isAppointmentOn ? "关闭预约开关" : "开启预约开关")
             }
+
             Text(scene.sceneCode == "winter" || scene.name.contains("冬")
                  ? "出发前预热座舱，打开空调与座椅加热，让上车就是舒服的温度。"
                  : "出发前给座舱降温通风，打开空调与座椅通风，上车即享清凉。")
-                .font(.car(12, weight: .medium)).foregroundStyle(p.text2)
+                .font(.car(12, weight: .medium))
+                .foregroundStyle(p.text2)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .carCard(padding: 16, radius: 22)
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(cardGradient(for: scene, on: scene.isAppointmentOn || scene.isRunning))
+                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(color.opacity(0.12), lineWidth: 1))
+        )
     }
 
     private func functionsCard(_ scene: TravelScene, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("包含功能").font(.car(14, weight: .bold)).foregroundStyle(p.text).padding(.bottom, 4)
-            if scene.functions.isEmpty {
-                Text("官方场景没有返回可识别的功能项").font(.car(12)).foregroundStyle(p.text3).padding(.vertical, 10)
-            } else {
-                ForEach(scene.functions) { fn in
-                    Button {
-                        toggleFunction(scene: scene, function: fn)
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: fn.enabled ? "checkmark.circle.fill" : "circle")
-                                .font(.system(size: 18, weight: .semibold))
-                                .foregroundStyle(fn.enabled ? color : p.text3)
-                            Text(fn.name).font(.car(14, weight: .semibold)).foregroundStyle(p.text)
-                            Spacer()
-                            if let param = fn.params.first(where: { $0.paramValue != nil }) {
-                                Text(paramText(param))
-                                    .font(.car(11, weight: .medium)).foregroundStyle(p.text3)
+        VStack(alignment: .leading, spacing: 0) {
+            Text("包含功能")
+                .font(.car(11, weight: .semibold))
+                .foregroundStyle(p.text2)
+                .padding(.horizontal, 4)
+                .padding(.bottom, 8)
+
+            VStack(spacing: 0) {
+                if scene.functions.isEmpty {
+                    Text("官方场景没有返回可识别的功能。")
+                        .font(.car(12))
+                        .foregroundStyle(p.text3)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 14)
+                } else {
+                    ForEach(Array(scene.functions.enumerated()), id: \.element.id) { index, fn in
+                        Button {
+                            toggleFunction(scene: scene, function: fn)
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: fn.enabled ? "checkmark.circle.fill" : "circle")
+                                    .font(.system(size: 18, weight: .semibold))
+                                    .foregroundStyle(fn.enabled ? color : p.text3)
+                                Text(fn.name)
+                                    .font(.car(14, weight: .medium))
+                                    .foregroundStyle(p.text)
+                                Spacer(minLength: 8)
+                                if let param = fn.params.first(where: { $0.paramValue != nil }) {
+                                    Text(paramText(param))
+                                        .font(.car(11, weight: .medium))
+                                        .foregroundStyle(p.text3)
+                                        .lineLimit(1)
+                                }
                             }
+                            .frame(minHeight: 46)
+                            .padding(.horizontal, 14)
+                            .contentShape(Rectangle())
                         }
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(fn.name)，\(fn.enabled ? "已启用" : "未启用")")
+
+                        if index != scene.functions.count - 1 {
+                            Divider().overlay(p.hairline).padding(.leading, 42)
+                        }
                     }
-                    .buttonStyle(.plain)
                     .disabled(store.isSceneActionBusy)
                 }
             }
-            Text("功能开关与参数以官方返回的 functionArray 为准；当前只做 openStatus 开关。")
-                .font(.car(10, weight: .medium)).foregroundStyle(p.text3).padding(.top, 4)
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(p.surface))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(p.hairline, lineWidth: 1))
+
+            Text("功能开关与参数以官方返回的 functionArray 为准；当前仅支持 openStatus 开关。")
+                .font(.car(10, weight: .medium))
+                .foregroundStyle(p.text3)
+                .padding(.horizontal, 4)
+                .padding(.top, 6)
         }
-        .carCard(padding: 14, radius: 22)
     }
 
     private func paramText(_ param: TravelSceneParam) -> String {
@@ -553,70 +652,97 @@ struct TravelRootView: View {
     }
 
     private func periodsCard(_ scene: TravelScene, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("预约出行").font(.car(14, weight: .bold)).foregroundStyle(p.text)
+                Text("预约出行")
+                    .font(.car(11, weight: .semibold))
+                    .foregroundStyle(p.text2)
                 Spacer()
                 Text("\(scene.periods.count)/\(TravelSceneEditor.maxPeriods)")
-                    .font(.car(11, weight: .semibold)).foregroundStyle(p.text3)
+                    .font(.car(10, weight: .semibold))
+                    .foregroundStyle(p.text3)
             }
-            if scene.periods.isEmpty {
-                Text("还没有预约时间").font(.car(12)).foregroundStyle(p.text3).padding(.vertical, 10)
-            }
-            ForEach(Array(scene.periods.enumerated()), id: \.offset) { index, period in
-                HStack(spacing: 10) {
-                    Button {
-                        togglePeriod(scene: scene, index: index)
-                    } label: {
-                        Image(systemName: period.enabled ? "checkmark.circle.fill" : "circle")
-                            .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(period.enabled ? color : p.text3)
-                            .frame(width: 32, height: 44)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(store.isSceneActionBusy)
-                    .accessibilityLabel(period.enabled ? "停用该时间" : "启用该时间")
+            .padding(.horizontal, 4)
+            .padding(.bottom, 8)
 
-                    Button {
-                        editorTarget = TimeEditorTarget(index: index, period: period)
-                    } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(period.timeText)
-                                    .font(.carNumber(17, weight: .bold))
-                                    .foregroundStyle(period.enabled ? p.text : p.text3)
-                                Text(period.repeatText)
-                                    .font(.car(11, weight: .medium)).foregroundStyle(p.text3)
+            VStack(spacing: 0) {
+                if scene.periods.isEmpty {
+                    Text("还没有预约时间")
+                        .font(.car(12))
+                        .foregroundStyle(p.text3)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 14)
+                } else {
+                    ForEach(Array(scene.periods.enumerated()), id: \.offset) { index, period in
+                        HStack(spacing: 8) {
+                            Button {
+                                togglePeriod(scene: scene, index: index)
+                            } label: {
+                                Image(systemName: period.enabled ? "checkmark.circle.fill" : "circle")
+                                    .font(.system(size: 18, weight: .semibold))
+                                    .foregroundStyle(period.enabled ? color : p.text3)
+                                    .frame(width: 32, height: 44)
+                                    .contentShape(Rectangle())
                             }
-                            Spacer()
-                            Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold)).foregroundStyle(p.text3)
-                        }
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(store.isSceneActionBusy)
-                }
-                if index != scene.periods.count - 1 { Divider().overlay(p.hairline) }
-            }
+                            .buttonStyle(.plain)
+                            .disabled(store.isSceneActionBusy)
+                            .accessibilityLabel(period.enabled ? "停用该时间" : "启用该时间")
 
-            Button {
-                editorTarget = TimeEditorTarget(index: nil, period: defaultNewPeriod())
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "plus").font(.system(size: 12, weight: .bold))
-                    Text(scene.periods.count >= TravelSceneEditor.maxPeriods ? "最多 3 个预约时间" : "添加预约时间")
-                        .font(.car(13, weight: .semibold))
+                            Button {
+                                editorTarget = TimeEditorTarget(index: index, period: period)
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Text(period.timeText)
+                                        .font(.carNumber(15, weight: .bold))
+                                        .foregroundStyle(period.enabled ? p.text : p.text3)
+                                    Text(period.repeatText)
+                                        .font(.car(11, weight: .medium))
+                                        .foregroundStyle(p.text3)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 4)
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(p.text3)
+                                }
+                                .frame(minHeight: 46)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(store.isSceneActionBusy)
+                        }
+                        .padding(.horizontal, 10)
+
+                        if index != scene.periods.count - 1 {
+                            Divider().overlay(p.hairline).padding(.leading, 50)
+                        }
+                    }
                 }
-                .foregroundStyle(scene.periods.count >= TravelSceneEditor.maxPeriods ? p.text3 : p.accent)
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(p.surface2))
+
+                Button {
+                    editorTarget = TimeEditorTarget(index: nil, period: defaultNewPeriod())
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 12, weight: .bold))
+                        Text(scene.periods.count >= TravelSceneEditor.maxPeriods ? "最多 3 个预约时间" : "添加预约时间")
+                            .font(.car(13, weight: .semibold))
+                    }
+                    .foregroundStyle(scene.periods.count >= TravelSceneEditor.maxPeriods ? p.text3 : p.accent)
+                    .frame(maxWidth: .infinity, minHeight: 46)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(scene.periods.count >= TravelSceneEditor.maxPeriods || store.isSceneActionBusy)
+                .overlay(alignment: .top) {
+                    if !scene.periods.isEmpty {
+                        Divider().overlay(p.hairline)
+                    }
+                }
             }
-            .buttonStyle(PressableButtonStyle())
-            .disabled(scene.periods.count >= TravelSceneEditor.maxPeriods || store.isSceneActionBusy)
-            .padding(.top, 4)
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(p.surface))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(p.hairline, lineWidth: 1))
         }
-        .carCard(padding: 14, radius: 22)
     }
 
     private func defaultNewPeriod() -> TravelScenePeriod {
@@ -748,7 +874,6 @@ struct TimeEditorSheet: View {
     }
 
     private var isEditing: Bool { target.index != nil }
-
     private var timeText: String { String(format: "%02d:%02d", hour, minute) }
 
     var body: some View {
@@ -760,70 +885,119 @@ struct TimeEditorSheet: View {
                 CarSheetHeader(title: isEditing ? "编辑预约时间" : "添加预约时间", subtitle: "到点由官方云端执行场景") { dismiss() }
 
                 VStack(spacing: 4) {
-                    Text("预约完成时间").font(.car(11, weight: .semibold)).foregroundStyle(p.text3)
-                    Text(timeText).font(.carNumber(46, weight: .heavy)).foregroundStyle(p.text)
+                    Text("预约完成时间")
+                        .font(.car(10, weight: .medium))
+                        .foregroundStyle(p.text2)
+                    Text(timeText)
+                        .font(.carNumber(38, weight: .bold))
+                        .foregroundStyle(p.text)
+                        .monospacedDigit()
                 }
+                .padding(.top, 2)
 
-                HStack(spacing: 0) {
-                    Picker("小时", selection: $hour) {
-                        ForEach(hours, id: \.self) { value in
-                            Text(String(format: "%02d 时", value)).tag(value)
-                        }
-                    }
-                    .pickerStyle(.wheel)
-                    .frame(maxWidth: .infinity)
-                    .clipped()
+                ZStack {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(p.surface2)
+                        .frame(height: 40)
+                        .padding(.horizontal, 10)
 
-                    Picker("分钟", selection: $minute) {
-                        ForEach(minutes, id: \.self) { value in
-                            Text(String(format: "%02d 分", value)).tag(value)
+                    HStack(spacing: 6) {
+                        Picker("小时", selection: $hour) {
+                            ForEach(hours, id: \.self) { value in
+                                Text(String(format: "%02d", value))
+                                    .font(.carNumber(23, weight: .semibold))
+                                    .tag(value)
+                            }
                         }
+                        .pickerStyle(.wheel)
+                        .frame(maxWidth: .infinity)
+                        .clipped()
+
+                        Text(":")
+                            .font(.carNumber(24, weight: .bold))
+                            .foregroundStyle(p.text)
+                            .offset(y: -2)
+
+                        Picker("分钟", selection: $minute) {
+                            ForEach(minutes, id: \.self) { value in
+                                Text(String(format: "%02d", value))
+                                    .font(.carNumber(23, weight: .semibold))
+                                    .tag(value)
+                            }
+                        }
+                        .pickerStyle(.wheel)
+                        .frame(maxWidth: .infinity)
+                        .clipped()
                     }
-                    .pickerStyle(.wheel)
-                    .frame(maxWidth: .infinity)
-                    .clipped()
+                    .padding(.horizontal, 10)
                 }
-                .frame(height: 130)
-                .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(p.surface2))
+                .frame(height: 160)
+                .padding(.horizontal, 14)
+                .background(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .fill(p.surface)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .stroke(p.hairline, lineWidth: 1)
+                )
 
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
-                        Text("重复").font(.car(13, weight: .bold)).foregroundStyle(p.text)
+                        Text("重复")
+                            .font(.car(13, weight: .bold))
+                            .foregroundStyle(p.text)
                         Spacer()
                         Text(days.isEmpty ? "仅一次" : repeatPreview)
-                            .font(.car(11, weight: .semibold)).foregroundStyle(p.text2)
+                            .font(.car(11, weight: .semibold))
+                            .foregroundStyle(p.text2)
                     }
+
                     HStack(spacing: 8) {
                         quickDay("工作日", days: [1, 2, 3, 4, 5])
                         quickDay("周末", days: [6, 7])
                         quickDay("每天", days: [1, 2, 3, 4, 5, 6, 7])
                     }
+
                     HStack(spacing: 6) {
                         ForEach(1...7, id: \.self) { day in
+                            let selected = days.contains(day)
                             Button {
-                                if days.contains(day) { days.remove(day) } else { days.insert(day) }
+                                if selected { days.remove(day) } else { days.insert(day) }
                             } label: {
                                 Text(weekdayNames[day - 1])
-                                    .font(.car(13, weight: .bold))
-                                    .foregroundStyle(days.contains(day) ? p.accentInk : p.text2)
-                                    .frame(maxWidth: .infinity, minHeight: 40)
-                                    .background(Circle().fill(days.contains(day) ? p.accent : p.surface2))
+                                    .font(.car(12, weight: .bold))
+                                    .foregroundStyle(selected ? p.accentInk : p.text2)
+                                    .frame(maxWidth: .infinity, minHeight: 36)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                            .fill(selected ? p.accent : p.surface2)
+                                    )
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel("周" + weekdayNames[day - 1])
+                            .accessibilityAddTraits(selected ? .isSelected : [])
                         }
                     }
                 }
-                .carCard(padding: 14, radius: 20)
+                .padding(14)
+                .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(p.surface))
+                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(p.hairline, lineWidth: 1))
 
                 Toggle(isOn: $enabled) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("启用这个时间").font(.car(14, weight: .semibold)).foregroundStyle(p.text)
-                        Text("关闭后保留时间但不参与预约").font(.car(11)).foregroundStyle(p.text3)
+                        Text("启用这个时间")
+                            .font(.car(14, weight: .semibold))
+                            .foregroundStyle(p.text)
+                        Text("关闭后保留时间但不参与预约。")
+                            .font(.car(11))
+                            .foregroundStyle(p.text3)
                     }
                 }
                 .tint(p.mint)
-                .carCard(padding: 14, radius: 20)
+                .padding(14)
+                .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(p.surface))
+                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(p.hairline, lineWidth: 1))
 
                 if let saveError {
                     Text(saveError)
@@ -879,10 +1053,10 @@ struct TimeEditorSheet: View {
                         }
                     } label: {
                         Text(saving ? "处理中…" : "删除这个时间")
+                            .font(.car(14, weight: .semibold))
+                            .foregroundStyle(p.red)
                             .frame(maxWidth: .infinity, minHeight: 44)
                     }
-                    .font(.car(14, weight: .semibold))
-                    .foregroundStyle(p.red)
                     .buttonStyle(.plain)
                     .disabled(saving)
                 }

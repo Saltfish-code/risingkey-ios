@@ -45,7 +45,7 @@ enum CarCommand: Equatable {
             guard (0...3).contains(level) else { return nil }
             return self
         case .windows(_, let targets):
-            return targets.isEmpty ? nil : self
+            return targets == Set(CarWindow.allCases) ? self : nil
         case .seek(let start, let seconds):
             guard seconds >= 0, seconds <= 60 else { return nil }
             return start ? (seconds > 0 ? self : nil) : self

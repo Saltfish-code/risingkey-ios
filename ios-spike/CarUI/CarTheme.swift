@@ -58,6 +58,15 @@ struct CarPalette {
     let segBg: Color
     let segActiveBg: Color
     let dockText: Color
+    let glass: Color
+    let dockActive: Color
+    let dockActiveText: Color
+    let socTrack: Color
+    let ambient1: Color
+    let ambient2: Color
+    let glow: Color
+    let carShadow: Color
+    let carShadowSoft: Color
 
     static func of(_ scheme: ColorScheme) -> CarPalette {
         scheme == .dark ? .dark : .light
@@ -91,7 +100,16 @@ struct CarPalette {
         inputBg: Color(hex: 0xFFFFFF, opacity: 0.06),
         segBg: Color(hex: 0xFFFFFF, opacity: 0.06),
         segActiveBg: Color(hex: 0xFFFFFF, opacity: 0.13),
-        dockText: Color(hex: 0x8B98AB))
+        dockText: Color(hex: 0x8B98AB),
+        glass: Color(hex: 0x0C1119, opacity: 0.82),
+        dockActive: Color(hex: 0xFFFFFF, opacity: 0.10),
+        dockActiveText: Color(hex: 0xF5F8FC),
+        socTrack: Color(hex: 0xFFFFFF, opacity: 0.10),
+        ambient1: Color(hex: 0x3E64C4, opacity: 0.30),
+        ambient2: Color(hex: 0x223C70, opacity: 0.20),
+        glow: Color(hex: 0x6C96FF, opacity: 0.40),
+        carShadow: Color(hex: 0x000000, opacity: 0.92),
+        carShadowSoft: Color(hex: 0x000000, opacity: 0.34))
 
     static let light = CarPalette(
         isDark: false,
@@ -121,7 +139,16 @@ struct CarPalette {
         inputBg: Color(hex: 0xF1F3F6),
         segBg: Color(hex: 0x0D192A, opacity: 0.05),
         segActiveBg: Color(hex: 0xFFFFFF),
-        dockText: Color(hex: 0x6B788B))
+        dockText: Color(hex: 0x758297),
+        glass: Color(hex: 0xFFFFFF, opacity: 0.86),
+        dockActive: Color(hex: 0x0D1726, opacity: 0.07),
+        dockActiveText: Color(hex: 0x0C1522),
+        socTrack: Color(hex: 0x0D192A, opacity: 0.09),
+        ambient1: Color(hex: 0x9EC0FF, opacity: 0.42),
+        ambient2: Color(hex: 0xDEEAF8, opacity: 0.55),
+        glow: Color(hex: 0x7AA4F6, opacity: 0.30),
+        carShadow: Color(hex: 0x142844, opacity: 0.34),
+        carShadowSoft: Color(hex: 0x142844, opacity: 0.10))
 }
 
 /// 原型字体：中文 Noto Sans SC、数字/英文 Manrope（子集字体在 ios-spike/Fonts，由 Info.plist UIAppFonts 注册）。

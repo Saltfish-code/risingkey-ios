@@ -154,4 +154,95 @@ for (i, r) in s25.enumerated() {
 }
 check(s25Events.isEmpty && !p.away, "E61 S25: middle-band samples do not accumulate sustained away")
 
+// 11. 0.98：解锁后未开门超时回锁（33s、无 0d、无 0b、非 guard）应触发近处重建。
+check(TimeoutRelockPolicy.shouldRearmNear(unlockedAt: 100.0, now: 133.0, sawCarInUse: false, lastLockNotifyAt: nil, carInUseGuard: false), "timeout relock near: 33s no carInUse no 0b")
+check(!TimeoutRelockPolicy.shouldRearmNear(unlockedAt: 100.0, now: 133.0, sawCarInUse: true, lastLockNotifyAt: nil, carInUseGuard: false), "timeout relock near: sawCarInUse blocks")
+check(!TimeoutRelockPolicy.shouldRearmNear(unlockedAt: 100.0, now: 133.0, sawCarInUse: false, lastLockNotifyAt: nil, carInUseGuard: true), "timeout relock near: carInUseGuard blocks")
+check(!TimeoutRelockPolicy.shouldRearmNear(unlockedAt: nil, now: 133.0, sawCarInUse: false, lastLockNotifyAt: nil, carInUseGuard: false), "timeout relock near: nil unlockedAt blocks")
+check(!TimeoutRelockPolicy.shouldRearmNear(unlockedAt: 100.0, now: 110.0, sawCarInUse: false, lastLockNotifyAt: nil, carInUseGuard: false), "timeout relock near: age 10 too early")
+check(!TimeoutRelockPolicy.shouldRearmNear(unlockedAt: 100.0, now: 170.0, sawCarInUse: false, lastLockNotifyAt: nil, carInUseGuard: false), "timeout relock near: age 70 too late")
+check(!TimeoutRelockPolicy.shouldRearmNear(unlockedAt: 100.0, now: 133.0, sawCarInUse: false, lastLockNotifyAt: 130.0, carInUseGuard: false), "timeout relock near: 0b notify 3s ago blocks")
+check(TimeoutRelockPolicy.shouldRearmNear(unlockedAt: 100.0, now: 133.0, sawCarInUse: false, lastLockNotifyAt: 121.0, carInUseGuard: false), "timeout relock near: 0b notify 12s ago allows")
+
+// 12. 0.98：超时回锁后恢复必须“离开证据 -> 再接近证据”；静止近场不触发。
+var g = TimeoutRelockRecoveryPolicy()
+g.arm()
+var timeoutRelockTriggers = 0
+for i in 0..<360 {
+    if g.observe(rssi: -63, at: Double(i) * 0.5) { timeoutRelockTriggers += 1 }
+}
+check(timeoutRelockTriggers == 0, "timeout relock recovery: stationary near 3min never triggers")
+check(g.isArmed, "timeout relock recovery: stationary near keeps armed")
+
+// 12b. 近场小幅波动也不触发（没有离开证据）。
+g = TimeoutRelockRecoveryPolicy()
+g.arm()
+var wobbleTriggers = 0
+let wobble = [-70, -58, -66, -72, -60, -68, -62, -74, -59, -67]
+for i in 0..<180 {
+    if g.observe(rssi: wobble[i % wobble.count], at: Double(i) * 0.5) { wobbleTriggers += 1 }
+}
+check(wobbleTriggers == 0, "timeout relock recovery: near wobble never triggers")
+check(g.isArmed, "timeout relock recovery: near wobble keeps armed")
+
+// 12c. 真实折返可恢复：先离开（<= -80 持续 >=3s）再接近（>= -70 持续 >=1.5s）只触发一次。
+g = TimeoutRelockRecoveryPolicy()
+g.arm()
+var returnTriggers = 0
+for i in 0..<4 { // 0.0...1.5s 近场，不触发
+    if g.observe(rssi: -63, at: Double(i) * 0.5) { returnTriggers += 1 }
+}
+check(returnTriggers == 0, "timeout relock recovery: near before leave does not trigger")
+for i in 0..<10 { // 2.0...6.5s 持续远离，形成离开证据
+    if g.observe(rssi: -84, at: 2.0 + Double(i) * 0.5) { returnTriggers += 1 }
+}
+check(returnTriggers == 0, "timeout relock recovery: leaving does not trigger by itself")
+for i in 0..<6 { // 7.0...9.5s 再接近，应触发一次
+    if g.observe(rssi: -66, at: 7.0 + Double(i) * 0.5) { returnTriggers += 1 }
+}
+check(returnTriggers == 1, "timeout relock recovery: leave then near triggers once")
+check(!g.isArmed, "timeout relock recovery: disarmed after trigger")
+for i in 0..<20 { // 继续近场，不再触发
+    if g.observe(rssi: -60, at: 10.0 + Double(i) * 0.5) { returnTriggers += 1 }
+}
+check(returnTriggers == 1, "timeout relock recovery: no retrigger after success")
+
+// 12d. 短暂掉落不足 farHold 后回到近场：不构成离开证据。
+g = TimeoutRelockRecoveryPolicy()
+g.arm()
+var shortDropTriggers = 0
+for i in 0..<4 { if g.observe(rssi: -82, at: Double(i) * 0.5) { shortDropTriggers += 1 } } // 仅 2s，不足 3s
+for i in 0..<12 { if g.observe(rssi: -65, at: 2.0 + Double(i) * 0.5) { shortDropTriggers += 1 } }
+check(shortDropTriggers == 0, "timeout relock recovery: short drop without farHold does not trigger")
+check(g.isArmed, "timeout relock recovery: short drop keeps armed")
+
+// 12e. 锁通知晚到：cancel 后不再触发；重新 arm 需要重新积累证据。
+g = TimeoutRelockRecoveryPolicy()
+g.arm()
+var lateLockTriggers = 0
+for i in 0..<4 { if g.observe(rssi: -64, at: Double(i) * 0.5) { lateLockTriggers += 1 } }
+g.cancel()
+for i in 0..<10 { if g.observe(rssi: -84, at: 2.0 + Double(i) * 0.5) { lateLockTriggers += 1 } }
+for i in 0..<8 { if g.observe(rssi: -66, at: 7.0 + Double(i) * 0.5) { lateLockTriggers += 1 } }
+check(lateLockTriggers == 0, "timeout relock recovery: late lock cancel prevents trigger")
+check(!g.isArmed, "timeout relock recovery: cancel clears armed")
+g.arm()
+var rearmTriggers = 0
+for i in 0..<6 { if g.observe(rssi: -66, at: 20.0 + Double(i) * 0.5) { rearmTriggers += 1 } } // 只有接近，没有离开
+check(rearmTriggers == 0, "timeout relock recovery: re-arm needs fresh leave evidence")
+for i in 0..<10 { if g.observe(rssi: -84, at: 23.0 + Double(i) * 0.5) { rearmTriggers += 1 } }
+for i in 0..<6 { if g.observe(rssi: -66, at: 28.0 + Double(i) * 0.5) { rearmTriggers += 1 } }
+check(rearmTriggers == 1, "timeout relock recovery: re-arm works after fresh leave then near")
+
+// 12f. 样本空窗（gap > 6s）不把空窗当离开证据。
+g = TimeoutRelockRecoveryPolicy()
+g.arm()
+var gapTriggers = 0
+for i in 0..<4 { if g.observe(rssi: -64, at: Double(i) * 0.5) { gapTriggers += 1 } }
+for i in 0..<4 { if g.observe(rssi: -65, at: 12.0 + Double(i) * 0.5) { gapTriggers += 1 } } // gap 10s 后直接近场
+check(gapTriggers == 0, "timeout relock recovery: gap does not synthesize leave evidence")
+for i in 0..<10 { if g.observe(rssi: -84, at: 14.0 + Double(i) * 0.5) { gapTriggers += 1 } }
+for i in 0..<6 { if g.observe(rssi: -66, at: 19.0 + Double(i) * 0.5) { gapTriggers += 1 } }
+check(gapTriggers == 1, "timeout relock recovery: real leave then near after gap triggers once")
+
 print("RearmChecks OK: \(checks) checks")

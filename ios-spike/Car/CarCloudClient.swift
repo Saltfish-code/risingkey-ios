@@ -142,6 +142,40 @@ final class CarCloudClient {
         guard let text = scene.encodedString() else { throw CarCloudError.malformed("scene") }
         return try await request(method: "POST", path: "cti/api/travel/scene/update/v2", json: text)
     }
+
+    // MARK: - 充电 / 唤醒联调（调试探测用）
+
+    func submitChargeCommand(path: String, application: [String: CarJSON], vin: String, timestampMs: Int64) async throws -> CarJSON {
+        let request = ChargeCommandRequest(path: path, application: application, clientId: vin, timestampMs: timestampMs)
+        guard let text = request.body()?.encodedString() else { throw CarCloudError.malformed("charge") }
+        return try await self.request(method: "POST", path: path, json: text)
+    }
+
+    func chargeCommandResult(vin: String, eventId: String) async throws -> CarJSON {
+        let body = CarJSON.object(["clientId": .string(vin), "eventId": .string(eventId)])
+        guard let text = body.encodedString() else { throw CarCloudError.malformed("charge") }
+        return try await request(method: "POST", path: "car/charge/vcResult", json: text)
+    }
+
+    func chargeBindingAndOtaCheck(vin: String) async throws -> CarJSON {
+        let body = CarJSON.object(["clientId": .string(vin)])
+        guard let text = body.encodedString() else { throw CarCloudError.malformed("charge") }
+        return try await request(method: "POST", path: "car/charge/bindingAndOtaCheck", json: text)
+    }
+
+    /// 权限查询：官方 4.3.2 调用点未在本仓库找到请求体证据，先按 {"vin": VIN} 试探。
+    func fullPrivilege(vin: String) async throws -> CarJSON {
+        let body = CarJSON.object(["vin": .string(vin)])
+        guard let text = body.encodedString() else { throw CarCloudError.malformed("privilege") }
+        return try await request(method: "POST", path: "cca/api/getFullPrivilege", json: text)
+    }
+
+    /// 权限查询：官方 4.3.2 调用点未在本仓库找到请求体证据，先按 {"vin": VIN} 试探。
+    func privilege(vin: String) async throws -> CarJSON {
+        let body = CarJSON.object(["vin": .string(vin)])
+        guard let text = body.encodedString() else { throw CarCloudError.malformed("privilege") }
+        return try await request(method: "POST", path: "cca/api/getPrivilege", json: text)
+    }
 }
 
 private extension Dictionary where Key == String, Value == String {

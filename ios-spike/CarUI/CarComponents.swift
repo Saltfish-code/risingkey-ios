@@ -165,11 +165,10 @@ struct CarBatteryBar: View {
         GeometryReader { geo in
             let ratio = max(0, min(1, (soc ?? 0) / 100))
             ZStack(alignment: .leading) {
-                Capsule().fill(p.surface2)
+                Capsule().fill(p.socTrack)
                 Capsule()
-                    .fill(charging ? p.mint : (soc ?? 100) <= 15 ? p.red : p.accent)
+                    .fill(charging ? p.mint : ((soc ?? 100) <= 15 ? p.amber : p.accent))
                     .frame(width: max(height, geo.size.width * ratio))
-                    .shadow(color: charging ? p.mint.opacity(0.55) : .clear, radius: 6)
             }
         }
         .frame(height: height)

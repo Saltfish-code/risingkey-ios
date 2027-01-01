@@ -105,3 +105,118 @@ struct RearmPolicy {
         return .away
     }
 }
+
+/// 0.98: 解锁后未开门、车端约 30–35 秒超时回锁且手机仍在车旁时的近处重建判定。
+enum TimeoutRelockPolicy {
+    static let minUnlockAge: TimeInterval = 25
+    static let maxUnlockAge: TimeInterval = 50
+    static let lockNotifyQuietWindow: TimeInterval = 8
+
+    static func shouldRearmNear(unlockedAt: TimeInterval?, now: TimeInterval,
+                                sawCarInUse: Bool, lastLockNotifyAt: TimeInterval?,
+                                carInUseGuard: Bool) -> Bool {
+        guard !sawCarInUse, !carInUseGuard, let unlockedAt else { return false }
+        let age = now - unlockedAt
+        guard age >= minUnlockAge, age <= maxUnlockAge else { return false }
+        if let lastLockNotifyAt {
+            let sinceNotify = now - lastLockNotifyAt
+            if sinceNotify >= 0, sinceNotify <= lockNotifyQuietWindow { return false }
+        }
+        return true
+    }
+}
+
+/// 0.98：超时回锁后恢复判定。时间窗只用于判定“可能是超时回锁”的候选；
+/// 真正触发重连必须先看到离开证据，再看到接近证据。静止近场不触发；锁通知晚到可取消。
+struct TimeoutRelockRecoveryPolicy {
+    private let farThreshold: Int
+    private let nearThreshold: Int
+    private let farHold: TimeInterval
+    private let nearHold: TimeInterval
+    private let gapReset: TimeInterval
+
+    private(set) var isArmed = false
+    private var left = false
+    private var leftSince: TimeInterval?
+    private var nearSince: TimeInterval?
+    private var previous: TimeInterval?
+    private var window: [Int] = []
+
+    init(farThreshold: Int = -80, nearThreshold: Int = -70,
+         farHold: TimeInterval = 3.0, nearHold: TimeInterval = 1.5,
+         gapReset: TimeInterval = 6.0) {
+        self.farThreshold = farThreshold
+        self.nearThreshold = nearThreshold
+        self.farHold = farHold
+        self.nearHold = nearHold
+        self.gapReset = gapReset
+    }
+
+    mutating func arm() {
+        isArmed = true
+        left = false
+        leftSince = nil
+        nearSince = nil
+        previous = nil
+        window = []
+    }
+
+    mutating func cancel() {
+        isArmed = false
+        left = false
+        leftSince = nil
+        nearSince = nil
+        previous = nil
+        window = []
+    }
+
+    /// 喂入一次车广播 RSSI；只有“离开证据 -> 再接近证据”完整成立才返回 true，且仅触发一次。
+    mutating func observe(rssi: Int, at now: TimeInterval) -> Bool {
+        guard isArmed, (-127...20).contains(rssi), now.isFinite else { return false }
+        if let previous {
+            let gap = now - previous
+            if gap < 0 || gap > gapReset {
+                // 样本空窗后方向未知：清空证据但保持 armed，必须重新积累离开/接近证据。
+                window = []
+                leftSince = nil
+                nearSince = nil
+                left = false
+            }
+        }
+        previous = now
+        window.append(rssi)
+        if window.count > 3 { window.removeFirst() }
+        guard window.count == 3 else { return false }
+        let median = window.sorted()[1]
+
+        if !left {
+            if median <= farThreshold {
+                if leftSince == nil { leftSince = now }
+                if let start = leftSince, now - start >= farHold {
+                    left = true
+                    leftSince = nil
+                    nearSince = nil
+                    window = [] // 需要 3 个新样本重新判断接近
+                }
+            } else {
+                leftSince = nil
+            }
+            return false
+        }
+
+        if median >= nearThreshold {
+            if nearSince == nil { nearSince = now }
+            if let start = nearSince, now - start >= nearHold {
+                isArmed = false
+                left = false
+                nearSince = nil
+                window = []
+                previous = nil
+                return true
+            }
+        } else if median < nearThreshold - 2 {
+            nearSince = nil
+        }
+        return false
+    }
+}
