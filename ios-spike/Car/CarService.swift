@@ -12,6 +12,30 @@ enum SceneUpdateOutcome: Equatable {
     case savedNeedsReload(String)
 }
 
+/// 关闭场景执行的结果：关闭接口成功但列表刷新失败单独表达。
+enum CarSceneCloseOutcome: Equatable {
+    case closed
+    case closedNeedsReload(String)
+    case failed(String)
+
+    var isClosed: Bool {
+        switch self {
+        case .closed, .closedNeedsReload: return true
+        case .failed: return false
+        }
+    }
+
+    var needsReloadMessage: String? {
+        if case .closedNeedsReload(let message) = self { return message }
+        return nil
+    }
+
+    var failureMessage: String? {
+        if case .failed(let message) = self { return message }
+        return nil
+    }
+}
+
 /// CarStore.updateScene 对界面返回的保存结果。
 enum CarSceneSaveOutcome: Equatable {
     case saved

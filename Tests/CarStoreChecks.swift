@@ -20,6 +20,8 @@ final class FakeCarService: CarServicing {
     var sceneExecuteDelayNanoseconds: UInt64 = 0
     var sceneCloseDelayNanoseconds: UInt64 = 0
     var sceneUpdateDelayNanoseconds: UInt64 = 0
+    /// 默认关闭接口成功即把对应场景状态改为已停止；置 false 模拟关闭后列表仍显示运行。
+    var closeShouldStopScene = true
     var executeSceneCount = 0
     var closeSceneCount = 0
     var updateSceneCount = 0
@@ -61,12 +63,18 @@ final class FakeCarService: CarServicing {
         if sceneExecuteDelayNanoseconds > 0 {
             try? await Task.sleep(nanoseconds: sceneExecuteDelayNanoseconds)
         }
+        if let index = scenes.firstIndex(where: { $0.sceneId == scene.sceneId }) {
+            scenes[index].statusCode = 1
+        }
     }
     func closeScene(_ scene: TravelScene) async throws {
         closeSceneCount += 1
         closedSceneIds.append(scene.sceneId)
         if sceneCloseDelayNanoseconds > 0 {
             try? await Task.sleep(nanoseconds: sceneCloseDelayNanoseconds)
+        }
+        if closeShouldStopScene, let index = scenes.firstIndex(where: { $0.sceneId == scene.sceneId }) {
+            scenes[index].statusCode = 0
         }
     }
     func updateScene(_ detail: CarJSON) async throws -> SceneUpdateOutcome {
@@ -657,6 +665,168 @@ struct CarStoreChecks {
             check(fake.closedSceneIds == [101], "only winter closed")
             check(fake.executedSceneIds == [102], "only summer executed")
             check(store.scenes.first(where: { $0.sceneId == 201 })?.isRunning == true, "custom running untouched")
+            check(store.scenes.first(where: { $0.sceneId == 102 })?.isRunning == true, "summer running after execute")
+        }
+
+        // MARK: M14 runNow 关闭接口成功但刷新失败：中止切换，不执行目标
+        do {
+            let fake = FakeCarService()
+            fake.isMock = true
+            let winter = makeScene(id: 101, name: "冬日出行", code: "winter", appointmentOn: true, running: true, periods: [.init(appointmentSwitch: 1, hour: 7, minutes: 30, days: [1,2,3,4,5])])
+            let summer = makeScene(id: 102, name: "夏日出行", code: "summer", appointmentOn: false, running: false, periods: [.init(appointmentSwitch: 0, hour: 8, minutes: 0, days: [1,2,3,4,5])])
+            fake.scenes = [winter, summer]
+            let store = CarStore(service: fake, keyBridge: FakeKeyBridge(), clientId: "test")
+            _ = await store.refreshScenes()
+            fake.fetchScenesShouldFail = true
+
+            let result = await CarSceneCoordinator(store: store).runNow(summer)
+            check(!result.succeeded, "runNow aborted when reload fails after close")
+            check(fake.closedSceneIds == [101], "winter closed before abort")
+            check(fake.executedSceneIds.isEmpty, "target not executed when reload fails")
+            check(result.failed.contains(where: { $0.contains("待核实") || $0.contains("状态未知") }), "reports unknown state")
+            check(result.reloadMessage != nil, "reload message kept")
+            check(store.isSceneActionBusy == false, "busy cleared after reload failure")
+        }
+
+        // MARK: M14 关闭接口成功但列表仍显示运行：中止切换，不执行目标
+        do {
+            let fake = FakeCarService()
+            fake.isMock = true
+            let winter = makeScene(id: 101, name: "冬日出行", code: "winter", appointmentOn: true, running: true, periods: [.init(appointmentSwitch: 1, hour: 7, minutes: 30, days: [1,2,3,4,5])])
+            let summer = makeScene(id: 102, name: "夏日出行", code: "summer", appointmentOn: false, running: false, periods: [.init(appointmentSwitch: 0, hour: 8, minutes: 0, days: [1,2,3,4,5])])
+            fake.scenes = [winter, summer]
+            let store = CarStore(service: fake, keyBridge: FakeKeyBridge(), clientId: "test")
+            _ = await store.refreshScenes()
+            fake.closeShouldStopScene = false
+
+            let result = await CarSceneCoordinator(store: store).runNow(summer)
+            check(!result.succeeded, "runNow aborted when winter still running")
+            check(fake.closedSceneIds == [101], "winter close attempted once")
+            check(fake.executedSceneIds.isEmpty, "target not executed while winter still running")
+            check(result.failed.contains(where: { $0.contains("仍在运行") }), "reports still running")
+            check(store.isSceneActionBusy == false, "busy cleared after still-running abort")
+        }
+
+        // MARK: M15 互斥组键：明确编码优先，未知类型不猜
+        do {
+            let campNamedSummer = makeScene(id: 301, name: "夏季露营", code: "camp", appointmentOn: true, periods: [])
+            let campNoCode = makeScene(id: 302, name: "夏季露营", code: nil, appointmentOn: true, periods: [])
+            let summerByName = makeScene(id: 303, name: "夏日出行", code: nil, appointmentOn: true, periods: [])
+            let winterByName = makeScene(id: 304, name: "冬日出行", code: nil, appointmentOn: true, periods: [])
+            let winterAlias = makeScene(id: 305, name: "冬季出行", code: nil, appointmentOn: true, periods: [])
+            let summerCustomCode = makeScene(id: 306, name: "夏日出行", code: "custom_code", appointmentOn: true, periods: [])
+            let winterUpperCode = makeScene(id: 307, name: "自定义", code: "WINTER", appointmentOn: true, periods: [])
+            let summerCode = makeScene(id: 308, name: "自定义", code: "summer", appointmentOn: true, periods: [])
+            let winterCode = makeScene(id: 309, name: "自定义", code: "winter", appointmentOn: true, periods: [])
+
+            check(CarSceneCoordinator.mutualGroupKey(for: campNamedSummer) == nil, "camp code not grouped despite summer name")
+            check(CarSceneCoordinator.mutualGroupKey(for: campNoCode) == nil, "unknown no-code summer name not grouped")
+            check(CarSceneCoordinator.mutualGroupKey(for: summerByName) == "summer", "canonical summer name grouped")
+            check(CarSceneCoordinator.mutualGroupKey(for: winterByName) == "winter", "canonical winter name grouped")
+            check(CarSceneCoordinator.mutualGroupKey(for: winterAlias) == "winter", "canonical winter alias grouped")
+            check(CarSceneCoordinator.mutualGroupKey(for: summerCustomCode) == nil, "explicit other code overrides name")
+            check(CarSceneCoordinator.mutualGroupKey(for: winterUpperCode) == "winter", "upper case winter code grouped")
+            check(CarSceneCoordinator.mutualGroupKey(for: summerCode) == "summer", "summer code grouped")
+
+            check(!CarSceneCoordinator.isMutuallyExclusive(winterCode, campNamedSummer), "winter not mutex with camp named summer")
+            check(!CarSceneCoordinator.isMutuallyExclusive(winterCode, campNoCode), "winter not mutex with unknown no-code summer name")
+            check(CarSceneCoordinator.isMutuallyExclusive(winterCode, summerCode), "winter mutex with summer code")
+            check(CarSceneCoordinator.isMutuallyExclusive(winterByName, summerByName), "winter mutex with summer by canonical names")
+        }
+
+        // MARK: M15 setEnabled 不误关明确其他编码的“夏季露营”
+        do {
+            let fake = FakeCarService()
+            fake.isMock = true
+            let winter = makeScene(id: 101, name: "冬日出行", code: "winter", appointmentOn: false, periods: [.init(appointmentSwitch: 0, hour: 7, minutes: 30, days: [1,2,3,4,5])])
+            let camp = makeScene(id: 301, name: "夏季露营", code: "camp", appointmentOn: true, periods: [.init(appointmentSwitch: 1, hour: 9, minutes: 0, days: [6,7])])
+            fake.scenes = [winter, camp]
+            let store = CarStore(service: fake, keyBridge: FakeKeyBridge(), clientId: "test")
+            _ = await store.refreshScenes()
+
+            let result = await CarSceneCoordinator(store: store).setEnabled(winter, enabled: true)
+            check(result.succeeded, "enable winter succeeded")
+            check(fake.updateSceneCount == 1, "only winter written")
+            let ids = fake.updateDetails.compactMap { $0.objectValue?["sceneId"]?.intValue }
+            check(ids == [101], "camp named summer not written")
+            check(store.scenes.first(where: { $0.sceneId == 301 })?.isAppointmentOn == true, "camp stays enabled")
+        }
+
+        // MARK: M15 runNow 不关闭明确其他编码的“夏季露营”
+        do {
+            let fake = FakeCarService()
+            fake.isMock = true
+            let winter = makeScene(id: 101, name: "冬日出行", code: "winter", appointmentOn: false, running: false, periods: [.init(appointmentSwitch: 0, hour: 7, minutes: 30, days: [1,2,3,4,5])])
+            let camp = makeScene(id: 301, name: "夏季露营", code: "camp", appointmentOn: true, running: true, periods: [.init(appointmentSwitch: 1, hour: 9, minutes: 0, days: [6,7])])
+            fake.scenes = [winter, camp]
+            let store = CarStore(service: fake, keyBridge: FakeKeyBridge(), clientId: "test")
+            _ = await store.refreshScenes()
+
+            let result = await CarSceneCoordinator(store: store).runNow(winter)
+            check(result.succeeded, "runNow winter succeeded")
+            check(fake.closedSceneIds.isEmpty, "camp named summer not closed")
+            check(fake.executedSceneIds == [101], "only winter executed")
+            check(store.scenes.first(where: { $0.sceneId == 301 })?.isRunning == true, "camp still running")
+        }
+
+        // MARK: M15 updatePeriods 启用时段触发互斥：先关对端再写目标
+        do {
+            let fake = FakeCarService()
+            fake.isMock = true
+            let winter = makeScene(id: 101, name: "冬日出行", code: "winter", appointmentOn: true, periods: [.init(appointmentSwitch: 1, hour: 7, minutes: 30, days: [1,2,3,4,5])])
+            let summer = makeScene(id: 102, name: "夏日出行", code: "summer", appointmentOn: false, periods: [.init(appointmentSwitch: 0, hour: 8, minutes: 0, days: [1,2,3,4,5])])
+            fake.scenes = [winter, summer]
+            let store = CarStore(service: fake, keyBridge: FakeKeyBridge(), clientId: "test")
+            _ = await store.refreshScenes()
+
+            let result = await CarSceneCoordinator(store: store).updatePeriods(summer, periods: [.init(appointmentSwitch: 1, hour: 8, minutes: 0, days: [1,2,3,4,5])])
+            check(result.succeeded, "updatePeriods enabling succeeded")
+            check(fake.updateSceneCount == 2, "winter disabled then summer saved")
+            let ids = fake.updateDetails.compactMap { $0.objectValue?["sceneId"]?.intValue }
+            check(ids == [101, 102], "opponent closed before target")
+            let winterSwitch = fake.updateDetails.first?.objectValue?["periodList"]?.arrayValue?.first?.objectValue?["appointmentSwitch"]?.intValue
+            check(winterSwitch == 0, "winter payload disabled")
+            let summerSwitch = fake.updateDetails.last?.objectValue?["periodList"]?.arrayValue?.first?.objectValue?["appointmentSwitch"]?.intValue
+            check(summerSwitch == 1, "summer payload enabled")
+            check(result.completed.contains("关闭冬日出行预约"), "closed winter appointment")
+            check(result.completed.contains("保存夏日出行预约"), "saved summer periods")
+            check(store.isSceneActionBusy == false, "busy cleared after updatePeriods")
+        }
+
+        // MARK: M15 updatePeriods 全停用不关闭对端
+        do {
+            let fake = FakeCarService()
+            fake.isMock = true
+            let winter = makeScene(id: 101, name: "冬日出行", code: "winter", appointmentOn: true, periods: [.init(appointmentSwitch: 1, hour: 7, minutes: 30, days: [1,2,3,4,5])])
+            let summer = makeScene(id: 102, name: "夏日出行", code: "summer", appointmentOn: true, periods: [.init(appointmentSwitch: 1, hour: 8, minutes: 0, days: [1,2,3,4,5])])
+            fake.scenes = [winter, summer]
+            let store = CarStore(service: fake, keyBridge: FakeKeyBridge(), clientId: "test")
+            _ = await store.refreshScenes()
+
+            let result = await CarSceneCoordinator(store: store).updatePeriods(summer, periods: [.init(appointmentSwitch: 0, hour: 8, minutes: 0, days: [1,2,3,4,5])])
+            check(result.succeeded, "disable period succeeded")
+            check(fake.updateSceneCount == 1, "only target written when disabling")
+            let ids = fake.updateDetails.compactMap { $0.objectValue?["sceneId"]?.intValue }
+            check(ids == [102], "winter not written")
+            check(store.scenes.first(where: { $0.sceneId == 101 })?.isAppointmentOn == true, "winter stays enabled")
+        }
+
+        // MARK: M15 updatePeriods 无效内容零写入
+        do {
+            let fake = FakeCarService()
+            fake.isMock = true
+            let summer = makeScene(id: 102, name: "夏日出行", code: "summer", appointmentOn: false, periods: [])
+            fake.scenes = [summer]
+            let store = CarStore(service: fake, keyBridge: FakeKeyBridge(), clientId: "test")
+            _ = await store.refreshScenes()
+
+            let tooMany: [TravelScenePeriod] = (0..<4).map { index in
+                TravelScenePeriod(appointmentSwitch: 1, hour: 7 + index, minutes: 0, days: [1])
+            }
+            let result = await CarSceneCoordinator(store: store).updatePeriods(summer, periods: tooMany)
+            check(!result.succeeded, "too many periods rejected")
+            check(fake.updateSceneCount == 0, "no write when periods invalid")
+            check(store.isSceneActionBusy == false, "busy cleared after invalid periods")
         }
 
         // MARK: M13 首次加载与读取失败时充电状态保持未知

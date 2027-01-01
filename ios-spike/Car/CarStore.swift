@@ -540,13 +540,15 @@ final class CarStore: ObservableObject {
         }
     }
 
-    func retrySceneReload() async {
+    @discardableResult
+    func retrySceneReload() async -> Bool {
         let ok = await refreshScenes()
         if ok {
             showToast("场景列表已重新加载")
         } else {
             showToast(lastError ?? "场景列表读取失败")
         }
+        return ok
     }
 
     func loadSceneDetail(_ scene: TravelScene) async -> TravelScene? {
@@ -593,11 +595,14 @@ final class CarStore: ObservableObject {
         }
     }
 
+    /// 关闭场景执行。关闭接口成功但列表刷新失败单独返回 `.closedNeedsReload`，不谎称已完全关闭；
+    /// 调用方（如 runNow）据此判断状态未知并中止后续步骤。
     @discardableResult
-    func closeScene(_ scene: TravelScene, operationID: UUID? = nil, announce: Bool = true) async -> Bool {
+    func closeScene(_ scene: TravelScene, operationID: UUID? = nil, announce: Bool = true) async -> CarSceneCloseOutcome {
         guard canUseSceneAction(operationID) else {
-            if announce { showToast("场景操作还在处理中，请稍候") }
-            return false
+            let message = "场景操作还在处理中，请稍候"
+            if announce { showToast(message) }
+            return .failed(message)
         }
         sceneActionSceneId = scene.sceneId
         defer { if sceneActionSceneId == scene.sceneId { sceneActionSceneId = nil } }
@@ -606,15 +611,19 @@ final class CarStore: ObservableObject {
             if activeSceneJob?.sceneId == scene.sceneId {
                 activeSceneJob = nil
             }
-            if announce { showToast("\(scene.name) · 已关闭") }
-            _ = await refreshScenes()
-            return true
+            if await refreshScenes() {
+                if announce { showToast("\(scene.name) · 已关闭") }
+                return .closed
+            }
+            let message = lastError ?? "场景列表读取失败"
+            if announce { showToast("\(scene.name) · 已关闭，但场景列表刷新失败：\(message)") }
+            return .closedNeedsReload(message)
         } catch let error as CarCloudError {
             if announce { showToast(error.userMessage) }
-            return false
+            return .failed(error.userMessage)
         } catch {
             if announce { showToast("场景关闭失败") }
-            return false
+            return .failed("场景关闭失败")
         }
     }
 

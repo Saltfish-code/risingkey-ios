@@ -25,10 +25,18 @@ struct CarSceneCoordinator {
 
     init(store: CarStore) { self.store = store }
 
-    /// 夏日/冬日互斥组键；其它场景返回 nil（不参与互斥，不被关闭/停用）。
+    /// 夏日/冬日互斥组键：明确 sceneCode 优先，未知类型不按名称猜测；无编码时只认官方已知场景名。
+    /// 明确编码为其它值的场景（例如 code "camp" 的“夏季露营”）即使名称含夏/冬也不入组。
     static func mutualGroupKey(for scene: TravelScene) -> String? {
-        if scene.sceneCode == "summer" || scene.name.contains("夏") { return "summer" }
-        if scene.sceneCode == "winter" || scene.name.contains("冬") { return "winter" }
+        let code = scene.sceneCode?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        if !code.isEmpty {
+            if code == "summer" || code == "ctltravelsummer" || code == "travel_summer" { return "summer" }
+            if code == "winter" || code == "ctltravelwinter" || code == "travel_winter" { return "winter" }
+            return nil
+        }
+        let name = scene.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name == "夏日出行" { return "summer" }
+        if name == "冬日出行" || name == "冬季出行" { return "winter" }
         return nil
     }
 
@@ -50,16 +58,31 @@ struct CarSceneCoordinator {
         let runningOpponents = store.scenes.filter { $0.isRunning && Self.isMutuallyExclusive(target, $0) }
 
         for other in runningOpponents {
-            let ok = await store.closeScene(other, operationID: token, announce: false)
-            if ok {
-                result.completed.append("关闭\(other.name)")
-            } else {
+            let closeOutcome = await store.closeScene(other, operationID: token, announce: false)
+            switch closeOutcome {
+            case .failed:
                 result.failed.append("关闭\(other.name)失败")
                 result.failed.append("执行\(target.name)未执行")
                 if await store.refreshScenes() == false {
                     result.reloadMessage = store.lastError ?? "场景列表重新读取失败"
                 }
                 return result
+            case .closedNeedsReload(let message):
+                result.failed.append("关闭\(other.name)后状态未知，待核实")
+                result.failed.append("执行\(target.name)未执行")
+                result.reloadMessage = message
+                return result
+            case .closed:
+                guard let latest = store.scenes.first(where: { $0.sceneId == other.sceneId }) else {
+                    result.failed.append("关闭\(other.name)后状态未知，待核实")
+                    result.failed.append("执行\(target.name)未执行")
+                    return result
+                }
+                if latest.isRunning {
+                    result.failed.append("\(other.name)仍在运行，执行\(target.name)未执行，请稍后核实")
+                    return result
+                }
+                result.completed.append("关闭\(other.name)")
             }
         }
 
@@ -117,8 +140,36 @@ struct CarSceneCoordinator {
             return result
         }
 
+        return await applyPeriodPayload(target: target, targetPayload: targetPayload,
+                                        actionName: actionName, closeOpponents: enabled, token: token)
+    }
+
+    /// 统一预约时间入口（单条时段开关、编辑、新增、删除）：结果包含启用时段时，
+    /// 与 setEnabled(true) 一样先完整校验互斥对端再写入；全部停用或删除时只写目标。
+    func updatePeriods(_ scene: TravelScene, periods: [TravelScenePeriod]) async -> CarSceneActionResult {
+        guard let token = store.beginSceneAction() else {
+            return CarSceneActionResult(failed: ["场景操作还在处理中，请稍候"])
+        }
+        defer { store.endSceneAction(token) }
+        guard let target = await resolvedScene(scene), target.detailLoaded, let targetRaw = target.rawDetail else {
+            return CarSceneActionResult(failed: ["读取\(scene.name)详情失败"])
+        }
+        guard let targetPayload = TravelSceneEditor.setPeriods(targetRaw, periods: periods) else {
+            return CarSceneActionResult(failed: ["\(target.name)预约内容无法保存"])
+        }
+        let enabling = periods.contains(where: { $0.enabled })
+        return await applyPeriodPayload(target: target, targetPayload: targetPayload,
+                                        actionName: "保存", closeOpponents: enabling, token: token)
+    }
+
+    /// 写入预约内容：先完整校验互斥对端（每次都已加载详情且可保存），全部通过后才开始写入；
+    /// 先逐个停用对端，再写目标。任何对端校验失败零写入。
+    private func applyPeriodPayload(_ target: TravelScene, targetPayload: CarJSON, actionName: String,
+                                    closeOpponents: Bool, token: UUID) async -> CarSceneActionResult {
+        var result = CarSceneActionResult()
+
         var opponentPayloads: [(scene: TravelScene, payload: CarJSON)] = []
-        if enabled {
+        if closeOpponents {
             let opponents = store.scenes.filter {
                 $0.sceneId != target.sceneId && Self.isMutuallyExclusive(target, $0) && $0.isAppointmentOn
             }

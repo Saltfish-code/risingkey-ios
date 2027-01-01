@@ -18,6 +18,12 @@ enum CarSceneActions {
     static func setEnabled(_ scene: TravelScene, enabled: Bool, store: CarStore) async -> CarSceneActionResult {
         await CarSceneCoordinator(store: store).setEnabled(scene, enabled: enabled)
     }
+
+    /// 统一预约时间写入入口（时段开关、编辑、新增、删除），启用时同样走互斥检查。
+    @discardableResult
+    static func updatePeriods(_ scene: TravelScene, periods: [TravelScenePeriod], store: CarStore) async -> CarSceneActionResult {
+        await CarSceneCoordinator(store: store).updatePeriods(scene, periods: periods)
+    }
 }
 
 /// 智慧出行：场景列表 + 场景详情（预约开关、包含功能、预约时间、立即执行）。
@@ -114,6 +120,20 @@ struct TravelRootView: View {
                     .foregroundStyle(p.text2)
                     .buttonStyle(.plain)
                 }
+                if result.reloadMessage != nil {
+                    Button {
+                        Task { @MainActor in
+                            if await store.retrySceneReload() {
+                                lastActionResult = nil
+                            }
+                        }
+                    } label: {
+                        Text("重新加载")
+                            .font(.car(13, weight: .semibold))
+                            .frame(maxWidth: .infinity, minHeight: 40)
+                    }
+                    .buttonStyle(CarSecondaryButtonStyle())
+                }
             }
             .carCard(padding: 12, radius: 18)
         }
@@ -128,7 +148,11 @@ struct TravelRootView: View {
                     .foregroundStyle(p.amber)
                     .fixedSize(horizontal: false, vertical: true)
                 Button {
-                    Task { await store.retrySceneReload() }
+                    Task { @MainActor in
+                        if await store.retrySceneReload() {
+                            lastActionResult = nil
+                        }
+                    }
                 } label: {
                     Text("重新加载")
                         .font(.car(13, weight: .semibold))
@@ -603,11 +627,16 @@ struct TravelRootView: View {
         Button {
             Task {
                 if scene.isRunning {
-                    let ok = await store.closeScene(scene)
-                    if ok {
+                    let outcome = await store.closeScene(scene)
+                    switch outcome {
+                    case .closed:
                         lastActionResult = nil
-                    } else {
-                        let result = CarSceneActionResult(failed: ["关闭\(scene.name)失败"])
+                    case .closedNeedsReload(let message):
+                        let result = CarSceneActionResult(completed: ["关闭\(scene.name)"], reloadMessage: message)
+                        lastActionResult = result
+                        store.showToast(result.summary)
+                    case .failed(let message):
+                        let result = CarSceneActionResult(failed: ["关闭\(scene.name)失败：\(message)"])
                         lastActionResult = result
                         store.showToast(result.summary)
                     }
@@ -639,19 +668,18 @@ struct TravelRootView: View {
     private func togglePeriod(scene: TravelScene, index: Int) {
         guard !store.isSceneActionBusy else { return }
         let latest = store.scenes.first(where: { $0.sceneId == scene.sceneId }) ?? scene
-        guard latest.detailLoaded, let raw = latest.rawDetail, latest.periods.indices.contains(index) else { return }
+        guard latest.detailLoaded, latest.rawDetail != nil, latest.periods.indices.contains(index) else { return }
         var periods = latest.periods
         periods[index].appointmentSwitch = periods[index].enabled ? 0 : 1
-        guard let updated = TravelSceneEditor.setPeriods(raw, periods: periods) else { return }
-        Task { _ = await store.updateScene(updated) }
+        Task {
+            let result = await CarSceneActions.updatePeriods(latest, periods: periods, store: store)
+            lastActionResult = result
+            store.showToast(result.summary)
+        }
     }
 
     private func saveTime(period: TravelScenePeriod, delete: Bool, sceneId: Int64?) async -> Bool {
         guard let scene = store.scenes.first(where: { $0.sceneId == sceneId }) else {
-            store.showToast("场景详情未载入，无法保存")
-            return false
-        }
-        guard let raw = scene.rawDetail else {
             store.showToast("场景详情未载入，无法保存")
             return false
         }
@@ -668,9 +696,10 @@ struct TravelRootView: View {
             }
             periods.append(period)
         }
-        guard let updated = TravelSceneEditor.setPeriods(raw, periods: periods) else { return false }
-        let outcome = await store.updateScene(updated)
-        return outcome.isSaved
+        let result = await CarSceneActions.updatePeriods(scene, periods: periods, store: store)
+        lastActionResult = result
+        store.showToast(result.summary)
+        return result.succeeded
     }
 }
 
