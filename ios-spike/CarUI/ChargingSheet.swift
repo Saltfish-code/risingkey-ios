@@ -14,7 +14,7 @@ struct ChargingSheet: View {
     @State private var didEditLimit = false
 
     private var snapshot: CarSnapshot { store.snapshot }
-    private var charging: Bool { snapshot.charging }
+    private var charging: Bool? { snapshot.charging }
 
     private var limitDraftBinding: Binding<Double> {
         Binding(
@@ -51,32 +51,32 @@ struct ChargingSheet: View {
     }
 
     private var statusSubtitle: String {
-        if charging {
+        if charging == true {
             if let remain = snapshot.battery?.remainMin, remain > 0 { return "\(chargeStatusLabel) · 约 \(remain) 分钟" }
-            return chargeStatusLabel
         }
         return chargeStatusLabel
     }
 
-    /// 官方 bmsChargeStatus 码表映射（慢充中/快充中/充电完成/已连接未充电/充电已预约等），没有码时退回充电布尔。
+    /// 官方 bmsChargeStatus 码表映射（慢充中/快充中/充电完成/已连接未充电/充电已预约等），没有码时按已确认布尔/未知区分。
     private var chargeStatusLabel: String {
-        if let code = snapshot.battery?.chargeStatusCode { return snapshot.battery?.chargeStatusText ?? "未知" }
-        return charging ? "充电中" : "未在充电"
-    }
-
-    private var statusTitle: String {
         if let code = snapshot.battery?.chargeStatusCode {
             if code == 0 { return "未插枪" }
             return snapshot.battery?.chargeStatusText ?? "未知"
         }
-        if charging { return "充电中" }
-        if snapshot.lowBattery { return "电量偏低" }
-        return "未在充电"
+        if let charging {
+            return charging ? "充电中" : "未在充电"
+        }
+        return "充电状态未知"
+    }
+
+    private var statusTitle: String {
+        snapshot.chargingStateLabel
     }
 
     private var statusColor: Color {
-        if charging { return p.mint }
-        if snapshot.lowBattery { return p.red }
+        if charging == true { return p.mint }
+        if snapshot.lowBattery && charging == false { return p.red }
+        if charging == nil { return p.text2 }
         return p.text
     }
 
@@ -108,19 +108,19 @@ struct ChargingSheet: View {
                 Text(sohText).font(.car(12, weight: .medium)).foregroundStyle(p.text2)
             }
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(socText).font(.carNumber(40, weight: .heavy)).foregroundStyle(charging ? p.mint : p.text)
+                Text(socText).font(.carNumber(40, weight: .heavy)).foregroundStyle(charging == true ? p.mint : p.text)
                 Text("电量").font(.car(12, weight: .medium)).foregroundStyle(p.text3)
                 Spacer()
                 Text(rangeText).font(.carNumber(20, weight: .bold)).foregroundStyle(p.text)
             }
-            CarBatteryBar(soc: snapshot.battery?.soc, charging: charging, height: 10)
+            CarBatteryBar(soc: snapshot.battery?.soc, charging: charging == true, height: 10)
             HStack(spacing: 6) {
-                Image(systemName: charging ? "bolt.fill" : "bolt.slash")
+                Image(systemName: charging == true ? "bolt.fill" : (charging == false ? "bolt.slash" : "questionmark.circle"))
                     .font(.system(size: 12, weight: .bold))
-                Text(charging ? chargingLine : "未在充电")
+                Text(charging == true ? chargingLine : chargeStatusLabel)
                     .font(.car(13, weight: .semibold))
                 Spacer()
-                if charging, let powerText = snapshot.battery?.confirmedChargePowerText {
+                if charging == true, let powerText = snapshot.battery?.confirmedChargePowerText {
                     Text(powerText + " · ")
                         .font(.carNumber(12, weight: .medium))
                         .foregroundStyle(p.text2)
@@ -129,7 +129,7 @@ struct ChargingSheet: View {
                     .font(.car(12, weight: .medium))
                     .foregroundStyle(p.text2)
             }
-            .foregroundStyle(charging ? p.mint : p.text2)
+            .foregroundStyle(charging == true ? p.mint : p.text2)
         }
         .carCard(padding: 14, radius: 22)
     }
@@ -171,13 +171,14 @@ struct ChargingSheet: View {
                 .tint(p.accent)
                 .accessibilityLabel("充电上限")
             Button {
-                store.showToast(charging ? "停止充电接口待接入，当前仅展示" : "开始充电接口待接入，当前仅展示")
+                store.showToast(charging == true ? "停止充电接口待接入，当前仅展示" : (charging == false ? "开始充电接口待接入，当前仅展示" : "充电控制接口待接入，当前仅展示"))
             } label: {
-                Label(charging ? "停止充电" : "开始充电", systemImage: charging ? "stop.fill" : "bolt.fill")
+                Label(charging == true ? "停止充电" : (charging == false ? "开始充电" : "充电控制"),
+                      systemImage: charging == true ? "stop.fill" : (charging == false ? "bolt.fill" : "questionmark.circle"))
                     .frame(maxWidth: .infinity, minHeight: 48)
             }
             .buttonStyle(CarPrimaryButtonStyle())
-            Text("当前车辆状态：\(charging ? "充电中" : "未在充电")")
+            Text("当前车辆状态：\(snapshot.chargingStateLabel)")
                 .font(.car(11))
                 .foregroundStyle(p.text3)
         }

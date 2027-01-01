@@ -9,12 +9,13 @@ final class FakeCarService: CarServicing {
 
     var submitCount = 0
     var submittedCommands: [CarCommand] = []
+    var submittedContractTypes: [String] = []
     var submitResults: [CloudSubmitResult] = []
     var pollOutcomes: [String: [CommandRunPolicy.Outcome]] = [:]
     var pollDelayNanoseconds: UInt64 = 0
     var submitDelayNanoseconds: UInt64 = 0
 
-    var fetchSnapshotPlan: [(delayNanoseconds: UInt64, result: Result<CarSnapshot, CarCloudError>)] = []
+    var fetchSnapshotPlan: [(delayNanoseconds: UInt64, result: Result<CarSnapshot, Error>)] = []
 
     var sceneExecuteDelayNanoseconds: UInt64 = 0
     var sceneCloseDelayNanoseconds: UInt64 = 0
@@ -24,6 +25,14 @@ final class FakeCarService: CarServicing {
     var updateSceneCount = 0
     var updateSceneResult: [TravelScene]?
     var updateShouldFail = false
+    var updateDetails: [CarJSON] = []
+    var fetchScenesCount = 0
+    var fetchScenesShouldFail = false
+    var fetchSceneDetailShouldFail = false
+    var updateRefreshFailureMessage: String?
+    var updateSceneOutcomeQueue: [Result<SceneUpdateOutcome, CarCloudError>] = []
+    var executedSceneIds: [Int64] = []
+    var closedSceneIds: [Int64] = []
 
     func fetchSnapshot() async throws -> CarSnapshot {
         if !fetchSnapshotPlan.isEmpty {
@@ -37,29 +46,45 @@ final class FakeCarService: CarServicing {
     }
     func wakeUp() async throws { }
     func fetchTrips(period: TripPeriod) async throws -> TripsPayload { trips }
-    func fetchScenes() async throws -> [TravelScene] { scenes }
-    func fetchSceneDetail(_ scene: TravelScene) async throws -> TravelScene { scene }
+    func fetchScenes() async throws -> [TravelScene] {
+        fetchScenesCount += 1
+        if fetchScenesShouldFail { throw CarCloudError.transport("x") }
+        return scenes
+    }
+    func fetchSceneDetail(_ scene: TravelScene) async throws -> TravelScene {
+        if fetchSceneDetailShouldFail { throw CarCloudError.business(code: 1, message: "详情失败") }
+        return scenes.first { $0.sceneId == scene.sceneId } ?? scene
+    }
     func executeScene(_ scene: TravelScene) async throws {
         executeSceneCount += 1
+        executedSceneIds.append(scene.sceneId)
         if sceneExecuteDelayNanoseconds > 0 {
             try? await Task.sleep(nanoseconds: sceneExecuteDelayNanoseconds)
         }
     }
     func closeScene(_ scene: TravelScene) async throws {
         closeSceneCount += 1
+        closedSceneIds.append(scene.sceneId)
         if sceneCloseDelayNanoseconds > 0 {
             try? await Task.sleep(nanoseconds: sceneCloseDelayNanoseconds)
         }
     }
-    func updateScene(_ detail: CarJSON) async throws -> [TravelScene] {
+    func updateScene(_ detail: CarJSON) async throws -> SceneUpdateOutcome {
         updateSceneCount += 1
+        updateDetails.append(detail)
         if sceneUpdateDelayNanoseconds > 0 {
             try? await Task.sleep(nanoseconds: sceneUpdateDelayNanoseconds)
+        }
+        if !updateSceneOutcomeQueue.isEmpty {
+            return try updateSceneOutcomeQueue.removeFirst().get()
         }
         if updateShouldFail {
             throw CarCloudError.business(code: 1, message: "保存失败")
         }
-        return updateSceneResult ?? scenes
+        if let message = updateRefreshFailureMessage {
+            return .savedNeedsReload(message)
+        }
+        return .saved(updateSceneResult ?? scenes)
     }
 
     func submitCloudCommand(_ resolved: ResolvedCloudCommand, clientId: String) async throws -> CloudSubmitResult {
@@ -67,9 +92,7 @@ final class FakeCarService: CarServicing {
             try? await Task.sleep(nanoseconds: submitDelayNanoseconds)
         }
         submitCount += 1
-        if let command = command(for: resolved.contractType) {
-            submittedCommands.append(command)
-        }
+        submittedContractTypes.append(resolved.contractType)
         if !submitResults.isEmpty {
             return submitResults.removeFirst()
         }
@@ -87,17 +110,6 @@ final class FakeCarService: CarServicing {
         let outcome = queue.removeFirst()
         pollOutcomes[commandId] = queue
         return outcome
-    }
-
-    private func command(for contractType: String) -> CarCommand? {
-        switch contractType {
-        case "climate.setPower":
-            return nil
-        case "climate.setTemperature":
-            return nil
-        default:
-            return nil
-        }
     }
 }
 
@@ -234,6 +246,7 @@ struct CarStoreChecks {
             let finished = await waitUntil(2.0) { !store.isCommandBusy }
             check(finished, "sequence finished")
             check(store.lastOperation?.status == .confirmed, "last operation confirmed")
+            check(fake.submittedContractTypes == ["climate.setPower", "climate.setTemperature"], "sequence order preserved")
         }
 
         // MARK: M04 cancel during cooldown allows immediate new send, old task does not clear new task
@@ -267,6 +280,7 @@ struct CarStoreChecks {
             // 等一段时间，确认旧序列不会补发第二步，也不会清掉新状态。
             try? await Task.sleep(nanoseconds: 300_000_000)
             check(fake.submitCount == 2, "old sequence did not submit second step")
+            check(fake.submittedContractTypes == ["climate.setPower", "climate.setPower"], "cancelled sequence not resumed")
             check(store.isCommandBusy == false, "busy false after new command")
         }
 
@@ -442,10 +456,10 @@ struct CarStoreChecks {
             check(store.isSceneActionBusy == true, "update busy")
             check(store.isSavingScene == true, "saving flag set")
             let ok2 = await store.updateScene(raw2)
-            check(ok2 == false, "second update rejected")
+            check(!ok2.isSaved, "second update rejected")
             check(fake.updateSceneCount == 1, "only first update submitted")
             let ok1 = await u1.value
-            check(ok1 == true, "first update finished")
+            check(ok1.isSaved, "first update finished")
             check(store.isSceneActionBusy == false, "busy cleared after update")
             check(store.isSavingScene == false, "saving cleared")
         }
@@ -461,10 +475,204 @@ struct CarStoreChecks {
             await store.refreshScenes()
             let before = store.scenes
             let ok = await store.updateScene(.object(["sceneId": .int(1)]))
-            check(ok == false, "failed update returns false")
+            check(ok.failureMessage == "保存失败", "failed update returns false")
             check(store.scenes == before, "failed update keeps old scenes")
             check(store.isSavingScene == false, "saving cleared after failure")
         }
+
+        // MARK: M11 scene save vs refresh failure
+        do {
+            let fake = FakeCarService()
+            fake.isMock = true
+            let winter = TravelScene(sceneId: 101, name: "冬日出行", sceneCode: "winter", appointmentSwitch: true, periodCount: 1, executeDuration: nil, startTime: nil, statusCode: 0, functions: [], periods: [.init(appointmentSwitch: 1, hour: 7, minutes: 30, days: [1,2,3,4,5])], detailLoaded: true, rawDetail: .object(["sceneId": .int(101)]))
+            fake.scenes = [winter]
+            let store = CarStore(service: fake, keyBridge: FakeKeyBridge(), clientId: "test")
+            _ = await store.refreshScenes()
+            let before = store.scenes
+
+            fake.updateRefreshFailureMessage = "场景列表读取失败"
+            let out = await store.updateScene(.object(["sceneId": .int(101)]))
+            check(out == .savedNeedsReload("场景列表读取失败"), "saved but refresh failed")
+            check(out.isSaved, "isSaved true")
+            check(store.sceneReloadNotice == "场景列表读取失败", "reload notice kept")
+            check(fake.updateSceneCount == 1, "only one save")
+            check(store.scenes == before, "old scenes kept")
+
+            fake.updateRefreshFailureMessage = nil
+            let newWinter = TravelScene(sceneId: 101, name: "冬日出行", sceneCode: "winter", appointmentSwitch: false, periodCount: 1, executeDuration: nil, startTime: nil, statusCode: 0, functions: [], periods: [.init(appointmentSwitch: 0, hour: 7, minutes: 30, days: [1,2,3,4,5])], detailLoaded: true, rawDetail: .object(["sceneId": .int(101)]))
+            fake.scenes = [newWinter]
+            await store.retrySceneReload()
+            check(fake.updateSceneCount == 1, "retry reload did not save again")
+            check(fake.fetchScenesCount >= 2, "retry reload fetched scenes")
+            check(store.sceneReloadNotice == nil, "notice cleared after reload")
+            check(store.scenes == [newWinter], "scenes refreshed")
+        }
+
+        do {
+            let fake = FakeCarService()
+            fake.isMock = true
+            let winter = TravelScene(sceneId: 101, name: "冬日出行", sceneCode: "winter", appointmentSwitch: true, periodCount: 1, executeDuration: nil, startTime: nil, statusCode: 0, functions: [], periods: [.init(appointmentSwitch: 1, hour: 7, minutes: 30, days: [1,2,3,4,5])], detailLoaded: true, rawDetail: .object(["sceneId": .int(101)]))
+            fake.scenes = [winter]
+            let store = CarStore(service: fake, keyBridge: FakeKeyBridge(), clientId: "test")
+            _ = await store.refreshScenes()
+            fake.updateShouldFail = true
+            let out = await store.updateScene(.object(["sceneId": .int(101)]))
+            check(out.failureMessage == "保存失败", "real save failure")
+            check(store.scenes == [winter], "real save failure keeps scenes")
+        }
+
+        // MARK: M10 scene coordinator
+        func makeScene(id: Int64, name: String, code: String?, appointmentOn: Bool, running: Bool = false, detailLoaded: Bool = true, periods: [TravelScenePeriod], raw: CarJSON? = nil) -> TravelScene {
+            let resolvedRaw = raw ?? .object(["sceneId": .int(id)])
+            return TravelScene(sceneId: id, name: name, sceneCode: code, appointmentSwitch: appointmentOn, periodCount: periods.count, executeDuration: nil, startTime: nil, statusCode: running ? 1 : 0, functions: [], periods: periods, detailLoaded: detailLoaded, rawDetail: detailLoaded ? resolvedRaw : nil)
+        }
+
+        do {
+            let fake = FakeCarService()
+            fake.isMock = true
+            let winter = makeScene(id: 101, name: "冬日出行", code: "winter", appointmentOn: true, periods: [.init(appointmentSwitch: 1, hour: 7, minutes: 30, days: [1,2,3,4,5])])
+            let summer = makeScene(id: 102, name: "夏日出行", code: "summer", appointmentOn: false, periods: [])
+            fake.scenes = [winter, summer]
+            let store = CarStore(service: fake, keyBridge: FakeKeyBridge(), clientId: "test")
+            _ = await store.refreshScenes()
+
+            let result = await CarSceneCoordinator(store: store).setEnabled(summer, enabled: true)
+            check(!result.succeeded, "no periods fails")
+            check(result.failed.contains(where: { $0.contains("没有预约时间") }), "no periods message")
+            check(fake.updateSceneCount == 0, "no write when target invalid")
+            check(store.scenes.first(where: { $0.sceneId == 101 })?.isAppointmentOn == true, "winter unchanged")
+            check(store.isSceneActionBusy == false, "busy cleared")
+        }
+
+        do {
+            let fake = FakeCarService()
+            fake.isMock = true
+            let winter = makeScene(id: 101, name: "冬日出行", code: "winter", appointmentOn: true, periods: [.init(appointmentSwitch: 1, hour: 7, minutes: 30, days: [1,2,3,4,5])])
+            let summer = TravelScene(sceneId: 102, name: "夏日出行", sceneCode: "summer", appointmentSwitch: false, periodCount: 0, executeDuration: nil, startTime: nil, statusCode: 0, functions: [], periods: [.init(appointmentSwitch: 0, hour: 8, minutes: 0, days: [1])], detailLoaded: false, rawDetail: nil)
+            fake.scenes = [winter, summer]
+            fake.fetchSceneDetailShouldFail = true
+            let store = CarStore(service: fake, keyBridge: FakeKeyBridge(), clientId: "test")
+            _ = await store.refreshScenes()
+
+            let result = await CarSceneCoordinator(store: store).setEnabled(summer, enabled: true)
+            check(!result.succeeded, "detail load fail")
+            check(result.failed.contains(where: { $0.contains("读取夏日出行详情失败") }), "detail fail message")
+            check(fake.updateSceneCount == 0, "no write on detail failure")
+            check(store.scenes.first(where: { $0.sceneId == 101 })?.isAppointmentOn == true, "winter unchanged on detail failure")
+            check(store.isSceneActionBusy == false, "busy cleared after detail failure")
+        }
+
+        do {
+            let fake = FakeCarService()
+            fake.isMock = true
+            let winter = makeScene(id: 101, name: "冬日出行", code: "winter", appointmentOn: true, periods: [.init(appointmentSwitch: 1, hour: 7, minutes: 30, days: [1,2,3,4,5])])
+            let summer = makeScene(id: 102, name: "夏日出行", code: "summer", appointmentOn: false, periods: [.init(appointmentSwitch: 0, hour: 8, minutes: 0, days: [1,2,3,4,5])])
+            let custom = makeScene(id: 201, name: "露营模式", code: "camp", appointmentOn: true, periods: [.init(appointmentSwitch: 1, hour: 9, minutes: 0, days: [6,7])])
+            fake.scenes = [winter, summer, custom]
+            let store = CarStore(service: fake, keyBridge: FakeKeyBridge(), clientId: "test")
+            _ = await store.refreshScenes()
+
+            let result = await CarSceneCoordinator(store: store).setEnabled(summer, enabled: true)
+            check(result.succeeded, "enable summer succeeded")
+            check(result.completed.contains("关闭冬日出行预约"), "closed winter")
+            check(result.completed.contains("开启夏日出行预约"), "enabled summer")
+            check(fake.updateSceneCount == 2, "only two writes")
+            let ids = fake.updateDetails.compactMap { $0.objectValue?["sceneId"]?.intValue }
+            check(ids == [101, 102], "only mutex pair updated")
+            check(store.scenes.first(where: { $0.sceneId == 201 })?.isAppointmentOn == true, "custom untouched")
+            check(store.isSceneActionBusy == false, "busy cleared after enable")
+        }
+
+        do {
+            let fake = FakeCarService()
+            fake.isMock = true
+            let winter = makeScene(id: 101, name: "冬日出行", code: "winter", appointmentOn: true, periods: [.init(appointmentSwitch: 1, hour: 7, minutes: 30, days: [1,2,3,4,5])])
+            let summer = makeScene(id: 102, name: "夏日出行", code: "summer", appointmentOn: false, periods: [.init(appointmentSwitch: 0, hour: 8, minutes: 0, days: [1,2,3,4,5])])
+            let winterOff = makeScene(id: 101, name: "冬日出行", code: "winter", appointmentOn: false, periods: [.init(appointmentSwitch: 0, hour: 7, minutes: 30, days: [1,2,3,4,5])])
+            fake.scenes = [winter, summer]
+            fake.updateSceneOutcomeQueue = [
+                .success(.saved([winterOff, summer])),
+                .failure(CarCloudError.business(code: 1, message: "保存失败"))
+            ]
+            let store = CarStore(service: fake, keyBridge: FakeKeyBridge(), clientId: "test")
+            _ = await store.refreshScenes()
+            // 第一步保存成功后，服务端实际状态应是 winter 已关闭；让重新读取能看到它。
+            fake.scenes = [winterOff, summer]
+
+            let result = await CarSceneCoordinator(store: store).setEnabled(summer, enabled: true)
+            check(result.completed.contains("关闭冬日出行预约"), "first step completed")
+            check(result.failed.contains("开启夏日出行预约失败"), "second step failed")
+            check(fake.updateSceneCount == 2, "two writes attempted")
+            check(fake.fetchScenesCount >= 2, "refreshed after cross-step failure")
+            check(store.scenes.first(where: { $0.sceneId == 101 })?.isAppointmentOn == false, "winter stayed closed after refresh")
+            check(store.scenes.first(where: { $0.sceneId == 102 })?.isAppointmentOn == false, "summer still off after failed enable")
+            check(store.isSceneActionBusy == false, "busy cleared after failure")
+        }
+
+        do {
+            let fake = FakeCarService()
+            fake.isMock = true
+            let summer = makeScene(id: 102, name: "夏日出行", code: "summer", appointmentOn: false, running: true, periods: [.init(appointmentSwitch: 0, hour: 8, minutes: 0, days: [1,2,3,4,5])])
+            fake.scenes = [summer]
+            let store = CarStore(service: fake, keyBridge: FakeKeyBridge(), clientId: "test")
+            _ = await store.refreshScenes()
+
+            let result = await CarSceneCoordinator(store: store).setEnabled(summer, enabled: true)
+            check(result.succeeded, "running but appointment off can enable")
+            check(result.completed.contains("开启夏日出行预约"), "enabled appointment")
+            check(fake.updateSceneCount == 1, "single write")
+        }
+
+        do {
+            let fake = FakeCarService()
+            fake.isMock = true
+            let winter = makeScene(id: 101, name: "冬日出行", code: "winter", appointmentOn: true, periods: [.init(appointmentSwitch: 1, hour: 7, minutes: 30, days: [1,2,3,4,5])])
+            fake.scenes = [winter]
+            let store = CarStore(service: fake, keyBridge: FakeKeyBridge(), clientId: "test")
+            _ = await store.refreshScenes()
+
+            let result = await CarSceneCoordinator(store: store).setEnabled(winter, enabled: false)
+            check(result.succeeded, "disable appointment succeeded")
+            check(result.completed.contains("关闭冬日出行预约"), "disabled target")
+            check(fake.updateSceneCount == 1, "single disable write")
+            let periods = fake.updateDetails.first?.objectValue?["periodList"]?.arrayValue
+            check(periods?.count == 1, "disable payload has one period")
+            check(periods?.first?.objectValue?["appointmentSwitch"]?.intValue == 0, "disable payload switch 0")
+        }
+
+        do {
+            let fake = FakeCarService()
+            fake.isMock = true
+            let winter = makeScene(id: 101, name: "冬日出行", code: "winter", appointmentOn: true, running: true, periods: [.init(appointmentSwitch: 1, hour: 7, minutes: 30, days: [1,2,3,4,5])])
+            let summer = makeScene(id: 102, name: "夏日出行", code: "summer", appointmentOn: false, running: false, periods: [.init(appointmentSwitch: 0, hour: 8, minutes: 0, days: [1,2,3,4,5])])
+            let custom = makeScene(id: 201, name: "露营模式", code: "camp", appointmentOn: true, running: true, periods: [.init(appointmentSwitch: 1, hour: 9, minutes: 0, days: [6,7])])
+            fake.scenes = [winter, summer, custom]
+            let store = CarStore(service: fake, keyBridge: FakeKeyBridge(), clientId: "test")
+            _ = await store.refreshScenes()
+
+            let result = await CarSceneCoordinator(store: store).runNow(summer)
+            check(result.succeeded, "runNow succeeded")
+            check(result.completed.contains("关闭冬日出行"), "closed winter")
+            check(result.completed.contains("执行夏日出行"), "executed summer")
+            check(fake.closedSceneIds == [101], "only winter closed")
+            check(fake.executedSceneIds == [102], "only summer executed")
+            check(store.scenes.first(where: { $0.sceneId == 201 })?.isRunning == true, "custom running untouched")
+        }
+
+        // MARK: M13 首次加载与读取失败时充电状态保持未知
+        do {
+            let fake = FakeCarService()
+            let store = CarStore(service: fake, keyBridge: FakeKeyBridge(), clientId: "test")
+            check(store.snapshot.charging == nil, "first load charging unknown")
+            check(store.snapshot.chargingStateLabel == "充电状态未知", "first load charging label unknown")
+
+            fake.fetchSnapshotPlan = [(delayNanoseconds: 0, result: .failure(CarCloudError.transport("x")))]
+            await store.refreshSnapshot(showSpinner: false)
+            check(store.lastError == "网络连接失败", "snapshot refresh failure recorded")
+            check(store.snapshot.charging == nil, "refresh failure keeps charging unknown")
+            check(store.snapshot.chargingStateLabel == "充电状态未知", "refresh failure keeps charging label unknown")
+        }
+
         print("CarStore 检查通过 \(count) 项")
     }
 }

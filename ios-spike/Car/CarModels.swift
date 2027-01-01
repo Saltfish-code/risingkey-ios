@@ -192,7 +192,22 @@ struct CarSnapshot: Codable, Equatable {
         return soc <= 15
     }
 
-    var charging: Bool { battery?.charging == true }
+    /// 充电状态：未知时保持 nil，不折叠成 false。
+    var charging: Bool? { battery?.charging }
+
+    /// 充电状态显示：未知保持未知，不折叠成「未在充电」。
+    var chargingStateLabel: String {
+        if let battery {
+            if let code = battery.chargeStatusCode {
+                return code == 0 ? "未插枪" : battery.chargeStatusText
+            }
+            if let charging = battery.charging {
+                if charging { return "充电中" }
+                return lowBattery ? "电量偏低" : "未在充电"
+            }
+        }
+        return "充电状态未知"
+    }
 }
 
 /// 车辆经纬度校验：拒绝非有限值、越界值、常见未定位占位值 (0,0)。

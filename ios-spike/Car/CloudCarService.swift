@@ -56,9 +56,14 @@ final class CloudCarService: CarServicing {
         _ = try await client.sceneClose(sceneId: scene.sceneId, vin: vin)
     }
 
-    func updateScene(_ detail: CarJSON) async throws -> [TravelScene] {
+    func updateScene(_ detail: CarJSON) async throws -> SceneUpdateOutcome {
         _ = try await client.sceneUpdate(detail)
-        return try await fetchScenes()
+        do {
+            return .saved(try await fetchScenes())
+        } catch {
+            let message = (error as? CarCloudError)?.userMessage ?? "场景列表刷新失败"
+            return .savedNeedsReload(message)
+        }
     }
 
     func submitCloudCommand(_ resolved: ResolvedCloudCommand, clientId: String) async throws -> CloudSubmitResult {

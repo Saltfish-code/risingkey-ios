@@ -74,16 +74,20 @@ final class MockCarService: CarServicing {
         scenes[index].statusCode = 0
     }
 
-    func updateScene(_ detail: CarJSON) async throws -> [TravelScene] {
-        guard let updated = TravelSceneMapper.detail(from: detail, merging: nil) else { return scenes }
+    func updateScene(_ detail: CarJSON) async throws -> SceneUpdateOutcome {
+        guard let updated = TravelSceneMapper.detail(from: detail, merging: nil) else { return .saved(scenes) }
         if let index = scenes.firstIndex(where: { $0.sceneId == updated.sceneId }) {
             var merged = updated
-            merged.appointmentSwitch = scenes[index].appointmentSwitch ?? (updated.enabledPeriodCount > 0)
+            if updated.periods.isEmpty {
+                merged.appointmentSwitch = scenes[index].appointmentSwitch ?? (updated.enabledPeriodCount > 0)
+            } else {
+                merged.appointmentSwitch = updated.enabledPeriodCount > 0
+            }
             merged.statusCode = scenes[index].statusCode
             merged.sceneCode = scenes[index].sceneCode
             scenes[index] = merged
         }
-        return scenes
+        return .saved(scenes)
     }
 
     func submitCloudCommand(_ resolved: ResolvedCloudCommand, clientId: String) async throws -> CloudSubmitResult {

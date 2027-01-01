@@ -449,6 +449,67 @@ struct CarCloudChecks {
         check(refreshGate3.finish(rgA2) == false, "gate old vehicle finish ignored")
         check(refreshGate3.finish(rgB2) == true, "gate new vehicle finish")
         check(refreshGate3.isLoading == false, "gate loading false after new vehicle finish")
+
+        // MARK: M13 充电状态未知
+
+        let emptySnapshot = CarSnapshot()
+        check(emptySnapshot.charging == nil, "empty snapshot charging unknown")
+        check(emptySnapshot.chargingStateLabel == "充电状态未知", "empty snapshot charging label unknown")
+
+        let noCodeSnapshot = CarSnapshotMapper.snapshot(fromEntireCarInfo: .object(["period": .object(["bmsPackSocDsp": .int(50)])]))
+        check(noCodeSnapshot.battery?.charging == nil, "no status code battery charging unknown")
+        check(noCodeSnapshot.charging == nil, "no status code snapshot charging unknown")
+        check(noCodeSnapshot.chargingStateLabel == "充电状态未知", "no status code label unknown")
+
+        let noCodeEmpty = CarSnapshotMapper.snapshot(fromEntireCarInfo: .object([:]))
+        check(noCodeEmpty.charging == nil, "empty object charging unknown")
+        check(noCodeEmpty.chargingStateLabel == "充电状态未知", "empty object charging label unknown")
+
+        let unpluggedConfirmed = CarSnapshotMapper.snapshot(fromEntireCarInfo: .object(["hvBattery": .object(["bmsChargeStatus": .int(0)])]))
+        check(unpluggedConfirmed.charging == false, "status 0 not charging")
+        check(unpluggedConfirmed.chargingStateLabel == "未插枪", "status 0 label")
+
+        let connectedIdle = CarSnapshotMapper.snapshot(fromEntireCarInfo: .object(["hvBattery": .object(["bmsChargeStatus": .int(7)])]))
+        check(connectedIdle.charging == false, "status 7 not charging")
+        check(connectedIdle.chargingStateLabel == "已连接未充电", "status 7 label")
+
+        let chargeDone = CarSnapshotMapper.snapshot(fromEntireCarInfo: .object(["hvBattery": .object(["bmsChargeStatus": .int(2)])]))
+        check(chargeDone.charging == false, "status 2 not charging")
+        check(chargeDone.chargingStateLabel == "充电完成", "status 2 label")
+
+        let fastCharging = CarSnapshotMapper.snapshot(fromEntireCarInfo: .object(["hvBattery": .object(["bmsChargeStatus": .int(10)])]))
+        check(fastCharging.charging == true, "status 10 charging")
+        check(fastCharging.chargingStateLabel == "快充中", "status 10 label")
+
+        var manualOff = CarSnapshot()
+        var offBattery = CarSnapshot.Battery()
+        offBattery.charging = false
+        manualOff.battery = offBattery
+        check(manualOff.charging == false, "manual bool false")
+        check(manualOff.chargingStateLabel == "未在充电", "manual bool false label")
+
+        var manualOn = CarSnapshot()
+        var onBattery = CarSnapshot.Battery()
+        onBattery.charging = true
+        manualOn.battery = onBattery
+        check(manualOn.charging == true, "manual bool true")
+        check(manualOn.chargingStateLabel == "充电中", "manual bool true label")
+
+        var manualUnknown = CarSnapshot()
+        var unknownBattery = CarSnapshot.Battery()
+        unknownBattery.charging = nil
+        manualUnknown.battery = unknownBattery
+        check(manualUnknown.charging == nil, "manual nil charging")
+        check(manualUnknown.chargingStateLabel == "充电状态未知", "manual nil charging label")
+
+        var manualLowUnknown = CarSnapshot()
+        var lowUnknownBattery = CarSnapshot.Battery()
+        lowUnknownBattery.charging = nil
+        lowUnknownBattery.soc = 10
+        manualLowUnknown.battery = lowUnknownBattery
+        check(manualLowUnknown.charging == nil, "low soc unknown charging stays unknown")
+        check(manualLowUnknown.chargingStateLabel == "充电状态未知", "low soc unknown label stays unknown")
+
         print("车控云端与场景检查通过 \(count) 项检查")
     }
 }

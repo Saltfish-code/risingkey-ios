@@ -6,82 +6,17 @@ struct TimeEditorTarget: Identifiable {
     let period: TravelScenePeriod
 }
 
-/// 首页场景卡片与智慧出行列表共用的预约/立即执行逻辑；只调用 CarStore 已有接口。
+/// 首页场景卡片与智慧出行列表共用的预约/立即执行逻辑；薄包装到 CarSceneCoordinator。
 @MainActor
 enum CarSceneActions {
-    /// 立即执行场景（备车动作）。夏日/冬日互斥：先把另一个正在运行的场景关闭，再执行目标。
     @discardableResult
-    static func runNow(_ scene: TravelScene, store: CarStore) async -> Bool {
-        let othersRunning = store.scenes.filter { $0.sceneId != scene.sceneId && $0.isRunning }
-        for other in othersRunning {
-            await store.closeScene(other)
-            await store.refreshScenes()
-            let stillRunning = store.scenes.first(where: { $0.sceneId == other.sceneId })?.isRunning == true
-            if stillRunning {
-                store.showToast("请先关闭正在运行的\(other.name)")
-                return false
-            }
-        }
-
-        await store.executeScene(scene)
-        return store.activeSceneJob?.sceneId == scene.sceneId
-            || store.scenes.first(where: { $0.sceneId == scene.sceneId })?.isRunning == true
+    static func runNow(_ scene: TravelScene, store: CarStore) async -> CarSceneActionResult {
+        await CarSceneCoordinator(store: store).runNow(scene)
     }
 
     @discardableResult
-    static func setEnabled(_ scene: TravelScene, enabled: Bool, store: CarStore) async -> Bool {
-        if enabled {
-            // 夏日出行与冬日出行不能同时开启：先关闭其它场景的预约时间。
-            let others = store.scenes.filter { $0.sceneId != scene.sceneId }
-            for other in others {
-                var otherDetail = other
-                if !otherDetail.detailLoaded {
-                    if let loaded = await store.loadSceneDetail(other) {
-                        otherDetail = loaded
-                    }
-                }
-                // 只有确实处于预约开启状态的其它场景才需要回写关闭。
-                guard otherDetail.isAppointmentOn else { continue }
-                guard let rawOther = otherDetail.rawDetail else {
-                    store.showToast("\(otherDetail.name)详情未载入，无法关闭其预约")
-                    return false
-                }
-                let otherPeriods = otherDetail.periods.map { period -> TravelScenePeriod in
-                    var p = period
-                    p.appointmentSwitch = 0
-                    return p
-                }
-                guard let updatedOther = TravelSceneEditor.setPeriods(rawOther, periods: otherPeriods) else {
-                    store.showToast("关闭\(otherDetail.name)预约失败")
-                    return false
-                }
-                let ok = await store.updateScene(updatedOther)
-                if !ok { return false }
-            }
-        }
-
-        // 其它场景 updateScene 后列表会刷新，重新取目标场景。
-        let target = store.scenes.first(where: { $0.sceneId == scene.sceneId }) ?? scene
-        let detailed = target.detailLoaded ? target : (await store.loadSceneDetail(target) ?? target)
-        guard let raw = detailed.rawDetail else {
-            store.showToast("场景详情未载入，无法保存预约")
-            return false
-        }
-        var periods = detailed.periods
-        if periods.isEmpty {
-            store.showToast("该场景还没有预约时间，请先添加时间")
-            return false
-        }
-        if enabled {
-            // 开启时若没有启用时间，自动启用已有时间（与原型一致）。
-            if !periods.contains(where: { $0.enabled }) {
-                periods = periods.map { var p = $0; p.appointmentSwitch = 1; return p }
-            }
-        } else {
-            periods = periods.map { var p = $0; p.appointmentSwitch = 0; return p }
-        }
-        guard let updated = TravelSceneEditor.setPeriods(raw, periods: periods) else { return false }
-        return await store.updateScene(updated)
+    static func setEnabled(_ scene: TravelScene, enabled: Bool, store: CarStore) async -> CarSceneActionResult {
+        await CarSceneCoordinator(store: store).setEnabled(scene, enabled: enabled)
     }
 }
 
@@ -95,6 +30,7 @@ struct TravelRootView: View {
     @State private var closeConfirmScene: TravelScene?
     @State private var dontAskClose = false
     @State private var showExecLog = false
+    @State private var lastActionResult: CarSceneActionResult?
 
     private var selectedScene: TravelScene? {
         guard let selectedSceneId else { return nil }
@@ -130,11 +66,87 @@ struct TravelRootView: View {
         }
     }
 
+    @ViewBuilder
+    private var sceneActionResultCard: some View {
+        if let result = lastActionResult {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .top, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if !result.completed.isEmpty {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("已完成")
+                                    .font(.car(12, weight: .bold))
+                                    .foregroundStyle(p.mint)
+                                Text(result.completed.joined(separator: "、"))
+                                    .font(.car(12, weight: .medium))
+                                    .foregroundStyle(p.text)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        if !result.failed.isEmpty {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("未完成")
+                                    .font(.car(12, weight: .bold))
+                                    .foregroundStyle(p.red)
+                                Text(result.failed.joined(separator: "、"))
+                                    .font(.car(12, weight: .medium))
+                                    .foregroundStyle(p.red)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        if let msg = result.reloadMessage {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("列表刷新失败")
+                                    .font(.car(12, weight: .bold))
+                                    .foregroundStyle(p.amber)
+                                Text("\(msg)，请重新加载")
+                                    .font(.car(12, weight: .medium))
+                                    .foregroundStyle(p.amber)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    Button("关闭") {
+                        lastActionResult = nil
+                    }
+                    .font(.car(12, weight: .semibold))
+                    .foregroundStyle(p.text2)
+                    .buttonStyle(.plain)
+                }
+            }
+            .carCard(padding: 12, radius: 18)
+        }
+    }
+
+    @ViewBuilder
+    private var sceneReloadNoticeCard: some View {
+        if let notice = store.sceneReloadNotice {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("预约已保存，但场景列表刷新失败：\(notice)")
+                    .font(.car(12, weight: .medium))
+                    .foregroundStyle(p.amber)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button {
+                    Task { await store.retrySceneReload() }
+                } label: {
+                    Text("重新加载")
+                        .font(.car(13, weight: .semibold))
+                        .frame(maxWidth: .infinity, minHeight: 40)
+                }
+                .buttonStyle(CarSecondaryButtonStyle())
+            }
+            .carCard(padding: 12, radius: 18)
+        }
+    }
+
     // MARK: - 列表
 
     private var list: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
+                sceneActionResultCard
+                sceneReloadNoticeCard
 
                 if store.isSceneActionBusy {
                     HStack(spacing: 8) {
@@ -211,6 +223,7 @@ struct TravelRootView: View {
     private func sceneCard(_ scene: TravelScene) -> some View {
         let color = tint(for: scene)
         let on = scene.isAppointmentOn || scene.isRunning
+        let appointmentOn = scene.isAppointmentOn
         return ZStack(alignment: .topTrailing) {
             Button {
                 selectedSceneId = scene.sceneId
@@ -253,15 +266,15 @@ struct TravelRootView: View {
             } label: {
                 Image(systemName: "power")
                     .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(on ? p.mint : p.text2)
+                    .foregroundStyle(appointmentOn ? p.mint : p.text2)
                     .frame(width: 38, height: 38)
-                    .background(Circle().fill(on ? p.mintSoft : p.surface2))
+                    .background(Circle().fill(appointmentOn ? p.mintSoft : p.surface2))
             }
             .buttonStyle(.plain)
             .disabled(store.isSceneActionBusy || store.syncingSceneId != nil)
             .opacity((store.isSceneActionBusy || store.syncingSceneId != nil) ? 0.6 : 1)
             .padding(16)
-            .accessibilityLabel(on ? "关闭\(scene.name)预约" : "开启\(scene.name)预约")
+            .accessibilityLabel(appointmentOn ? "关闭\(scene.name)预约" : "开启\(scene.name)预约")
         }
     }
 
@@ -274,7 +287,7 @@ struct TravelRootView: View {
     }
 
     private func toggleScenePower(_ scene: TravelScene) {
-        let on = scene.isAppointmentOn || scene.isRunning
+        let on = scene.isAppointmentOn
         if on {
             if dontAskClose {
                 Task { await setSceneEnabled(scene, enabled: false) }
@@ -287,7 +300,9 @@ struct TravelRootView: View {
     }
 
     private func setSceneEnabled(_ scene: TravelScene, enabled: Bool) async {
-        _ = await CarSceneActions.setEnabled(scene, enabled: enabled, store: store)
+        let result = await CarSceneActions.setEnabled(scene, enabled: enabled, store: store)
+        lastActionResult = result
+        store.showToast(result.summary)
     }
 
     private func closeConfirmOverlay(_ scene: TravelScene) -> some View {
@@ -337,6 +352,8 @@ struct TravelRootView: View {
         let loading = store.syncingSceneId == scene.sceneId && !scene.detailLoaded
         return ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
+                sceneActionResultCard
+                sceneReloadNoticeCard
 
                 if store.isSceneActionBusy {
                     HStack(spacing: 8) {
@@ -586,9 +603,18 @@ struct TravelRootView: View {
         Button {
             Task {
                 if scene.isRunning {
-                    await store.closeScene(scene)
+                    let ok = await store.closeScene(scene)
+                    if ok {
+                        lastActionResult = nil
+                    } else {
+                        let result = CarSceneActionResult(failed: ["关闭\(scene.name)失败"])
+                        lastActionResult = result
+                        store.showToast(result.summary)
+                    }
                 } else {
-                    _ = await CarSceneActions.runNow(scene, store: store)
+                    let result = await CarSceneActions.runNow(scene, store: store)
+                    lastActionResult = result
+                    store.showToast(result.summary)
                 }
             }
         } label: {
@@ -643,7 +669,8 @@ struct TravelRootView: View {
             periods.append(period)
         }
         guard let updated = TravelSceneEditor.setPeriods(raw, periods: periods) else { return false }
-        return await store.updateScene(updated)
+        let outcome = await store.updateScene(updated)
+        return outcome.isSaved
     }
 }
 

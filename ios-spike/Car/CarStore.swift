@@ -16,6 +16,7 @@ final class CarStore: ObservableObject {
     @Published private(set) var syncingSceneId: Int64?
     @Published private(set) var sceneActionSceneId: Int64?
     @Published private(set) var isSavingScene = false
+    @Published private(set) var sceneReloadNotice: String?
     @Published private(set) var needsReview = false
     @Published private(set) var blockedLabel: String?
     @Published var toast: String?
@@ -33,6 +34,7 @@ final class CarStore: ObservableObject {
     private var sequenceID: UUID?
     private var lastTerminalReceipt: CarCommandReceipt?
     private var refreshGate = CarRefreshGate()
+    private var sceneOperationID: UUID?
     private var toastTask: Task<Void, Never>?
 
     init(service: CarServicing, keyBridge: VehicleKeyBridge, resolver: CloudCommandResolver? = nil,
@@ -70,7 +72,23 @@ final class CarStore: ObservableObject {
     // MARK: - 派生展示
 
     var isCommandBusy: Bool { commandTask != nil || sequenceTask != nil }
-    var isSceneActionBusy: Bool { sceneActionSceneId != nil || isSavingScene }
+    var isSceneActionBusy: Bool { sceneActionSceneId != nil || isSavingScene || sceneOperationID != nil }
+
+    func beginSceneAction() -> UUID? {
+        guard !isSceneActionBusy else { return nil }
+        let id = UUID()
+        sceneOperationID = id
+        return id
+    }
+
+    func endSceneAction(_ id: UUID) {
+        if sceneOperationID == id { sceneOperationID = nil }
+    }
+
+    private func canUseSceneAction(_ operationID: UUID?) -> Bool {
+        if let operationID { return sceneOperationID == operationID }
+        return !isSceneActionBusy
+    }
 
     var reviewDescription: String? {
         guard needsReview else { return nil }
@@ -507,13 +525,27 @@ final class CarStore: ObservableObject {
 
     // MARK: - 智慧出行 / 场景
 
-    func refreshScenes() async {
+    @discardableResult
+    func refreshScenes() async -> Bool {
         do {
             scenes = try await service.fetchScenes()
+            sceneReloadNotice = nil
+            return true
         } catch let error as CarCloudError {
             lastError = error.userMessage
+            return false
         } catch {
             lastError = "场景列表读取失败"
+            return false
+        }
+    }
+
+    func retrySceneReload() async {
+        let ok = await refreshScenes()
+        if ok {
+            showToast("场景列表已重新加载")
+        } else {
+            showToast(lastError ?? "场景列表读取失败")
         }
     }
 
@@ -538,29 +570,34 @@ final class CarStore: ObservableObject {
         }
     }
 
-    func executeScene(_ scene: TravelScene) async {
-        guard !isSceneActionBusy else {
-            showToast("场景操作还在处理中，请稍候")
-            return
+    @discardableResult
+    func executeScene(_ scene: TravelScene, operationID: UUID? = nil, announce: Bool = true) async -> Bool {
+        guard canUseSceneAction(operationID) else {
+            if announce { showToast("场景操作还在处理中，请稍候") }
+            return false
         }
         sceneActionSceneId = scene.sceneId
         defer { if sceneActionSceneId == scene.sceneId { sceneActionSceneId = nil } }
         do {
             try await service.executeScene(scene)
             activeSceneJob = scene
-            showToast("\(scene.name) · 已下发，等待车辆执行")
-            await refreshScenes()
+            if announce { showToast("\(scene.name) · 已下发，等待车辆执行") }
+            _ = await refreshScenes()
+            return true
         } catch let error as CarCloudError {
-            showToast(error.userMessage)
+            if announce { showToast(error.userMessage) }
+            return false
         } catch {
-            showToast("场景执行失败")
+            if announce { showToast("场景执行失败") }
+            return false
         }
     }
 
-    func closeScene(_ scene: TravelScene) async {
-        guard !isSceneActionBusy else {
-            showToast("场景操作还在处理中，请稍候")
-            return
+    @discardableResult
+    func closeScene(_ scene: TravelScene, operationID: UUID? = nil, announce: Bool = true) async -> Bool {
+        guard canUseSceneAction(operationID) else {
+            if announce { showToast("场景操作还在处理中，请稍候") }
+            return false
         }
         sceneActionSceneId = scene.sceneId
         defer { if sceneActionSceneId == scene.sceneId { sceneActionSceneId = nil } }
@@ -569,12 +606,15 @@ final class CarStore: ObservableObject {
             if activeSceneJob?.sceneId == scene.sceneId {
                 activeSceneJob = nil
             }
-            showToast("\(scene.name) · 已关闭")
-            await refreshScenes()
+            if announce { showToast("\(scene.name) · 已关闭") }
+            _ = await refreshScenes()
+            return true
         } catch let error as CarCloudError {
-            showToast(error.userMessage)
+            if announce { showToast(error.userMessage) }
+            return false
         } catch {
-            showToast("场景关闭失败")
+            if announce { showToast("场景关闭失败") }
+            return false
         }
     }
 
@@ -584,23 +624,34 @@ final class CarStore: ObservableObject {
 
     /// 更新场景预约（periodList / functionArray 的原始 JSON 已由 `TravelSceneEditor` 改好）。
     @discardableResult
-    func updateScene(_ rawDetail: CarJSON) async -> Bool {
-        guard !isSceneActionBusy else {
-            showToast("场景操作还在处理中，请稍候")
-            return false
+    func updateScene(_ rawDetail: CarJSON, announce: Bool = true, operationID: UUID? = nil) async -> CarSceneSaveOutcome {
+        guard canUseSceneAction(operationID) else {
+            if announce { showToast("场景操作还在处理中，请稍候") }
+            return .failed("场景操作还在处理中，请稍候")
         }
-        isSavingScene = true
-        defer { isSavingScene = false }
+        let ownsSaving = operationID == nil
+        if ownsSaving { isSavingScene = true }
+        defer { if ownsSaving { isSavingScene = false } }
         do {
-            scenes = try await service.updateScene(rawDetail)
-            showToast("预约已保存")
-            return true
+            switch try await service.updateScene(rawDetail) {
+            case .saved(let list):
+                scenes = list
+                sceneReloadNotice = nil
+                if announce { showToast("预约已保存") }
+                return .saved
+            case .savedNeedsReload(let message):
+                sceneReloadNotice = message
+                if announce { showToast("已保存，但场景列表刷新失败：\(message)") }
+                return .savedNeedsReload(message)
+            }
         } catch let error as CarCloudError {
-            showToast(error.userMessage)
-            return false
+            let message = error.userMessage
+            if announce { showToast(message) }
+            return .failed(message)
         } catch {
-            showToast("预约保存失败")
-            return false
+            let message = "预约保存失败"
+            if announce { showToast(message) }
+            return .failed(message)
         }
     }
 

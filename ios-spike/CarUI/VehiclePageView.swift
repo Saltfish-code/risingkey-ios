@@ -176,11 +176,11 @@ struct VehiclePageView: View {
                         .font(.system(size: 11, weight: .bold))
                         .foregroundStyle(p.text3)
                 }
-                CarBatteryBar(soc: snapshot.battery?.soc, charging: snapshot.charging, height: 9)
+                CarBatteryBar(soc: snapshot.battery?.soc, charging: snapshot.charging == true, height: 9)
                 HStack {
                     Text(socLineText).font(.car(12, weight: .medium)).foregroundStyle(p.text2)
                     Spacer()
-                    Text(snapshot.charging ? "充电详情" : "预约充电 · 充电控制")
+                    Text(snapshot.charging == true ? "充电详情" : "预约充电 · 充电控制")
                         .font(.car(11, weight: .semibold))
                         .foregroundStyle(p.accent)
                 }
@@ -193,13 +193,15 @@ struct VehiclePageView: View {
     }
 
     private var batteryStatusText: String {
-        if snapshot.charging { return "充电中" }
+        if snapshot.charging == true { return "充电中" }
+        if snapshot.charging == nil { return "充电状态未知" }
         if snapshot.lowBattery { return "电量偏低" }
         return "电量正常"
     }
 
     private var batteryStatusColor: Color {
-        if snapshot.charging { return p.mint }
+        if snapshot.charging == true { return p.mint }
+        if snapshot.charging == nil { return p.text2 }
         if snapshot.lowBattery { return p.red }
         return p.text
     }
@@ -211,7 +213,7 @@ struct VehiclePageView: View {
 
     private var socLineText: String {
         let soc = snapshot.battery?.soc.map { String(format: "%.0f%%", $0) } ?? "--"
-        if snapshot.charging {
+        if snapshot.charging == true {
             let limit = snapshot.battery?.chargeLimitPct.map { String(format: "%.0f%%", $0) } ?? "--"
             let remain = snapshot.battery?.remainMin.map { " · 约 \($0) 分钟" } ?? ""
             return "充电中 · 到 \(limit)\(remain)"
@@ -223,7 +225,7 @@ struct VehiclePageView: View {
     private var healthGrid: some View {
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
             healthCell(icon: "road.lanes", title: "总行驶里程", value: odometerText, detail: "累计", warn: false)
-            healthCell(icon: "battery.100percent", title: "动力电池", value: hvTitle, detail: hvDetail, warn: snapshot.lowBattery && !snapshot.charging)
+            healthCell(icon: "battery.100percent", title: "动力电池", value: hvTitle, detail: hvDetail, warn: snapshot.lowBattery && snapshot.charging != true)
             healthCell(icon: "bolt.batteryblock", title: "12V 蓄电池", value: voltageTitle, detail: "电压", warn: (snapshot.telemetry?.voltage12v ?? 99) < 12.0)
             healthCell(icon: "circle.dashed", title: "胎压监测", value: tireTitle, detail: tireDetail, warn: tireWarning)
         }
@@ -235,7 +237,8 @@ struct VehiclePageView: View {
     }
 
     private var hvTitle: String {
-        if snapshot.charging { return "充电中" }
+        if snapshot.charging == true { return "充电中" }
+        if snapshot.charging == nil { return "充电状态未知" }
         if snapshot.lowBattery { return "电量偏低" }
         return "正常"
     }

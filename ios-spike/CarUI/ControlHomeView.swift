@@ -71,10 +71,13 @@ struct ControlHomeView: View {
     /// 只读快照阈值，字段语义见 docs/research/04；不替代车机仪表。
     private var alerts: [HomeAlert] {
         var list: [HomeAlert] = []
-        if let soc = snapshot.battery?.soc, soc <= 15, !snapshot.charging {
+        if let soc = snapshot.battery?.soc, soc <= 15, snapshot.charging != true {
             let range = snapshot.battery?.rangeKm.map { String(format: " · 续航 %.0f km", $0) } ?? ""
+            let detail = snapshot.charging == nil
+                ? "充电状态未知，剩余电量不多\(range)，请尽快确认并充电。"
+                : "剩余电量不多\(range)，请尽快充电。"
             list.append(HomeAlert(id: "battery", title: String(format: "电量偏低 · %.0f%%", soc),
-                                  detail: "剩余电量不多\(range)，请尽快充电。"))
+                                  detail: detail))
         }
         if let tires = snapshot.tires {
             for corner in CarCorner.allCases {
@@ -246,23 +249,23 @@ struct ControlHomeView: View {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(rangeText)
                     .font(.carNumber(62, weight: .heavy))
-                    .foregroundStyle(snapshot.lowBattery && !snapshot.charging ? p.red : p.text)
+                    .foregroundStyle(snapshot.lowBattery && snapshot.charging != true ? p.red : p.text)
                     .contentTransition(.numericText())
                 Text("km")
                     .font(.car(16, weight: .semibold))
                     .foregroundStyle(p.text2)
             }
             HStack(spacing: 10) {
-                CarBatteryBar(soc: snapshot.battery?.soc, charging: snapshot.charging)
+                CarBatteryBar(soc: snapshot.battery?.soc, charging: snapshot.charging == true)
                     .frame(maxWidth: 170)
                 HStack(spacing: 4) {
-                    if snapshot.charging {
+                    if snapshot.charging == true {
                         Image(systemName: "bolt.fill").font(.system(size: 11, weight: .bold))
                     }
                     Text(socText).font(.car(13, weight: .bold))
                 }
-                .foregroundStyle(snapshot.charging ? p.mint : p.text2)
-                if snapshot.charging {
+                .foregroundStyle(snapshot.charging == true ? p.mint : p.text2)
+                if snapshot.charging == true {
                     Text(chargingInlineText)
                         .font(.car(12, weight: .semibold))
                         .foregroundStyle(p.mint)
@@ -747,8 +750,9 @@ struct ControlHomeView: View {
         guard enablingSceneId == nil else { return }
         enablingSceneId = scene.sceneId
         Task { @MainActor in
-            _ = await CarSceneActions.runNow(scene, store: store)
+            let result = await CarSceneActions.runNow(scene, store: store)
             enablingSceneId = nil
+            store.showToast(result.summary)
         }
     }
 

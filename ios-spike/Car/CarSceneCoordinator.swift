@@ -1,0 +1,201 @@
+import Foundation
+
+struct CarSceneActionResult: Equatable {
+    var completed: [String] = []
+    var failed: [String] = []
+    var reloadMessage: String? = nil
+
+    var succeeded: Bool { failed.isEmpty }
+    var summary: String {
+        var parts: [String] = []
+        if !completed.isEmpty { parts.append("已完成：" + completed.joined(separator: "、")) }
+        if !failed.isEmpty { parts.append("未完成：" + failed.joined(separator: "、")) }
+        if let reloadMessage, !reloadMessage.isEmpty {
+            parts.append("列表刷新失败：\(reloadMessage)，请重新加载")
+        }
+        return parts.isEmpty ? "没有变化" : parts.joined(separator: "；")
+    }
+}
+
+/// 场景操作协调：只处理明确互斥组（夏日 ↔ 冬日），先完整校验目标与互斥项再写入；
+/// 整个多步操作统一占用 CarStore（beginSceneAction/endSceneAction），跨步失败列明已完成/未完成并重新读取。
+@MainActor
+struct CarSceneCoordinator {
+    let store: CarStore
+
+    init(store: CarStore) { self.store = store }
+
+    /// 夏日/冬日互斥组键；其它场景返回 nil（不参与互斥，不被关闭/停用）。
+    static func mutualGroupKey(for scene: TravelScene) -> String? {
+        if scene.sceneCode == "summer" || scene.name.contains("夏") { return "summer" }
+        if scene.sceneCode == "winter" || scene.name.contains("冬") { return "winter" }
+        return nil
+    }
+
+    static func isMutuallyExclusive(_ a: TravelScene, _ b: TravelScene) -> Bool {
+        guard a.sceneId != b.sceneId,
+              let ka = mutualGroupKey(for: a),
+              let kb = mutualGroupKey(for: b) else { return false }
+        return Set([ka, kb]) == Set(["summer", "winter"])
+    }
+
+    func runNow(_ scene: TravelScene) async -> CarSceneActionResult {
+        guard let token = store.beginSceneAction() else {
+            return CarSceneActionResult(failed: ["场景操作还在处理中，请稍候"])
+        }
+        defer { store.endSceneAction(token) }
+
+        var result = CarSceneActionResult()
+        let target = store.scenes.first(where: { $0.sceneId == scene.sceneId }) ?? scene
+        let runningOpponents = store.scenes.filter { $0.isRunning && Self.isMutuallyExclusive(target, $0) }
+
+        for other in runningOpponents {
+            let ok = await store.closeScene(other, operationID: token, announce: false)
+            if ok {
+                result.completed.append("关闭\(other.name)")
+            } else {
+                result.failed.append("关闭\(other.name)失败")
+                result.failed.append("执行\(target.name)未执行")
+                if await store.refreshScenes() == false {
+                    result.reloadMessage = store.lastError ?? "场景列表重新读取失败"
+                }
+                return result
+            }
+        }
+
+        let ok = await store.executeScene(target, operationID: token, announce: false)
+        if ok {
+            result.completed.append("执行\(target.name)")
+        } else {
+            result.failed.append("执行\(target.name)失败")
+        }
+        return result
+    }
+
+    func setEnabled(_ scene: TravelScene, enabled: Bool) async -> CarSceneActionResult {
+        guard let token = store.beginSceneAction() else {
+            return CarSceneActionResult(failed: ["场景操作还在处理中，请稍候"])
+        }
+        defer { store.endSceneAction(token) }
+
+        var result = CarSceneActionResult()
+        let actionName = enabled ? "开启" : "关闭"
+
+        guard let target = await resolvedScene(scene) else {
+            result.failed.append("读取\(scene.name)详情失败")
+            return result
+        }
+        guard target.detailLoaded, let targetRaw = target.rawDetail else {
+            result.failed.append("读取\(target.name)详情失败")
+            return result
+        }
+        guard !target.periods.isEmpty else {
+            result.failed.append("\(target.name)还没有预约时间")
+            return result
+        }
+
+        let targetPeriods: [TravelScenePeriod]
+        if enabled {
+            if target.periods.contains(where: { $0.enabled }) {
+                targetPeriods = target.periods
+            } else {
+                targetPeriods = target.periods.map { period in
+                    var copy = period
+                    copy.appointmentSwitch = 1
+                    return copy
+                }
+            }
+        } else {
+            targetPeriods = target.periods.map { period in
+                var copy = period
+                copy.appointmentSwitch = 0
+                return copy
+            }
+        }
+        guard let targetPayload = TravelSceneEditor.setPeriods(targetRaw, periods: targetPeriods) else {
+            result.failed.append("\(target.name)预约内容无法保存")
+            return result
+        }
+
+        var opponentPayloads: [(scene: TravelScene, payload: CarJSON)] = []
+        if enabled {
+            let opponents = store.scenes.filter {
+                $0.sceneId != target.sceneId && Self.isMutuallyExclusive(target, $0) && $0.isAppointmentOn
+            }
+            for other in opponents {
+                guard let resolvedOther = await resolvedScene(other) else {
+                    result.failed.append("读取\(other.name)详情失败")
+                    return result
+                }
+                guard resolvedOther.detailLoaded, let otherRaw = resolvedOther.rawDetail else {
+                    result.failed.append("读取\(other.name)详情失败")
+                    return result
+                }
+                guard !resolvedOther.periods.isEmpty else {
+                    result.failed.append("\(other.name)没有可停用的预约时间")
+                    return result
+                }
+                let otherPeriods = resolvedOther.periods.map { period in
+                    var copy = period
+                    copy.appointmentSwitch = 0
+                    return copy
+                }
+                guard let payload = TravelSceneEditor.setPeriods(otherRaw, periods: otherPeriods) else {
+                    result.failed.append("\(resolvedOther.name)预约内容无法保存")
+                    return result
+                }
+                opponentPayloads.append((resolvedOther, payload))
+            }
+        }
+
+        for opponent in opponentPayloads {
+            let out = await store.updateScene(opponent.payload, announce: false, operationID: token)
+            switch out {
+            case .saved:
+                result.completed.append("关闭\(opponent.scene.name)预约")
+                // 最新一次保存返回了完整列表，先前的刷新失败提示已被新列表覆盖。
+                result.reloadMessage = nil
+            case .savedNeedsReload(let message):
+                result.completed.append("关闭\(opponent.scene.name)预约")
+                result.reloadMessage = message
+            case .failed:
+                result.failed.append("关闭\(opponent.scene.name)预约失败")
+                result.failed.append("\(actionName)\(target.name)预约未执行")
+                if await store.refreshScenes() {
+                    result.reloadMessage = nil
+                } else {
+                    result.reloadMessage = store.lastError ?? "场景列表重新读取失败"
+                }
+                return result
+            }
+        }
+
+        let out = await store.updateScene(targetPayload, announce: false, operationID: token)
+        switch out {
+        case .saved:
+            result.completed.append("\(actionName)\(target.name)预约")
+            result.reloadMessage = nil
+        case .savedNeedsReload(let message):
+            result.completed.append("\(actionName)\(target.name)预约")
+            result.reloadMessage = message
+        case .failed:
+            result.failed.append("\(actionName)\(target.name)预约失败")
+            if await store.refreshScenes() {
+                result.reloadMessage = nil
+            } else {
+                result.reloadMessage = store.lastError ?? "场景列表重新读取失败"
+            }
+        }
+        return result
+    }
+
+    private func resolvedScene(_ scene: TravelScene) async -> TravelScene? {
+        let current = store.scenes.first(where: { $0.sceneId == scene.sceneId }) ?? scene
+        if current.detailLoaded, current.rawDetail != nil { return current }
+        guard let loaded = await store.loadSceneDetail(current) else { return nil }
+        let merged = store.scenes.first(where: { $0.sceneId == loaded.sceneId }) ?? loaded
+        if merged.detailLoaded, merged.rawDetail != nil { return merged }
+        if loaded.detailLoaded, loaded.rawDetail != nil { return loaded }
+        return nil
+    }
+}
