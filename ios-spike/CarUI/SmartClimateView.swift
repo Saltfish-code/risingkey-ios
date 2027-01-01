@@ -67,7 +67,7 @@ struct SmartClimateRootView: View {
 
             if tab == .climate {
                 Text(climatePill)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.car(11, weight: .semibold))
                     .foregroundStyle(store.snapshot.climate?.power == true ? p.accent : p.text2)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 5)
@@ -90,7 +90,7 @@ struct SmartClimateRootView: View {
             if target == .travel && selectedSceneId == nil { selectedSceneId = nil }
         } label: {
             Text(title)
-                .font(.system(size: 13, weight: .semibold))
+                .font(.car(13, weight: .semibold))
                 .foregroundStyle(tab == target ? p.text : p.text2)
                 .padding(.horizontal, 14)
                 .frame(minHeight: 32)
@@ -121,13 +121,11 @@ struct ClimatePageView: View {
             VStack(spacing: 12) {
                 statusHeader
                 climateEnvRow
-                cabinCard
+                cabinMapCard
                 temperatureCard
                 quickActions
-                defrostCard
-                seatCard
-                Text("点按座椅的加热 / 通风区块按 0→1→2→3→0 循环，加热与通风互斥；手动操作会退出已激活的出行场景。")
-                    .font(.system(size: 11))
+                Text("点按座舱图上的按钮：座椅加热 / 通风按 0→1→2→3→0 循环，加热与通风互斥；前风挡除雾为本地演示，云端指令类型待真车确认。")
+                    .font(.car(11))
                     .foregroundStyle(p.text3)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 12)
@@ -156,10 +154,10 @@ struct ClimatePageView: View {
         VStack(spacing: 4) {
             HStack(spacing: 8) {
                 Circle().fill(isOn ? p.accent : p.text3).frame(width: 8, height: 8)
-                Text(modeText).font(.system(size: 18, weight: .bold)).foregroundStyle(p.text)
+                Text(modeText).font(.car(18, weight: .bold)).foregroundStyle(p.text)
             }
             Text(isOn ? "约 10 分钟后自动关闭（以车辆实际行为为准）" : "空调关闭时可点下方电源键或快速降温 / 升温开启")
-                .font(.system(size: 12, weight: .medium))
+                .font(.car(12, weight: .medium))
                 .foregroundStyle(p.text2)
         }
         .frame(maxWidth: .infinity)
@@ -176,34 +174,102 @@ struct ClimatePageView: View {
     private func envChip(icon: String, title: String, value: String) -> some View {
         HStack(spacing: 8) {
             Image(systemName: icon).font(.system(size: 13, weight: .semibold)).foregroundStyle(p.text2)
-            Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(p.text2)
+            Text(title).font(.car(12, weight: .medium)).foregroundStyle(p.text2)
             Spacer()
-            Text(value).font(.system(size: 14, weight: .bold)).foregroundStyle(p.text)
+            Text(value).font(.carNumber(14, weight: .bold)).foregroundStyle(p.text)
         }
         .padding(.horizontal, 12)
         .frame(maxWidth: .infinity, minHeight: 42)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(p.surface2))
     }
 
-    private var cabinCard: some View {
-        Image(p.isDark ? "ACCabinDark" : "ACCabinLight")
-            .resizable()
-            .scaledToFill()
-            .frame(maxWidth: .infinity)
-            .frame(height: 210)
-            .clipped()
-            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(p.hairline, lineWidth: 1))
-            .overlay(alignment: .bottomLeading) {
-                Text("座舱示意 · 按钮功能以实车配置为准")
-                    .font(.system(size: 10, weight: .semibold))
+    /// 原厂座舱示意图 + 按原型坐标摆放的 6 个热区（前/后除雾、主副驾加热/通风），带三格档位条。
+    private var cabinMapCard: some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            let h = geo.size.height
+            ZStack {
+                Image(p.isDark ? "ACCabinDark" : "ACCabinLight")
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: w, height: h)
+                    .clipped()
+
+                hotspot(x: 0.499, y: 0.273, w: w, h: h, icon: "windshield.front.and.wiper",
+                        active: frontDefrostOn, tint: p.warm, bars: nil, label: "前风挡除雾") {
+                    let next = !frontDefrostOn
+                    frontDefrostDemo = next
+                    store.showToast("前风挡除雾\(next ? "已开启" : "已关闭")（演示；云端指令类型待真车确认）")
+                }
+                hotspot(x: 0.291, y: 0.565, w: w, h: h, icon: "flame.fill",
+                        active: (climate?.driverHeat ?? 0) > 0, tint: p.warm,
+                        bars: climate?.driverHeat ?? 0, label: "主驾座椅加热") {
+                    cycleSeat(seat: .driver, heating: true)
+                }
+                hotspot(x: 0.707, y: 0.565, w: w, h: h, icon: "flame.fill",
+                        active: (climate?.passengerHeat ?? 0) > 0, tint: p.warm,
+                        bars: climate?.passengerHeat ?? 0, label: "副驾座椅加热") {
+                    cycleSeat(seat: .passenger, heating: true)
+                }
+                hotspot(x: 0.289, y: 0.697, w: w, h: h, icon: "wind",
+                        active: (climate?.driverVent ?? 0) > 0, tint: p.cool,
+                        bars: climate?.driverVent ?? 0, label: "主驾座椅通风") {
+                    cycleSeat(seat: .driver, heating: false)
+                }
+                hotspot(x: 0.711, y: 0.697, w: w, h: h, icon: "wind",
+                        active: (climate?.passengerVent ?? 0) > 0, tint: p.cool,
+                        bars: climate?.passengerVent ?? 0, label: "副驾座椅通风") {
+                    cycleSeat(seat: .passenger, heating: false)
+                }
+                hotspot(x: 0.498, y: 0.901, w: w, h: h, icon: "windshield.rear.and.heat.waves",
+                        active: climate?.rearDefrost == true, tint: p.warm, bars: nil, label: "后窗除雾") {
+                    store.send(.rearDefrost(on: !(climate?.rearDefrost ?? false)))
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(p.hairline, lineWidth: 1))
+            .overlay(alignment: .topLeading) {
+                Text("座舱示意 · 功能以实车配置为准")
+                    .font(.car(10, weight: .semibold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .background(Capsule().fill(Color.black.opacity(0.38)))
                     .padding(10)
             }
-            .accessibilityLabel("座舱示意图")
+        }
+        .aspectRatio(992.0 / 1500.0, contentMode: .fit)
+        .accessibilityElement(children: .contain)
+    }
+
+    private func hotspot(x: CGFloat, y: CGFloat, w: CGFloat, h: CGFloat, icon: String,
+                         active: Bool, tint: Color, bars: Int?, label: String,
+                         action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(active ? tint : (p.isDark ? Color.white : p.text))
+                    .frame(width: 44, height: 44)
+                    .background(Circle().fill(hotspotBackground(active: active, tint: tint)))
+                    .overlay(Circle().stroke(p.isDark ? Color.white.opacity(0.22) : Color.black.opacity(0.06), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.20), radius: 6, y: 3)
+                if let bars {
+                    LevelBars(level: bars, tint: tint)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(p.isDark ? Color.black.opacity(0.42) : Color.white.opacity(0.78)))
+                }
+            }
+        }
+        .buttonStyle(PressableButtonStyle())
+        .position(x: w * x, y: h * y)
+        .accessibilityLabel(active ? "\(label)，已开启" : "\(label)，已关闭")
+    }
+
+    private func hotspotBackground(active: Bool, tint: Color) -> Color {
+        if active { return tint.opacity(p.isDark ? 0.35 : 0.30) }
+        return p.isDark ? Color(hex: 0x10151E, opacity: 0.72) : Color.white.opacity(0.86)
     }
 
     private var temperatureCard: some View {
@@ -212,11 +278,11 @@ struct ClimatePageView: View {
                 stepButton(icon: "minus", enabled: displayTarget > 18) { adjustTarget(-0.5) }
                 VStack(spacing: 2) {
                     Text(String(format: "%.1f°C", displayTarget))
-                        .font(.system(size: 42, weight: .heavy, design: .rounded))
+                        .font(.carNumber(42, weight: .heavy))
                         .foregroundStyle(isOn ? p.text : p.text2)
                         .contentTransition(.numericText())
                     Text("目标温度 · 18–32°C")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.car(11, weight: .medium))
                         .foregroundStyle(p.text3)
                 }
                 .frame(maxWidth: .infinity)
@@ -265,114 +331,11 @@ struct ClimatePageView: View {
                     .foregroundStyle(active ? p.accentInk : p.text)
                     .frame(width: 42, height: 42)
                     .background(Circle().fill(active ? p.accent : p.surface2))
-                Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(p.text)
-                Text(subtitle).font(.system(size: 10, weight: .medium)).foregroundStyle(p.text3)
+                Text(title).font(.car(12, weight: .semibold)).foregroundStyle(p.text)
+                Text(subtitle).font(.car(10, weight: .medium)).foregroundStyle(p.text3)
             }
             .frame(maxWidth: .infinity, minHeight: 102)
             .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(p.surface2))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(PressableButtonStyle())
-    }
-
-    private var defrostCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("除雾").font(.system(size: 14, weight: .bold)).foregroundStyle(p.text)
-            HStack(spacing: 10) {
-                toggleTile(icon: "windshield.front.and.wiper", title: "前风挡除雾",
-                           active: frontDefrostOn, tint: p.warm, verified: true) {
-                    let next = !frontDefrostOn
-                    frontDefrostDemo = next
-                    store.showToast("前风挡除雾\(next ? "已开启" : "已关闭")（演示；云端指令类型待真车确认）")
-                }
-                toggleTile(icon: "windshield.rear.and.heat.waves", title: "后窗除雾",
-                           active: climate?.rearDefrost == true, tint: p.warm, verified: true) {
-                    store.send(.rearDefrost(on: !(climate?.rearDefrost ?? false)))
-                }
-            }
-            Text("前风挡除雾暂为本地演示；方向盘加热不在本期车控范围。")
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(p.text3)
-        }
-        .carCard(padding: 14, radius: 22)
-    }
-
-    private func toggleTile(icon: String, title: String, active: Bool, tint: Color, verified: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 6) {
-                ZStack(alignment: .topTrailing) {
-                    Image(systemName: icon)
-                        .font(.system(size: 19, weight: .semibold))
-                        .foregroundStyle(active ? tint : (verified ? p.text : p.text3))
-                        .frame(width: 44, height: 44)
-                        .background(Circle().fill(active ? tint.opacity(0.18) : p.surface2))
-                    if !verified {
-                        Text("待验证")
-                            .font(.system(size: 8, weight: .bold))
-                            .foregroundStyle(p.amber)
-                            .padding(.horizontal, 4).padding(.vertical, 1)
-                            .background(Capsule().fill(p.amberSoft))
-                            .offset(x: 10, y: -4)
-                    }
-                }
-                Text(title)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(verified ? p.text : p.text2)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-            }
-            .frame(maxWidth: .infinity, minHeight: 82)
-            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(active ? tint.opacity(0.10) : Color.clear))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(PressableButtonStyle())
-    }
-
-    private var seatCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("座椅").font(.system(size: 14, weight: .bold)).foregroundStyle(p.text)
-            HStack(spacing: 10) {
-                seatColumn(title: "主驾", seat: .driver,
-                           heat: climate?.driverHeat ?? 0, vent: climate?.driverVent ?? 0)
-                seatColumn(title: "副驾", seat: .passenger,
-                           heat: climate?.passengerHeat ?? 0, vent: climate?.passengerVent ?? 0)
-            }
-        }
-        .carCard(padding: 14, radius: 22)
-    }
-
-    private func seatColumn(title: String, seat: CarSeat, heat: Int, vent: Int) -> some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: "carseat.left.fill").font(.system(size: 13, weight: .semibold)).foregroundStyle(p.text2)
-                Text(title).font(.system(size: 13, weight: .bold)).foregroundStyle(p.text)
-            }
-            seatRow(title: "加热", level: heat, tint: p.warm, active: heat > 0) {
-                cycleSeat(seat: seat, heating: true)
-            }
-            seatRow(title: "通风", level: vent, tint: p.cool, active: vent > 0) {
-                cycleSeat(seat: seat, heating: false)
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .padding(10)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(p.surface2))
-    }
-
-    private func seatRow(title: String, level: Int, tint: Color, active: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(active ? tint : p.text2)
-                Spacer()
-                LevelBars(level: level, tint: tint)
-                Text(level == 0 ? "关" : "\(level) 档")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(active ? tint : p.text3)
-                    .frame(width: 30, alignment: .trailing)
-            }
-            .padding(.horizontal, 8)
-            .frame(minHeight: 36)
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(active ? tint.opacity(0.12) : p.surface))
             .contentShape(Rectangle())
         }
         .buttonStyle(PressableButtonStyle())

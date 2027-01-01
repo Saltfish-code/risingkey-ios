@@ -1,11 +1,13 @@
 # RK-CAR-005 · 前端字体、图片素材与接口配合
 
-状态：资源已加入（2027-01-01）；剩余见末尾
+状态：已完成前端可做部分（2027-01-01）；剩余仅依赖真车/接口确认
 
-> 2027-01-01 集成处理：
-> - 字体已加入 `ios-spike/Fonts/`（NotoSansSC-400/500/600/700、Manrope-500/600/700/800，woff2 子集转 ttf），`project.yml` 与 `Info.plist` 已注册 `UIAppFonts`；`CarTheme.swift` 提供 `Font.car(_:weight:)` 与 `Font.carNumber(_:weight:)`。CarUI 内 `.system(size:weight:)` 到 `.car` 的逐处替换留给前端下一轮（避免误替换 SF Symbols）。
-> - 图片已加入 `Art.xcassets`：`R7White` / `R7Black`（首页车图按主题切换）、`R7TopDark` / `R7TopLight`（车辆页俯视车图）、`ACCabinLight` / `ACCabinDark`（智慧空调页座舱横幅）。细化热区与布局仍可由前端继续调整。
-> - 其余（前风挡除雾命令类型、官方执行记录、告警入口、真实账号）仍需真车数据或后续接口接线。
+> 2027-01-01 集成处理（main）：
+> - 字体：`ios-spike/Fonts/` 已加入子集 ttf（NotoSansSC-400/500/600/700、Manrope-500/600/700/800），`project.yml` 与 `Info.plist` 注册 `UIAppFonts`；`CarTheme.swift` 提供 `Font.car(_:weight:)` / `Font.carNumber(_:weight:)`；CarUI 里所有文字（含 Text/Button/TextField）已换成 `.car` / `.carNumber`（数字用 Manrope；SF Symbols、ButtonStyle 容器、等宽调试文本保留系统字体）。
+> - 图片：`Art.xcassets` 已加入 `R7White` / `R7Black`（首页车图按主题切换）、`R7TopDark` / `R7TopLight`（车辆页俯视车图）、`ACCabinLight` / `ACCabinDark`（智慧空调页座舱图）。
+> - 座舱热区：`SmartClimateView` 改成原厂座舱图 + 按原型坐标摆放的 6 个热区（前/后除雾、主副驾加热/通风，座椅带三格档位条），移除原除雾/座椅卡片；前风挡除雾仍为本地演示开关并提示待真车确认，后窗除雾与座椅走现有命令。
+> - 首页告警：`ControlHomeView` 增加低电（≤15% 且未充电）、胎压（<2.0 / >2.9 bar）、12V（<12.0 V）提醒图标与「车辆需要关注」居中弹窗（查看车辆 / 知道了），离线唤醒条保留。
+> - 仍待真车或接口确认：前风挡除雾命令类型、官方执行记录接口、真实账号登录（RK-CAR-001）。
 位置：`ios-spike/CarUI/`、`ios-spike/Car/CarCommand.swift`、`ios-spike/Car/CloudCommandTable.swift`
 提出：`feat/frontend` 前端优化
 

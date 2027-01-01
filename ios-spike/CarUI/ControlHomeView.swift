@@ -49,9 +49,48 @@ struct ControlHomeView: View {
     @State private var seekTask: Task<Void, Never>?
     @State private var syncing = false
     @State private var selectedTrip: TripsPayload.Trip?
+    @State private var showAlertDialog = false
 
     private var snapshot: CarSnapshot { store.snapshot }
     private var locked: Bool? { snapshot.security?.locked }
+
+    private struct HomeAlert: Identifiable {
+        let id: String
+        let title: String
+        let detail: String
+    }
+
+    /// 首页车况提醒：低电（≤15% 且未充电）、胎压异常（<2.0 或 >2.9 bar）、12V 电压偏低（<12.0 V）。
+    /// 只读快照阈值，字段语义见 docs/research/04；不替代车机仪表。
+    private var alerts: [HomeAlert] {
+        var list: [HomeAlert] = []
+        if let soc = snapshot.battery?.soc, soc <= 15, !snapshot.charging {
+            let range = snapshot.battery?.rangeKm.map { String(format: " · 续航 %.0f km", $0) } ?? ""
+            list.append(HomeAlert(id: "battery", title: String(format: "电量偏低 · %.0f%%", soc),
+                                  detail: "剩余电量不多\(range)，请尽快充电。"))
+        }
+        if let tires = snapshot.tires {
+            for corner in CarCorner.allCases {
+                guard let bar = tires[corner]?.bar else { continue }
+                if bar < 2.0 {
+                    list.append(HomeAlert(id: "tire-\(corner.rawValue)-low",
+                                          title: "\(corner.label)胎压偏低 · \(String(format: "%.1f", bar)) bar",
+                                          detail: "正常参考 2.3–2.6 bar，请检查轮胎并及时补气。"))
+                } else if bar > 2.9 {
+                    list.append(HomeAlert(id: "tire-\(corner.rawValue)-high",
+                                          title: "\(corner.label)胎压偏高 · \(String(format: "%.1f", bar)) bar",
+                                          detail: "请检查胎压，必要时放气到标准范围。"))
+                }
+            }
+        }
+        if let voltage = snapshot.telemetry?.voltage12v, voltage < 12.0 {
+            list.append(HomeAlert(id: "12v", title: String(format: "12V 蓄电池电压偏低 · %.1f V", voltage),
+                                  detail: "电压低于 12.0 V，长时间停放可能影响启动。"))
+        }
+        return list
+    }
+
+    private var alertIDs: [String] { alerts.map { $0.id } }
 
     private var locationLine: String {
         guard let loc = snapshot.location else { return "位置未知" }
@@ -80,6 +119,12 @@ struct ControlHomeView: View {
             if showTrunkConfirm {
                 trunkConfirmOverlay
             }
+            if showAlertDialog, !alerts.isEmpty {
+                alertDialogOverlay
+            }
+        }
+        .onChange(of: alertIDs) { _, ids in
+            if !ids.isEmpty { showAlertDialog = true }
         }
         .sheet(item: $selectedTrip) { trip in
             TripDetailSheet(trip: trip)
@@ -94,12 +139,12 @@ struct ControlHomeView: View {
     private var offlineStrip: some View {
         HStack(spacing: 8) {
             Image(systemName: "wifi.slash").font(.system(size: 12, weight: .semibold))
-            Text("车辆离线，显示最近缓存").font(.system(size: 12, weight: .semibold))
+            Text("车辆离线，显示最近缓存").font(.car(12, weight: .semibold))
             Spacer(minLength: 4)
             Button {
                 Task { await store.wakeUp() }
             } label: {
-                Text("唤醒").font(.system(size: 12, weight: .bold)).foregroundStyle(p.accent)
+                Text("唤醒").font(.car(12, weight: .bold)).foregroundStyle(p.accent)
             }
             .buttonStyle(.plain)
         }
@@ -116,7 +161,7 @@ struct ControlHomeView: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
                     Text(snapshot.vehicle.model ?? "飞凡 R7")
-                        .font(.system(size: 23, weight: .heavy))
+                        .font(.car(23, weight: .heavy))
                         .foregroundStyle(p.text)
                     CarOnlineDot(online: snapshot.vehicle.online)
                     Button {
@@ -135,6 +180,19 @@ struct ControlHomeView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(syncing ? "正在同步" : store.lastSyncText)
+                    if !alerts.isEmpty {
+                        Button {
+                            showAlertDialog = true
+                        } label: {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(p.amber)
+                                .frame(width: 34, height: 30)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("车辆需要关注：\(alerts.count) 项提醒")
+                    }
                 }
                 Button {
                     openSheet(.parking)
@@ -143,7 +201,7 @@ struct ControlHomeView: View {
                         Image(systemName: "mappin.and.ellipse")
                             .font(.system(size: 12, weight: .semibold))
                         Text(locationLine)
-                            .font(.system(size: 13, weight: .medium))
+                            .font(.car(13, weight: .medium))
                             .lineLimit(1)
                     }
                     .foregroundStyle(p.text2)
@@ -173,11 +231,11 @@ struct ControlHomeView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(rangeText)
-                    .font(.system(size: 62, weight: .heavy, design: .rounded))
+                    .font(.carNumber(62, weight: .heavy))
                     .foregroundStyle(snapshot.lowBattery && !snapshot.charging ? p.red : p.text)
                     .contentTransition(.numericText())
                 Text("km")
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.car(16, weight: .semibold))
                     .foregroundStyle(p.text2)
             }
             HStack(spacing: 10) {
@@ -187,12 +245,12 @@ struct ControlHomeView: View {
                     if snapshot.charging {
                         Image(systemName: "bolt.fill").font(.system(size: 11, weight: .bold))
                     }
-                    Text(socText).font(.system(size: 13, weight: .bold))
+                    Text(socText).font(.car(13, weight: .bold))
                 }
                 .foregroundStyle(snapshot.charging ? p.mint : p.text2)
                 if snapshot.charging {
                     Text(chargingInlineText)
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.car(12, weight: .semibold))
                         .foregroundStyle(p.mint)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
@@ -206,7 +264,7 @@ struct ControlHomeView: View {
                     HStack(spacing: 5) {
                         Image(systemName: "arrow.triangle.swap").font(.system(size: 11, weight: .semibold))
                         Text("上次行程 · \(trip.dateLabel) \(tripStartText(trip)) · \(formatKm(trip.distanceKm)) km")
-                            .font(.system(size: 12, weight: .medium))
+                            .font(.car(12, weight: .medium))
                             .lineLimit(1)
                     }
                     .foregroundStyle(p.text2)
@@ -308,11 +366,11 @@ struct ControlHomeView: View {
                             .foregroundStyle(logTint(op.status))
                     }
                     Text(op.label)
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.car(12, weight: .semibold))
                         .foregroundStyle(p.text2)
                         .lineLimit(1)
                     Text(timeText(op.completedAt ?? op.acceptedAt))
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.car(10, weight: .bold))
                         .foregroundStyle(p.text3)
                 }
                 .padding(.horizontal, 10)
@@ -333,7 +391,7 @@ struct ControlHomeView: View {
                             .foregroundStyle(p.accent)
                     }
                     Text(line)
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.car(12, weight: .semibold))
                         .foregroundStyle(p.text2)
                         .lineLimit(1)
                 }
@@ -418,12 +476,12 @@ struct ControlHomeView: View {
                 .foregroundStyle(active ? p.accent : p.text)
                 .frame(height: 28)
             Text(title)
-                .font(.system(size: 13, weight: .semibold))
+                .font(.car(13, weight: .semibold))
                 .foregroundStyle(p.text)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
             Text(subtitle)
-                .font(.system(size: 10, weight: .medium))
+                .font(.car(10, weight: .medium))
                 .foregroundStyle(p.text3)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
@@ -508,14 +566,14 @@ struct ControlHomeView: View {
     private var climateCard: some View {
         VStack(spacing: 14) {
             HStack {
-                Text("智慧空调").font(.system(size: 15, weight: .bold)).foregroundStyle(p.text)
+                Text("智慧空调").font(.car(15, weight: .bold)).foregroundStyle(p.text)
                 Spacer()
                 Button {
                     openSmartPage(.travel, nil)
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "calendar").font(.system(size: 11, weight: .semibold))
-                        Text(schedulePillText).font(.system(size: 12, weight: .semibold))
+                        Text(schedulePillText).font(.car(12, weight: .semibold))
                     }
                     .foregroundStyle(p.text2)
                     .padding(.horizontal, 10)
@@ -567,12 +625,12 @@ struct ControlHomeView: View {
                 .frame(width: 38, height: 38)
                 .background(Circle().fill(highlighted ? p.accentSoft : p.surface2))
             Text(title)
-                .font(.system(size: 12, weight: .bold))
+                .font(.car(12, weight: .bold))
                 .foregroundStyle(p.text)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
             Text(subtitle)
-                .font(.system(size: 10, weight: .medium))
+                .font(.car(10, weight: .medium))
                 .foregroundStyle(p.text3)
         }
         .frame(maxWidth: .infinity)
@@ -596,17 +654,61 @@ struct ControlHomeView: View {
                     .frame(width: 38, height: 38)
                     .background(Circle().fill(active ? (isSummer ? p.coolSoft : p.warmSoft) : p.surface2))
                 Text(isSummer ? "夏日出行" : "冬日出行")
-                    .font(.system(size: 12, weight: .bold))
+                    .font(.car(12, weight: .bold))
                     .foregroundStyle(p.text)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
                 Text(subtitle)
-                    .font(.system(size: 10, weight: .medium))
+                    .font(.car(10, weight: .medium))
                     .foregroundStyle(active ? tint : p.text3)
             }
             .frame(maxWidth: .infinity)
         }
         .buttonStyle(.plain)
+    }
+
+    // MARK: - 车况提醒
+
+    private var alertDialogOverlay: some View {
+        ZStack {
+            Color.black.opacity(0.55).ignoresSafeArea()
+                .onTapGesture { showAlertDialog = false }
+            VStack(spacing: 14) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 26, weight: .semibold))
+                    .foregroundStyle(p.amber)
+                Text("车辆需要关注").font(.car(18, weight: .bold)).foregroundStyle(p.text)
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(alerts) { alert in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(alert.title).font(.car(13, weight: .semibold)).foregroundStyle(p.text)
+                            Text(alert.detail)
+                                .font(.car(12))
+                                .foregroundStyle(p.text2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12)
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(p.surface2))
+                HStack(spacing: 10) {
+                    Button("知道了") { showAlertDialog = false }
+                        .buttonStyle(CarSecondaryButtonStyle())
+                    Button("查看车辆") {
+                        showAlertDialog = false
+                        openVehicle()
+                    }
+                    .buttonStyle(CarPrimaryButtonStyle())
+                }
+            }
+            .padding(22)
+            .frame(maxWidth: 320)
+            .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(p.sheet))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(p.line2, lineWidth: 1))
+            .padding(.horizontal, 36)
+        }
+        .transition(.opacity)
     }
 
     // MARK: - 后备箱确认
@@ -619,9 +721,9 @@ struct ControlHomeView: View {
                 Image(systemName: "car.rear")
                     .font(.system(size: 28, weight: .semibold))
                     .foregroundStyle(p.accent)
-                Text("打开后备箱？").font(.system(size: 18, weight: .bold)).foregroundStyle(p.text)
+                Text("打开后备箱？").font(.car(18, weight: .bold)).foregroundStyle(p.text)
                 Text("远程只支持开启。请确认车后无人和障碍物，再按住按钮打开。")
-                    .font(.system(size: 13))
+                    .font(.car(13))
                     .foregroundStyle(p.text2)
                     .multilineTextAlignment(.center)
                 HoldOrTapButton(holdDuration: 0.8, onTap: {
@@ -631,13 +733,13 @@ struct ControlHomeView: View {
                     store.send(.trunkOpen)
                 }) {
                     Text("按住打开")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.car(15, weight: .semibold))
                         .foregroundStyle(p.accentInk)
                         .frame(maxWidth: .infinity, minHeight: 48)
                         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(p.accent))
                 }
                 Button("取消") { showTrunkConfirm = false }
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.car(14, weight: .semibold))
                     .foregroundStyle(p.text2)
                     .frame(minHeight: 40)
             }

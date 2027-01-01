@@ -36,7 +36,7 @@ struct WindowsSheet: View {
                 .buttonStyle(CarPrimaryButtonStyle())
 
                 Text("车窗动作会移动玻璃，请确认车内和车旁无人、无夹挡物。")
-                    .font(.system(size: 11)).foregroundStyle(p.text3)
+                    .font(.car(11)).foregroundStyle(p.text3)
             }
             .padding(18)
         }
@@ -53,8 +53,8 @@ struct WindowsSheet: View {
         }
         return VStack(spacing: 4) {
             Text(window.label.replacingOccurrences(of: "窗", with: ""))
-                .font(.system(size: 11, weight: .semibold)).foregroundStyle(p.text3)
-            Text(text).font(.system(size: 13, weight: .bold)).foregroundStyle(value == 0 ? p.text2 : p.accent)
+                .font(.car(11, weight: .semibold)).foregroundStyle(p.text3)
+            Text(text).font(.car(13, weight: .bold)).foregroundStyle(value == 0 ? p.text2 : p.accent)
         }
         .frame(maxWidth: .infinity, minHeight: 56)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(p.surface2))
@@ -72,8 +72,8 @@ struct WindowsSheet: View {
                     .frame(width: 36, height: 36)
                     .background(Circle().fill(selected ? p.accentSoft : p.surface2))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(action.label).font(.system(size: 14, weight: .semibold)).foregroundStyle(p.text)
-                    Text(detail).font(.system(size: 11)).foregroundStyle(p.text3)
+                    Text(action.label).font(.car(14, weight: .semibold)).foregroundStyle(p.text)
+                    Text(detail).font(.car(11)).foregroundStyle(p.text3)
                 }
                 Spacer()
                 Image(systemName: selected ? "checkmark.circle.fill" : "circle")
@@ -122,7 +122,7 @@ struct TiresDoorsSheet: View {
                 .carCard(padding: 4, radius: 20)
 
                 Text("胎压低于 2.0 bar 或高于 2.9 bar 会标黄；数值异常时请以车机仪表为准。")
-                    .font(.system(size: 11)).foregroundStyle(p.text3)
+                    .font(.car(11)).foregroundStyle(p.text3)
             }
             .padding(18)
         }
@@ -134,21 +134,21 @@ struct TiresDoorsSheet: View {
         let low = bar.map { $0 < 2.0 } ?? false
         let high = bar.map { $0 > 2.9 } ?? false
         return HStack(spacing: 10) {
-            Text(corner.label).font(.system(size: 13, weight: .semibold)).foregroundStyle(p.text2).frame(width: 40, alignment: .leading)
+            Text(corner.label).font(.car(13, weight: .semibold)).foregroundStyle(p.text2).frame(width: 40, alignment: .leading)
             Text(bar.map { String(format: "%.2f", $0) } ?? "--")
-                .font(.system(size: 17, weight: .bold, design: .rounded))
+                .font(.carNumber(17, weight: .bold))
                 .foregroundStyle(low || high ? p.amber : p.text)
-            Text("bar").font(.system(size: 11, weight: .medium)).foregroundStyle(p.text3)
+            Text("bar").font(.car(11, weight: .medium)).foregroundStyle(p.text3)
             Spacer()
             Text(reading?.tempC.map { String(format: "%.0f°C", $0) } ?? "--")
-                .font(.system(size: 12, weight: .medium)).foregroundStyle(p.text2)
+                .font(.car(12, weight: .medium)).foregroundStyle(p.text2)
             if low || high {
                 Text(low ? "偏低" : "偏高")
-                    .font(.system(size: 11, weight: .bold)).foregroundStyle(p.amber)
+                    .font(.car(11, weight: .bold)).foregroundStyle(p.amber)
                     .padding(.horizontal, 8).padding(.vertical, 3)
                     .background(Capsule().fill(p.amberSoft))
             } else {
-                Text("正常").font(.system(size: 11, weight: .semibold)).foregroundStyle(p.mint)
+                Text("正常").font(.car(11, weight: .semibold)).foregroundStyle(p.mint)
             }
         }
         .padding(.horizontal, 10)
@@ -183,9 +183,9 @@ struct TiresDoorsSheet: View {
     private func statusRow(icon: String, title: String, value: String, warn: Bool) -> some View {
         HStack(spacing: 10) {
             Image(systemName: icon).font(.system(size: 14, weight: .semibold)).foregroundStyle(p.text2).frame(width: 22)
-            Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(p.text)
+            Text(title).font(.car(13, weight: .semibold)).foregroundStyle(p.text)
             Spacer()
-            Text(value).font(.system(size: 13, weight: .semibold)).foregroundStyle(warn ? p.amber : p.text2)
+            Text(value).font(.car(13, weight: .semibold)).foregroundStyle(warn ? p.amber : p.text2)
         }
         .padding(.horizontal, 12)
         .frame(minHeight: 44)
@@ -223,9 +223,9 @@ struct ParkingSheet: View {
                             .font(.system(size: 34, weight: .semibold))
                             .foregroundStyle(p.accent)
                         Text(location?.title ?? "位置未知")
-                            .font(.system(size: 16, weight: .bold)).foregroundStyle(p.text)
+                            .font(.car(16, weight: .bold)).foregroundStyle(p.text)
                         Text([location?.subtitle, location?.parkedLabel].compactMap { $0 }.joined(separator: " · "))
-                            .font(.system(size: 12, weight: .medium)).foregroundStyle(p.text2)
+                            .font(.car(12, weight: .medium)).foregroundStyle(p.text2)
                     }
                 }
                 .frame(height: 180)
@@ -254,7 +254,7 @@ struct ParkingSheet: View {
                 .buttonStyle(CarPrimaryButtonStyle())
 
                 Text("地图与地名逆解析尚未接入；有坐标时如实显示，没有就显示未知。")
-                    .font(.system(size: 11)).foregroundStyle(p.text3)
+                    .font(.car(11)).foregroundStyle(p.text3)
             }
             .padding(18)
         }
@@ -274,9 +274,9 @@ struct ParkingSheet: View {
 
     private func infoRow(_ title: String, _ value: String) -> some View {
         HStack {
-            Text(title).font(.system(size: 13, weight: .medium)).foregroundStyle(p.text2)
+            Text(title).font(.car(13, weight: .medium)).foregroundStyle(p.text2)
             Spacer()
-            Text(value).font(.system(size: 13, weight: .semibold)).foregroundStyle(p.text).lineLimit(1)
+            Text(value).font(.car(13, weight: .semibold)).foregroundStyle(p.text).lineLimit(1)
         }
         .padding(.horizontal, 12)
         .frame(minHeight: 42)
@@ -300,7 +300,7 @@ struct DigitalKeySheet: View {
                 healthCard
                 infoCard
                 Text("无感解锁、RKE 与感应距离由现有无感引擎负责；此页目前通过 VehicleKeyBridge 适配器读取状态。未接入真实引擎时显示的是预览替身数据。")
-                    .font(.system(size: 11))
+                    .font(.car(11))
                     .foregroundStyle(p.text3)
             }
             .padding(18)
@@ -314,8 +314,8 @@ struct DigitalKeySheet: View {
                 .frame(width: 48, height: 48)
                 .background(Circle().fill(key.canSendRKE ? p.accentSoft : p.surface2))
             VStack(alignment: .leading, spacing: 3) {
-                Text(bleTitle).font(.system(size: 15, weight: .bold)).foregroundStyle(p.text)
-                Text(healthText).font(.system(size: 12, weight: .medium)).foregroundStyle(key.healthIsWarning ? p.amber : p.text2)
+                Text(bleTitle).font(.car(15, weight: .bold)).foregroundStyle(p.text)
+                Text(healthText).font(.car(12, weight: .medium)).foregroundStyle(key.healthIsWarning ? p.amber : p.text2)
             }
             Spacer()
             CarPill(text: pillText, color: pillColor, background: pillBackground)
@@ -345,9 +345,9 @@ struct DigitalKeySheet: View {
         VStack(spacing: 0) {
             Toggle(isOn: passiveBinding) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("无感解锁").font(.system(size: 14, weight: .semibold)).foregroundStyle(p.text)
+                    Text("无感解锁").font(.car(14, weight: .semibold)).foregroundStyle(p.text)
                     Text("靠近车辆自动解锁，离开后由车端决定落锁")
-                        .font(.system(size: 11)).foregroundStyle(p.text3)
+                        .font(.car(11)).foregroundStyle(p.text3)
                 }
             }
             .tint(p.mint)
@@ -362,14 +362,14 @@ struct DigitalKeySheet: View {
 
     private var sensitivitySection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("感应距离").font(.system(size: 14, weight: .semibold)).foregroundStyle(p.text)
+            Text("感应距离").font(.car(14, weight: .semibold)).foregroundStyle(p.text)
             HStack(spacing: 6) {
                 ForEach(KeySensitivity.allCases, id: \.self) { level in
                     sensitivityButton(level)
                 }
             }
             Text("5 档对应原厂标定资料；默认第 3 档「默认」。")
-                .font(.system(size: 11)).foregroundStyle(p.text3)
+                .font(.car(11)).foregroundStyle(p.text3)
         }
         .padding(12)
     }
@@ -380,7 +380,7 @@ struct DigitalKeySheet: View {
             Task { @MainActor in try? await store.keyBridge.setSensitivity(level) }
         } label: {
             Text(level.label)
-                .font(.system(size: 12, weight: .semibold))
+                .font(.car(12, weight: .semibold))
                 .foregroundStyle(selected ? p.accentInk : p.text2)
                 .frame(maxWidth: .infinity, minHeight: 36)
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -443,9 +443,9 @@ struct DigitalKeySheet: View {
 
     private func keyRow(_ title: String, _ value: String) -> some View {
         HStack {
-            Text(title).font(.system(size: 13, weight: .medium)).foregroundStyle(p.text2)
+            Text(title).font(.car(13, weight: .medium)).foregroundStyle(p.text2)
             Spacer()
-            Text(value).font(.system(size: 13, weight: .semibold)).foregroundStyle(p.text)
+            Text(value).font(.car(13, weight: .semibold)).foregroundStyle(p.text)
         }
         .padding(.horizontal, 12)
         .frame(minHeight: 42)
@@ -466,7 +466,7 @@ struct OperationLogSheet: View {
                 if store.operationLog.isEmpty {
                     VStack(spacing: 8) {
                         Image(systemName: "clock.arrow.circlepath").font(.system(size: 24)).foregroundStyle(p.text3)
-                        Text("还没有操作记录").font(.system(size: 13, weight: .semibold)).foregroundStyle(p.text2)
+                        Text("还没有操作记录").font(.car(13, weight: .semibold)).foregroundStyle(p.text2)
                     }
                     .frame(maxWidth: .infinity, minHeight: 140)
                 } else {
@@ -489,13 +489,13 @@ struct OperationLogSheet: View {
                 .foregroundStyle(color(item.status))
                 .frame(width: 22)
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.label).font(.system(size: 13, weight: .semibold)).foregroundStyle(p.text)
+                Text(item.label).font(.car(13, weight: .semibold)).foregroundStyle(p.text)
                 Text("\(item.channel == .ble ? "蓝牙" : "云端") · \(statusText(item.status))")
-                    .font(.system(size: 11, weight: .medium)).foregroundStyle(p.text3)
+                    .font(.car(11, weight: .medium)).foregroundStyle(p.text3)
             }
             Spacer()
             Text(timeText(item.completedAt ?? item.acceptedAt))
-                .font(.system(size: 11, weight: .medium)).foregroundStyle(p.text3)
+                .font(.car(11, weight: .medium)).foregroundStyle(p.text3)
         }
         .padding(.horizontal, 10)
         .frame(minHeight: 52)
@@ -547,22 +547,22 @@ struct ExecLogSheet: View {
                 CarSheetHeader(title: "执行记录", subtitle: "预约执行与手动执行") { dismiss() }
                 VStack(spacing: 8) {
                     Image(systemName: "list.bullet.rectangle").font(.system(size: 26)).foregroundStyle(p.text3)
-                    Text("官方执行记录接口待接入").font(.system(size: 14, weight: .semibold)).foregroundStyle(p.text)
+                    Text("官方执行记录接口待接入").font(.car(14, weight: .semibold)).foregroundStyle(p.text)
                     Text("已定位到 execute/history/v2 等候选路径，参数尚未核对；确认前不显示编造记录。本机手动执行场景后会出现在操作记录里。")
-                        .font(.system(size: 12)).foregroundStyle(p.text2).multilineTextAlignment(.center)
+                        .font(.car(12)).foregroundStyle(p.text2).multilineTextAlignment(.center)
                 }
                 .frame(maxWidth: .infinity, minHeight: 160)
                 .carCard(padding: 18, radius: 22)
 
                 if !store.operationLog.isEmpty {
-                    Text("本机最近操作").font(.system(size: 13, weight: .bold)).foregroundStyle(p.text)
+                    Text("本机最近操作").font(.car(13, weight: .bold)).foregroundStyle(p.text)
                     VStack(spacing: 0) {
                         ForEach(store.operationLog.prefix(6)) { item in
                             HStack {
-                                Text(item.label).font(.system(size: 13, weight: .semibold)).foregroundStyle(p.text)
+                                Text(item.label).font(.car(13, weight: .semibold)).foregroundStyle(p.text)
                                 Spacer()
                                 Text(item.status == .confirmed ? "已确认" : "未确认")
-                                    .font(.system(size: 11, weight: .semibold))
+                                    .font(.car(11, weight: .semibold))
                                     .foregroundStyle(item.status == .confirmed ? p.mint : p.amber)
                             }
                             .padding(.horizontal, 12)
