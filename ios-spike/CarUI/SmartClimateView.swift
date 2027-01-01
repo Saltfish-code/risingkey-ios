@@ -240,7 +240,7 @@ struct ClimatePageView: View {
                     store.send(.rearDefrost(on: !(climate?.rearDefrost ?? false)))
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .clipped()
             .overlay(alignment: .topLeading) {
                 Text("座舱示意 · 功能以实车配置为准")
                     .font(.car(10, weight: .semibold))
@@ -259,16 +259,16 @@ struct ClimatePageView: View {
     private var cabinEdgeFade: some View {
         ZStack {
             LinearGradient(colors: [p.bg, p.bg.opacity(0)], startPoint: .top, endPoint: .bottom)
-                .frame(height: 96)
+                .frame(height: 120)
                 .frame(maxHeight: .infinity, alignment: .top)
             LinearGradient(colors: [p.bg.opacity(0), p.bg], startPoint: .top, endPoint: .bottom)
-                .frame(height: 112)
+                .frame(height: 150)
                 .frame(maxHeight: .infinity, alignment: .bottom)
-            LinearGradient(colors: [p.bg.opacity(0.85), p.bg.opacity(0)], startPoint: .leading, endPoint: .trailing)
-                .frame(width: 30)
+            LinearGradient(colors: [p.bg.opacity(0.95), p.bg.opacity(0)], startPoint: .leading, endPoint: .trailing)
+                .frame(width: 44)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            LinearGradient(colors: [p.bg.opacity(0), p.bg.opacity(0.85)], startPoint: .leading, endPoint: .trailing)
-                .frame(width: 30)
+            LinearGradient(colors: [p.bg.opacity(0), p.bg.opacity(0.95)], startPoint: .leading, endPoint: .trailing)
+                .frame(width: 44)
                 .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .allowsHitTesting(false)

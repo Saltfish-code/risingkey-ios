@@ -85,7 +85,7 @@ final class AccountStore: ObservableObject {
     @Published var avatarPhoto: Data?
 
     let demoHint = "演示环境：验证码可输入任意 6 位数字"
-    private let service: AccountServicing
+    let service: AccountServicing
     private let defaults: UserDefaults
     private var countdownTask: Task<Void, Never>?
 
@@ -106,6 +106,8 @@ final class AccountStore: ObservableObject {
     }
 
     var isLoggedIn: Bool { profile != nil }
+
+    var isRealService: Bool { service is PresenceAccountService }
 
     var maskedPhone: String { profile?.maskedPhone ?? "" }
 

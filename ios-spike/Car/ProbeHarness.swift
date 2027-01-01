@@ -35,6 +35,8 @@ struct ProbeRecord: Codable, Equatable, Identifiable {
     var stateAfter: String?
     var verdict: ProbeVerdict
     var note: String
+    var submitResponse: String? = nil
+    var pollSnapshots: [String]? = nil
 
     var applicationText: String { application.encodedString() ?? "" }
 }

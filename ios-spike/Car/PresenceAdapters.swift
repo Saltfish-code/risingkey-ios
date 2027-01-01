@@ -131,12 +131,12 @@ enum CarAccountError: LocalizedError {
     case useLegacyLogin
 
     var errorDescription: String? {
-        "当前会话会自动复用旧界面的短信登录。如需登录或换号，请使用旧界面「我的 → 短信登录 · 获取验证码」，完成后回到这里会自动刷新。"
+        "当前真实账号请在新版登录页完成短信登录。"
     }
 }
 
-/// 新界面的真实账号适配：复用旧界面写入 Keychain 的会话（SessionVault）与 PresenceModel 的登录态。
-/// 短信申请/易盾仍由旧界面处理，这里不重写登录链；已登录的会话无需再次登录。
+/// 新版界面的真实账号适配：读取旧版 PresenceModel/SessionVault 已恢复的登录态。
+/// 发码/登录由新版 UI 直接驱动 PresenceModel（含易盾），这里保留接口兼容。
 @MainActor
 final class PresenceAccountService: AccountServicing {
     private let model: PresenceModel
@@ -149,7 +149,14 @@ final class PresenceAccountService: AccountServicing {
         guard model.stage == .ready,
               let saved = SessionVault.load(),
               let tsp = saved["tspToken"], !tsp.isEmpty else { return nil }
-        return AccountProfile(name: "R7 车主", maskedPhone: "短信会话已恢复",
+        let phone = model.phone.trimmingCharacters(in: .whitespacesAndNewlines)
+        let masked: String
+        if phone.count == 11, phone.allSatisfy({ $0.isNumber }) {
+            masked = String(phone.prefix(3)) + "****" + String(phone.suffix(4))
+        } else {
+            masked = "已登录"
+        }
+        return AccountProfile(name: "R7 车主", maskedPhone: masked,
                               devices: [AccountDevice(id: "this-device", name: "本机 iPhone", current: true, lastActiveText: "会话已恢复")])
     }
 

@@ -30,7 +30,7 @@ enum CarSheet: String, Identifiable, Hashable {
 }
 
 /// 新版原生界面根视图（原型 v6/v7 结构：底部固定「车控 / 车辆」两个入口，账号与设置从右上角头像进入）。
-/// 目前通过 `CarRootView.preview()` 或从旧界面入口以全屏方式打开，不替换 `KeyPresenceApp` 的正式根。
+/// 新版车控主界面：由 CarAppRoot 作为正式根接管；预览仍可通过 CarPreviewHost / CarRealHost 打开。
 @MainActor
 struct CarRootView: View {
     @EnvironmentObject private var store: CarStore
@@ -153,7 +153,7 @@ struct CarSheetContent: View {
         case .probe:
             ProbeSheet(snapshotProvider: { CarSnapshotMapper.summaryLine(store.snapshot) })
         case .account:
-            AccountPageView()
+            AccountPageView(presence: store.service.isMock ? nil : PresenceModel.shared)
         case .charging:
             ChargingSheet()
         }

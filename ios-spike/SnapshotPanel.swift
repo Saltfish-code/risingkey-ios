@@ -8,6 +8,7 @@ struct GarageRoot: View {
     @StateObject private var session = R7Session()
     @StateObject private var model = PresenceModel.shared
     @Environment(\.scenePhase) private var phase
+    var onClose: (() -> Void)? = nil
     fileprivate enum Tab: Hashable { case controls, info, account }
     @State private var field = false
     @AppStorage("firstUse.completed") private var guided = false
@@ -251,6 +252,24 @@ struct GarageRoot: View {
             }.padding(.vertical, Design.small)
                 .fixedSize(horizontal: false, vertical: true)
                 .background(Design.background)
+        }
+        .overlay(alignment: .topTrailing) {
+            if let onClose {
+                Button {
+                    onClose()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(Design.secondaryText)
+                        .frame(width: 34, height: 34)
+                        .background(Circle().fill(Design.panel))
+                        .overlay(Circle().stroke(R7Theme.rim, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("关闭")
+                .padding(.top, 8)
+                .padding(.trailing, 16)
+            }
         }
         .safeAreaInset(edge: .top) {
             if phase == .active, let id = session.watch?.reminder {

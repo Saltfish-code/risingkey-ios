@@ -46,7 +46,7 @@ enum LoginForm {
     }
 }
 
-enum LoginStage {
+enum LoginStage: Equatable {
     case idle, codeSent, awaitingExchange, ready
 
     static func validPhone(_ value: String) -> Bool {

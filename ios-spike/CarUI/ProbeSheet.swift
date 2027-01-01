@@ -8,6 +8,8 @@ struct ProbeSheet: View {
 
     /// 发送前后用于对照的车况摘要；不传时显示「未提供车况」。
     var snapshotProvider: (() -> String)? = nil
+    /// 探测页可注入“重新读取整车信息并返回车况摘要”的闭包，用于发送后/确认有效时刷新 stateAfter。
+    var refreshSnapshot: (() async -> String?)? = nil
 
     @State private var planId: String = ProbeCatalog.plans.first?.id ?? ""
     @State private var candidateIndex = 0
@@ -147,8 +149,13 @@ struct ProbeSheet: View {
                 let before = snapshotSummary()
                 sending = true
                 Task {
-                    _ = await runner.send(plan: plan, candidateIndex: candidateIndex,
-                                          safetyConfirmed: safetyConfirmed, snapshotBefore: before)
+                    let sent = await runner.send(plan: plan, candidateIndex: candidateIndex,
+                                                 safetyConfirmed: safetyConfirmed, snapshotBefore: before)
+                    if let refreshSnapshot, let sent {
+                        if let after = await refreshSnapshot() {
+                            runner.setStateAfter(after, for: sent.id)
+                        }
+                    }
                     sending = false
                 }
             } label: {
@@ -217,6 +224,21 @@ struct ProbeSheet: View {
             if let after = record.stateAfter {
                 Text("发送后：\(after)").font(.car(11)).foregroundStyle(p.text3)
             }
+            if let submit = record.submitResponse, !submit.isEmpty {
+                DisclosureGroup("受理响应 JSON（点击展开）") {
+                    Text(submit).font(.system(size: 10, design: .monospaced)).foregroundStyle(p.text3)
+                        .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+                }
+                .font(.car(11, weight: .semibold)).foregroundStyle(p.text3)
+            }
+            if let polls = record.pollSnapshots, !polls.isEmpty {
+                DisclosureGroup("轮询回执快照（\(polls.count) 条）") {
+                    Text(polls.joined(separator: "\n---\n"))
+                        .font(.system(size: 10, design: .monospaced)).foregroundStyle(p.text3)
+                        .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+                }
+                .font(.car(11, weight: .semibold)).foregroundStyle(p.text3)
+            }
             HStack(spacing: 6) {
                 verdictButton("确认有效", .confirmed, record, tint: p.mint)
                 verdictButton("无变化", .noEffect, record, tint: p.text2)
@@ -235,7 +257,17 @@ struct ProbeSheet: View {
     private func verdictButton(_ title: String, _ verdict: ProbeVerdict, _ record: ProbeRecord, tint: Color) -> some View {
         let selected = record.verdict == verdict
         return Button {
-            runner.setVerdict(verdict, for: record.id, stateAfter: verdict == .confirmed ? snapshotSummary() : nil)
+            Task { @MainActor in
+                var after = record.stateAfter
+                if verdict == .confirmed {
+                    if let refreshSnapshot, let refreshed = await refreshSnapshot() {
+                        after = refreshed
+                    } else {
+                        after = snapshotSummary()
+                    }
+                }
+                runner.setVerdict(verdict, for: record.id, stateAfter: after)
+            }
         } label: {
             Text(title)
                 .font(.car(11, weight: .semibold))

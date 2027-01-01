@@ -6,12 +6,69 @@ struct TimeEditorTarget: Identifiable {
     let period: TravelScenePeriod
 }
 
-/// 首页场景卡片与智慧出行列表共用的预约启用/关闭逻辑；只调用 CarStore 已有接口。
+/// 首页场景卡片与智慧出行列表共用的预约/立即执行逻辑；只调用 CarStore 已有接口。
 @MainActor
 enum CarSceneActions {
+    /// 立即执行场景（备车动作）。夏日/冬日互斥：先把另一个正在运行的场景关闭，再执行目标。
+    @discardableResult
+    static func runNow(_ scene: TravelScene, store: CarStore) async -> Bool {
+        let othersRunning = store.scenes.filter { $0.sceneId != scene.sceneId && $0.isRunning }
+        for other in othersRunning {
+            if store.activeSceneJob != nil {
+                store.finishSceneJob()
+            }
+            await store.closeScene(other)
+            await store.refreshScenes()
+            let stillRunning = store.scenes.first(where: { $0.sceneId == other.sceneId })?.isRunning == true
+            if stillRunning {
+                store.showToast("请先关闭正在运行的\(other.name)")
+                return false
+            }
+        }
+
+        if store.activeSceneJob != nil {
+            store.finishSceneJob()
+        }
+        await store.executeScene(scene)
+        return store.activeSceneJob?.sceneId == scene.sceneId
+            || store.scenes.first(where: { $0.sceneId == scene.sceneId })?.isRunning == true
+    }
+
     @discardableResult
     static func setEnabled(_ scene: TravelScene, enabled: Bool, store: CarStore) async -> Bool {
-        let detailed = scene.detailLoaded ? scene : (await store.loadSceneDetail(scene) ?? scene)
+        if enabled {
+            // 夏日出行与冬日出行不能同时开启：先关闭其它场景的预约时间。
+            let others = store.scenes.filter { $0.sceneId != scene.sceneId }
+            for other in others {
+                var otherDetail = other
+                if !otherDetail.detailLoaded {
+                    if let loaded = await store.loadSceneDetail(other) {
+                        otherDetail = loaded
+                    }
+                }
+                // 只有确实处于预约开启状态的其它场景才需要回写关闭。
+                guard otherDetail.isAppointmentOn else { continue }
+                guard let rawOther = otherDetail.rawDetail else {
+                    store.showToast("\(otherDetail.name)详情未载入，无法关闭其预约")
+                    return false
+                }
+                let otherPeriods = otherDetail.periods.map { period -> TravelScenePeriod in
+                    var p = period
+                    p.appointmentSwitch = 0
+                    return p
+                }
+                guard let updatedOther = TravelSceneEditor.setPeriods(rawOther, periods: otherPeriods) else {
+                    store.showToast("关闭\(otherDetail.name)预约失败")
+                    return false
+                }
+                let ok = await store.updateScene(updatedOther)
+                if !ok { return false }
+            }
+        }
+
+        // 其它场景 updateScene 后列表会刷新，重新取目标场景。
+        let target = store.scenes.first(where: { $0.sceneId == scene.sceneId }) ?? scene
+        let detailed = target.detailLoaded ? target : (await store.loadSceneDetail(target) ?? target)
         guard let raw = detailed.rawDetail else {
             store.showToast("场景详情未载入，无法保存预约")
             return false
@@ -83,7 +140,7 @@ struct TravelRootView: View {
     private var list: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
-                Text("到点自动备车，由官方云端执行。点卡片设置功能与预约时间。")
+                Text("到点自动备车，由官方云端执行。点卡片设置功能与预约时间；夏日出行与冬日出行不能同时开启，开启或执行其中一个会自动关闭另一个。")
                     .font(.car(12, weight: .medium))
                     .foregroundStyle(p.text2)
                     .padding(.horizontal, 4)
@@ -507,7 +564,7 @@ struct TravelRootView: View {
                 if scene.isRunning {
                     await store.closeScene(scene)
                 } else {
-                    await store.executeScene(scene)
+                    _ = await CarSceneActions.runNow(scene, store: store)
                 }
             }
         } label: {

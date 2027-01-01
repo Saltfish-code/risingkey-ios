@@ -688,9 +688,9 @@ struct ControlHomeView: View {
         if active {
             a11yLabel = "\(sceneName)备车中"
         } else if reserved {
-            a11yLabel = "\(sceneName)已预约，查看详情"
+            a11yLabel = "立即开启\(sceneName)，已预约"
         } else {
-            a11yLabel = "开启\(sceneName)预约"
+            a11yLabel = "立即开启\(sceneName)"
         }
         return Button {
             handleSceneTap(scene)
@@ -729,23 +729,24 @@ struct ControlHomeView: View {
             return
         }
         if enablingSceneId != nil { return }
-        if scene.isRunning || scene.isAppointmentOn {
+        // 正在备车时点卡片进详情查看/关闭；其余情况询问是否立即执行场景动作（不是开启预约）。
+        if scene.isRunning {
             openSmartPage(.travel, scene.sceneId)
             return
         }
         if skipSceneEnableConfirm {
-            startEnableScene(scene)
+            startRunScene(scene)
         } else {
             dontRemindEnableScene = false
             pendingEnableScene = scene
         }
     }
 
-    private func startEnableScene(_ scene: TravelScene) {
+    private func startRunScene(_ scene: TravelScene) {
         guard enablingSceneId == nil else { return }
         enablingSceneId = scene.sceneId
         Task { @MainActor in
-            _ = await CarSceneActions.setEnabled(scene, enabled: true, store: store)
+            _ = await CarSceneActions.runNow(scene, store: store)
             enablingSceneId = nil
         }
     }
@@ -760,8 +761,8 @@ struct ControlHomeView: View {
                 Image(systemName: isSummer ? "sun.max.fill" : "snowflake")
                     .font(.system(size: 26, weight: .semibold))
                     .foregroundStyle(tint)
-                Text("开启\(scene.name)？").font(.car(18, weight: .bold)).foregroundStyle(p.text)
-                Text("开启后会按已保存的预约时间自动备车；可在「智慧出行」里调整时间、功能或关闭。")
+                Text("立即开启\(scene.name)？").font(.car(18, weight: .bold)).foregroundStyle(p.text)
+                Text("将立即执行「\(scene.name)」场景，车辆会按场景设置调节空调与座椅，约 10 分钟后自动结束。")
                     .font(.car(13))
                     .foregroundStyle(p.text2)
                     .multilineTextAlignment(.center)
@@ -781,11 +782,11 @@ struct ControlHomeView: View {
                 HStack(spacing: 10) {
                     Button("取消") { pendingEnableScene = nil }
                         .buttonStyle(CarSecondaryButtonStyle())
-                    Button("开启预约") {
+                    Button("立即开启") {
                         let target = scene
                         if dontRemindEnableScene { skipSceneEnableConfirm = true }
                         pendingEnableScene = nil
-                        startEnableScene(target)
+                        startRunScene(target)
                     }
                     .buttonStyle(CarPrimaryButtonStyle())
                 }

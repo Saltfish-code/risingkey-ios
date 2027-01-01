@@ -83,8 +83,10 @@ final class ProbeRunner: ObservableObject {
         do {
             let data = try await client.submitVehicleCommand(body, commandType: probe.type)
             record.httpStatus = 200
+            record.submitResponse = Self.prettyJSON(data)
             let object = data.objectValue
             record.businessCode = object?["code"]?.intValue.map { Int($0) }
+            record.businessMessage = object?["message"]?.stringValue ?? object?["msg"]?.stringValue
             let eventId = object?["eventId"]?.stringValue ?? ""
             if eventId.isEmpty {
                 record.verdict = .unknown
@@ -96,6 +98,9 @@ final class ProbeRunner: ObservableObject {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
                 do {
                     let resultData = try await client.vehicleCommandResult(clientId: clientId, eventId: eventId)
+                    var snapshots = record.pollSnapshots ?? []
+                    snapshots.append(Self.prettyJSON(resultData))
+                    record.pollSnapshots = snapshots
                     if let summary = CommandResultParser.summarize(data: resultData, clientId: clientId, eventId: eventId) {
                         record.resultSummary = summary.displaySummary
                         if summary.hasControlResult { break }
@@ -147,6 +152,12 @@ final class ProbeRunner: ObservableObject {
         logStore.save(records)
     }
 
+    func setStateAfter(_ text: String, for recordID: UUID) {
+        guard let index = records.firstIndex(where: { $0.id == recordID }) else { return }
+        records[index].stateAfter = text
+        logStore.save(records)
+    }
+
     func clearRecords() {
         records = []
         logStore.save(records)
@@ -154,5 +165,15 @@ final class ProbeRunner: ObservableObject {
 
     func confirmedProfile(for contractType: String) -> ConfirmedCommandProfile? {
         profileStore.profile(forContractType: contractType)
+    }
+
+    static func prettyJSON(_ value: CarJSON) -> String {
+        guard let compact = value.encodedString(), let data = compact.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data),
+              let pretty = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys]),
+              let text = String(data: pretty, encoding: .utf8) else {
+            return value.encodedString() ?? "null"
+        }
+        return text
     }
 }

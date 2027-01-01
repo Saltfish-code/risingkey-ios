@@ -7,10 +7,15 @@ struct AccountPageView: View {
     @EnvironmentObject private var account: AccountStore
     @Environment(\.dismiss) private var dismiss
 
+    var presence: PresenceModel? = nil
+    var showsCloseButton: Bool = true
+
     @State private var showLogoutConfirm = false
     @State private var localSheet: CarSheet?
     @State private var showAvatarPicker = false
     @State private var photoItem: PhotosPickerItem?
+    @State private var showDebug = false
+    @State private var showLegacy = false
 
     /// 在账号弹层内直接切主题时也立即刷新色板，不依赖外层根视图重新传值。
     private var p: CarPalette { CarPalette.of(appearance.preferredScheme()) }
@@ -23,32 +28,43 @@ struct AccountPageView: View {
                         .font(.car(23, weight: .heavy))
                         .foregroundStyle(p.text)
                     Spacer()
-                    Button {
-                        dismiss()
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(p.text2)
-                            .frame(width: 34, height: 34)
-                            .background(Circle().fill(p.surface2))
+                    if showsCloseButton {
+                        Button {
+                            dismiss()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(p.text2)
+                                .frame(width: 34, height: 34)
+                                .background(Circle().fill(p.surface2))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("关闭")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("关闭")
                 }
 
                 if account.isLoggedIn {
                     profileCard
                     if showAvatarPicker { avatarPicker }
+                    if let presence, presence.stage == .ready, presence.normalizedVIN.count != 17 {
+                        vehicleChooserCard(presence)
+                    }
                     menuCard
                     appearanceCard
                     preferenceCard
                     if store.service.isMock { presetCard }
                     logoutButton
                 } else {
-                    loginForm
+                    if let presence {
+                        PresenceLoginPanel(model: presence)
+                    } else {
+                        loginForm
+                    }
                 }
 
-                Text(store.service.isMock ? "新版车控界面预览 · 仅保存在本机的偏好与演示账号" : "新版车控界面 · 偏好保存在本机；登录会话复用旧界面的短信登录")
+                                Text((presence != nil || !store.service.isMock)
+                     ? "新版车控界面 · 登录复用现有短信/易盾链路；偏好仅保存在本机"
+                     : "新版车控界面预览 · 这里的账号仅本地展示")
                     .font(.car(11))
                     .foregroundStyle(p.text3)
                     .multilineTextAlignment(.center)
@@ -92,6 +108,12 @@ struct AccountPageView: View {
                     account.error = "图片读取失败或超过 2 MB"
                 }
             }
+        }
+        .fullScreenCover(isPresented: $showDebug) {
+            CarDebugHost()
+        }
+        .fullScreenCover(isPresented: $showLegacy) {
+            GarageRoot(onClose: { showLegacy = false })
         }
     }
 
@@ -233,8 +255,16 @@ struct AccountPageView: View {
                 localSheet = .operationLog
             }
             Divider().overlay(p.hairline)
-            menuRow(icon: "wrench.and.screwdriver", title: "车控联调（真机字段探测）", value: "高级与调试") {
+            menuRow(icon: "wrench.and.screwdriver", title: "车控联调（手动探测）", value: "高级调试") {
                 localSheet = .probe
+            }
+            Divider().overlay(p.hairline)
+            menuRow(icon: "ladybug", title: "数据采集 · 调试向导", value: "向导式采集") {
+                showDebug = true
+            }
+            Divider().overlay(p.hairline)
+            menuRow(icon: "clock.arrow.circlepath", title: "旧版车库（无感与诊断）", value: "诊断/旧测试") {
+                showLegacy = true
             }
         }
         .carCard(padding: 4, radius: 22)
@@ -325,6 +355,61 @@ struct AccountPageView: View {
             }
         }
         .carCard(padding: 14, radius: 22)
+    }
+
+    private func vehicleChooserCard(_ presence: PresenceModel) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("选择车辆")
+                .font(.car(13, weight: .bold))
+                .foregroundStyle(p.text)
+            Text("当前账号已登录，但还没有选定车辆。")
+                .font(.car(12, weight: .medium))
+                .foregroundStyle(p.text2)
+
+            if presence.vehicleChoices.isEmpty {
+                Text("还没有读取到车辆列表。")
+                    .font(.car(12, weight: .medium))
+                    .foregroundStyle(p.text3)
+            } else {
+                ForEach(presence.vehicleChoices) { choice in
+                    Button {
+                        presence.vin = choice.vin
+                        account.refreshProfile()
+                    } label: {
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(choice.label)
+                                    .font(.car(13, weight: .semibold))
+                                    .foregroundStyle(p.text)
+                                    .multilineTextAlignment(.leading)
+                                Text(choice.vin)
+                                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                    .foregroundStyle(p.text3)
+                            }
+                            Spacer()
+                            if presence.normalizedVIN == choice.vin {
+                                Image(systemName: "checkmark.circle.fill").foregroundStyle(p.mint)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 48)
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(p.surface2))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            Button {
+                presence.run { _ = try await presence.fetchVehicles() }
+            } label: {
+                Text("读取车辆")
+                    .font(.car(12, weight: .semibold))
+                    .foregroundStyle(p.accent)
+            }
+            .buttonStyle(.plain)
+            .disabled(presence.busy)
+        }
+        .carCard(padding: 14, radius: 20)
     }
 
     private var logoutButton: some View {

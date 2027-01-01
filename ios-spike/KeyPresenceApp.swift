@@ -16,11 +16,9 @@ final class KeySession: IccdSessionKeyProvider {
 struct KeyPresenceApp: App {
     @UIApplicationDelegateAdaptor(GarageAppDelegate.self) private var appDelegate
 
-    // 0.95（E32）：冷启动不再结束已有 Live Activity；由常驻运行时沿用/更新它，避免后台重启时旧活动被清掉后新建失败。
-
     var body: some Scene {
         WindowGroup {
-            GarageRoot().preferredColorScheme(.dark).tint(Design.accent)
+            CarAppRoot()
         }
     }
 }

@@ -1,5 +1,6 @@
 import SwiftUI
 import MapKit
+import CoreLocation
 
 // MARK: - 车窗
 
@@ -203,6 +204,8 @@ struct ParkingSheet: View {
     @State private var camera: MapCameraPosition = .automatic
     @State private var refreshing = false
     @State private var refreshTask: Task<Void, Never>?
+    @State private var resolvedPlaceName: String?
+    @State private var geocodeTask: Task<Void, Never>?
 
     private var location: CarSnapshot.Location? { store.snapshot.location }
 
@@ -238,7 +241,7 @@ struct ParkingSheet: View {
                 }
 
                 VStack(spacing: 0) {
-                    infoRow("位置", location?.title ?? (isDemoCoordinate ? "演示位置" : "未知"))
+                    infoRow("位置", resolvedPlaceName ?? location?.title ?? (isDemoCoordinate ? "演示位置" : "未知"))
                     Divider().overlay(p.hairline)
                     infoRow("停放点", location?.parkedLabel ?? location?.subtitle ?? "未知")
                     Divider().overlay(p.hairline)
@@ -300,12 +303,20 @@ struct ParkingSheet: View {
             }
             .padding(18)
         }
-        .onAppear { updateCamera() }
-        .onChange(of: coordinateKey) { _, _ in updateCamera() }
+        .onAppear {
+            updateCamera()
+            updateResolvedPlaceName()
+        }
+        .onChange(of: coordinateKey) { _, _ in
+            updateCamera()
+            updateResolvedPlaceName()
+        }
         .onDisappear {
             refreshTask?.cancel()
             refreshTask = nil
             refreshing = false
+            geocodeTask?.cancel()
+            geocodeTask = nil
         }
     }
 
@@ -357,6 +368,37 @@ struct ParkingSheet: View {
             }
             .frame(height: 200)
             .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(p.hairline, lineWidth: 1))
+        }
+    }
+
+    /// 仅真实车辆坐标时逆地理显示地址名；演示坐标不请求，失败时静默保持 nil。
+    private func updateResolvedPlaceName() {
+        geocodeTask?.cancel()
+        geocodeTask = nil
+        guard let coord = realCoordinate else {
+            resolvedPlaceName = nil
+            return
+        }
+        let location = CLLocation(latitude: coord.latitude, longitude: coord.longitude)
+        geocodeTask = Task { @MainActor in
+            do {
+                let placemarks = try await CLGeocoder().reverseGeocodeLocation(location)
+                guard !Task.isCancelled else { return }
+                guard let placemark = placemarks.first else { return }
+                let name = placemark.name?.trimmingCharacters(in: .whitespacesAndNewlines)
+                if let name, !name.isEmpty {
+                    resolvedPlaceName = name
+                    return
+                }
+                let parts = [placemark.subLocality, placemark.thoroughfare, placemark.locality]
+                    .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                if !parts.isEmpty {
+                    resolvedPlaceName = parts.joined()
+                }
+            } catch {
+                // 逆地理失败或取消时保持「未知/演示位置」
+            }
         }
     }
 
