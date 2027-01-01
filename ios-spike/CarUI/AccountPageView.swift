@@ -49,7 +49,7 @@ struct AccountPageView: View {
                     loginForm
                 }
 
-                Text("新版车控界面预览 · 仅保存在本机的偏好与演示账号，不替换原 App 正式入口")
+                Text(store.service.isMock ? "新版车控界面预览 · 仅保存在本机的偏好与演示账号" : "新版车控界面 · 偏好保存在本机；登录会话复用旧界面的短信登录")
                     .font(.car(11))
                     .foregroundStyle(p.text3)
                     .multilineTextAlignment(.center)
@@ -80,6 +80,9 @@ struct AccountPageView: View {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
                 .presentationBackground(p.sheet)
+        }
+        .task {
+            account.refreshProfile()
         }
         .onChange(of: photoItem) { _, item in
             guard let item else { return }

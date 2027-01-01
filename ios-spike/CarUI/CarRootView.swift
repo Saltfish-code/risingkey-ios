@@ -42,6 +42,11 @@ struct CarRootView: View {
     @State private var smartTab: SmartPageTab = .climate
     @State private var smartSceneId: Int64?
     @State private var vehicleSegment: VehicleSegment = .status
+    @StateObject private var probeRunner: ProbeRunner
+
+    init(probeRunner: ProbeRunner? = nil) {
+        _probeRunner = StateObject(wrappedValue: probeRunner ?? ProbeRunner())
+    }
 
     var body: some View {
         let scheme = appearance.preferredScheme()
@@ -95,6 +100,7 @@ struct CarRootView: View {
         }
         .environment(\.carPalette, palette)
         .preferredColorScheme(scheme)
+        .environmentObject(probeRunner)
         .sheet(item: $sheet) { item in
             CarSheetContent(item: item)
                 .environmentObject(store)
@@ -115,9 +121,7 @@ struct CarRootView: View {
                 .preferredColorScheme(scheme)
         }
         .task {
-            if store.service.isMock {
-                await store.refreshAll()
-            }
+            await store.refreshAll()
         }
     }
 

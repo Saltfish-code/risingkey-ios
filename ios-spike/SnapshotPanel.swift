@@ -22,6 +22,7 @@ struct GarageRoot: View {
     @State private var fieldGuide = false
     @State private var catalog = false
     @State private var carUI = false
+    @State private var carRealUI = false
     @State private var carDebug = false
     @State private var login = false
     @State private var status = HomeStatus(snapshot: nil, details: nil, example: false)
@@ -154,6 +155,15 @@ struct GarageRoot: View {
                 List {
                     Section("车控") {
                         Button {
+                            carRealUI = true
+                        } label: {
+                            HStack {
+                                Text("新版车控界面（真实数据）").frame(minHeight: Design.target)
+                                Spacer()
+                                Text("复用登录").font(Design.caption).foregroundStyle(Design.secondaryText)
+                            }
+                        }
+                        Button {
                             carUI = true
                         } label: {
                             HStack {
@@ -282,6 +292,7 @@ struct GarageRoot: View {
         }
         .fullScreenCover(isPresented: $advanced) { AdvancedView(model: model, accountOnly: false) }
         .fullScreenCover(isPresented: $carUI) { CarPreviewHost() }
+        .fullScreenCover(isPresented: $carRealUI) { CarRealHost() }
         .fullScreenCover(isPresented: $carDebug) { CarDebugHost() }
         .fullScreenCover(isPresented: $fieldGuide) {
             NavigationStack { UnlockGuideView(model: model) }
