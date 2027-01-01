@@ -1,6 +1,6 @@
 # RK-CAR-006 · 充电模块与地图导航接口配合
 
-状态：待处理
+状态：部分完成（2027-01-01 集成处理：已把 msChargeStatus 映射为 CarSnapshot.Battery.chargeStatusCode/chargeStatusText，新增 chargePowerKw（bs(bmsPackVol*bmsPackCrnt)/1000），ChargingSheet 现已显示官方码表状态（慢充中/快充中/充电完成/已连接未充电/充电已预约等）与充电功率；充电启停/上限/预约充电指令与预约时间字段仍需真车确认；车辆经纬度已由 period.latitude/longitude 映射，刷新快照即更新，逆地理/地图跳转由前端 MapKit 处理。以下为原文。）
 位置：`ios-spike/CarUI/ChargingSheet.swift`、`ios-spike/CarUI/CarSheets.swift`（ParkingSheet）
 提出：`feat/frontend` 前端优化
 

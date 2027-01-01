@@ -41,13 +41,23 @@ struct ChargingSheet: View {
 
     private var statusSubtitle: String {
         if charging {
-            if let remain = snapshot.battery?.remainMin, remain > 0 { return "充电中 · 约 \(remain) 分钟" }
-            return "充电中"
+            if let remain = snapshot.battery?.remainMin, remain > 0 { return "\(chargeStatusLabel) · 约 \(remain) 分钟" }
+            return chargeStatusLabel
         }
-        return "当前未在充电"
+        return chargeStatusLabel
+    }
+
+    /// 官方 bmsChargeStatus 码表映射（慢充中/快充中/充电完成/已连接未充电/充电已预约等），没有码时退回充电布尔。
+    private var chargeStatusLabel: String {
+        if let code = snapshot.battery?.chargeStatusCode { return snapshot.battery?.chargeStatusText ?? "未知" }
+        return charging ? "充电中" : "未在充电"
     }
 
     private var statusTitle: String {
+        if let code = snapshot.battery?.chargeStatusCode {
+            if code == 0 { return "未插枪" }
+            return snapshot.battery?.chargeStatusText ?? "未知"
+        }
         if charging { return "充电中" }
         if snapshot.lowBattery { return "电量偏低" }
         return "未在充电"
@@ -80,8 +90,8 @@ struct ChargingSheet: View {
     }
 
     private var chargingLine: String {
-        if let remain = snapshot.battery?.remainMin, remain > 0 { return "充电中 · 约 \(remain) 分钟" }
-        return "充电中"
+        if let remain = snapshot.battery?.remainMin, remain > 0 { return "\(chargeStatusLabel) · 约 \(remain) 分钟" }
+        return chargeStatusLabel
     }
 
     private var statusCard: some View {
@@ -104,6 +114,11 @@ struct ChargingSheet: View {
                 Text(charging ? chargingLine : "未在充电")
                     .font(.car(13, weight: .semibold))
                 Spacer()
+                if let power = snapshot.battery?.chargePowerKw, power > 0.05 {
+                    Text(String(format: "%.1f kW · ", power))
+                        .font(.carNumber(12, weight: .medium))
+                        .foregroundStyle(p.text2)
+                }
                 Text("上限 \(limitText)").font(.car(12, weight: .medium)).foregroundStyle(p.text2)
             }
             .foregroundStyle(charging ? p.mint : p.text2)

@@ -140,7 +140,9 @@ final class MockCarService: CarServicing {
         var s = CarSnapshot()
         s.vehicle = .init(model: "飞凡 R7", vinTail: "9926", online: preset != .offline, lastSyncAt: now, source: "预览")
         s.battery = .init(soc: 78, rangeKm: 412, charging: preset == .charging,
-                          chargeLimitPct: 90, remainMin: preset == .charging ? 32 : 0, sohPct: 96)
+                          chargeLimitPct: 90, remainMin: preset == .charging ? 32 : 0, sohPct: 96,
+                          chargeStatusCode: preset == .charging ? 10 : 0,
+                          chargePowerKw: preset == .charging ? 58.4 : nil)
         s.security = .init(locked: true, trunkOpen: false,
                            windows: .init(fl: 0, fr: 0, rl: 0, rr: 0))
         s.climate = .init(power: preset == .active, targetC: 22, cabinC: 24, outsideC: 18,
