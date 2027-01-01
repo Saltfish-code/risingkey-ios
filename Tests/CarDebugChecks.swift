@@ -74,7 +74,7 @@ struct CarDebugChecks {
         check(prepared1.manifest.contains("本轮开始：\(ts(date(2027, 1, 1, 11, 0, 0)))"))
         check(prepared1.manifest.contains("固化结束时间：\(ts(endedAt))"))
         check(prepared1.manifest.contains("导出准备时间：\(ts(ref))"))
-        check(prepared1.manifest.contains("最新事件时间（事件源）：\(ts(date(2027, 1, 1, 12, 0, 2))"))
+        check(prepared1.manifest.contains("最新事件时间（事件源）：\(ts(date(2027, 1, 1, 12, 0, 2)))"))
         check(prepared1.manifest.contains("准备时间晚于该事件"), "preparedAt after event")
         check(prepared1.manifest.contains("采集时间=\(ts(tA))"), "section collection time")
         check(prepared1.text.contains("{\"a\":1}"), "section body in text")
