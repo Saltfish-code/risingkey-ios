@@ -529,10 +529,13 @@ struct CarCloudChecks {
         check(missingLimit?.chargeLimitPct == nil, "missing limit stays nil")
         check(missingLimit?.chargeLimitText == "上限未知", "missing limit text")
 
-        let knownLimitJSON = CarJSON.parse(#"{"imcuCharge":{"imcuChrgTrgtSocDspCmd":90}}"#) ?? .null
+        let knownLimitJSON = CarJSON.parse(#"{"imcuCharge":{"imcuChrgTrgtSocDspCmd":6}}"#) ?? .null
         let knownLimit = CarSnapshotMapper.snapshot(fromEntireCarInfo: knownLimitJSON).battery
         check(knownLimit?.chargeLimitPct == 90, "mapped charge limit")
         check(knownLimit?.chargeLimitText == "上限 90%", "known limit text")
+        let rawLimitJSON = CarJSON.parse(#"{"imcuCharge":{"imcuChrgTrgtSocDspCmd":90}}"#) ?? .null
+        let rawLimit = CarSnapshotMapper.snapshot(fromEntireCarInfo: rawLimitJSON).battery
+        check(rawLimit?.chargeLimitPct == 80, "unknown charge limit code -> 80%")
 
         var dischargingBattery = CarSnapshot.Battery()
         dischargingBattery.charging = false
