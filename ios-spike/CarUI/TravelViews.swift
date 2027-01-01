@@ -626,7 +626,8 @@ struct TravelRootView: View {
     private func executeButton(_ scene: TravelScene, color: Color) -> some View {
         Button {
             Task {
-                if scene.isRunning {
+                switch scene.runState {
+                case .running:
                     let outcome = await store.closeScene(scene)
                     switch outcome {
                     case .stopped:
@@ -645,24 +646,33 @@ struct TravelRootView: View {
                         lastActionResult = result
                         store.showToast(result.summary)
                     }
-                } else {
+                case .stopped:
                     let result = await CarSceneActions.runNow(scene, store: store)
                     lastActionResult = result
                     store.showToast(result.summary)
+                case .unknown:
+                    // 状态未知只提示并重新读取场景列表，不自动执行；成功后按钮按新状态重绘。
+                    let ok = await store.retrySceneReload()
+                    if !ok {
+                        let result = CarSceneActionResult(failed: ["\(scene.name)状态未知，请刷新后重试"],
+                                                          reloadMessage: store.lastError ?? "场景列表读取失败")
+                        lastActionResult = result
+                        store.showToast(result.summary)
+                    }
                 }
             }
         } label: {
             HStack(spacing: 8) {
                 if store.sceneActionSceneId == scene.sceneId || store.syncingSceneId == scene.sceneId {
-                    ProgressView().controlSize(.small).tint(scene.isRunning ? color : p.accentInk)
+                    ProgressView().controlSize(.small).tint(scene.runState == .running ? color : (scene.runState == .stopped ? p.accentInk : p.text2))
                 } else {
-                    Image(systemName: scene.isRunning ? "stop.fill" : "bolt.fill").font(.system(size: 13, weight: .bold))
+                    Image(systemName: scene.runState == .running ? "stop.fill" : (scene.runState == .stopped ? "bolt.fill" : "questionmark.circle")).font(.system(size: 13, weight: .bold))
                 }
-                Text(scene.isRunning ? "关闭执行" : "立即执行一次").font(.car(15, weight: .semibold))
+                Text(scene.runState == .running ? "关闭执行" : (scene.runState == .stopped ? "立即执行一次" : "状态未知 · 刷新查看")).font(.car(15, weight: .semibold))
             }
             .frame(maxWidth: .infinity, minHeight: 48)
-            .foregroundStyle(scene.isRunning ? color : p.accentInk)
-            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(scene.isRunning ? color.opacity(0.16) : p.accent))
+            .foregroundStyle(scene.runState == .running ? color : (scene.runState == .stopped ? p.accentInk : p.text))
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(scene.runState == .running ? color.opacity(0.16) : (scene.runState == .stopped ? p.accent : p.surface2)))
         }
         .buttonStyle(PressableButtonStyle())
         .disabled(store.isSceneActionBusy || store.syncingSceneId != nil)

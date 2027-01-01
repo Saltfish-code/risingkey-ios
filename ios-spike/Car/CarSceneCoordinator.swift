@@ -54,7 +54,21 @@ struct CarSceneCoordinator {
         defer { store.endSceneAction(token) }
 
         var result = CarSceneActionResult()
-        let target = store.scenes.first(where: { $0.sceneId == scene.sceneId }) ?? scene
+        // 先严格校验目标自身：必须仍在最新列表、且状态明确已停止，否则零关闭、零执行直接返回。
+        guard let target = store.scenes.first(where: { $0.sceneId == scene.sceneId }) else {
+            result.failed.append("\(scene.name)不在场景列表中，请刷新后重试")
+            return result
+        }
+        switch target.runState {
+        case .unknown:
+            result.failed.append("\(target.name)状态未知，请刷新后重试")
+            return result
+        case .running:
+            result.failed.append("\(target.name)正在运行，请先关闭后再试")
+            return result
+        case .stopped:
+            break
+        }
         // 所有互斥对端都按三态处理：只有明确已停止（statusCode == 0）才允许执行目标；
         // 缺状态码/未知码/仍在运行/关闭后无法确认都中止，不执行目标。
         let opponents = store.scenes.filter { $0.sceneId != target.sceneId && Self.isMutuallyExclusive(target, $0) }

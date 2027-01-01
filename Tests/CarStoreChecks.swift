@@ -1050,6 +1050,84 @@ struct CarStoreChecks {
             check(store.isSceneActionBusy == false, "busy cleared after invalid periods")
         }
 
+        // MARK: M17 runNow 目标缺状态码且对端运行中：零关闭零执行，只提示状态未知
+        do {
+            let fake = FakeCarService()
+            fake.isMock = true
+            let winter = makeScene(id: 101, name: "冬日出行", code: "winter", appointmentOn: true, running: true, periods: [.init(appointmentSwitch: 1, hour: 7, minutes: 30, days: [1,2,3,4,5])])
+            var summer = makeScene(id: 102, name: "夏日出行", code: "summer", appointmentOn: false, running: false, periods: [.init(appointmentSwitch: 0, hour: 8, minutes: 0, days: [1,2,3,4,5])])
+            summer.statusCode = nil
+            fake.scenes = [winter, summer]
+            let store = CarStore(service: fake, keyBridge: FakeKeyBridge(), clientId: "test")
+            _ = await store.refreshScenes()
+
+            let result = await CarSceneCoordinator(store: store).runNow(summer)
+            check(!result.succeeded, "target missing status aborts runNow")
+            check(fake.closedSceneIds.isEmpty, "opponent not closed when target status missing")
+            check(fake.executedSceneIds.isEmpty, "target not executed when target status missing")
+            check(result.failed.contains(where: { $0.contains("状态未知") && $0.contains("刷新") }), "reports target unknown and refresh")
+            check(result.completed.isEmpty, "nothing completed when target status missing")
+            check(store.isSceneActionBusy == false, "busy cleared after target missing status abort")
+        }
+
+        // MARK: M17 runNow 目标未识别状态码且对端运行中：零关闭零执行，只提示状态未知
+        do {
+            let fake = FakeCarService()
+            fake.isMock = true
+            let winter = makeScene(id: 101, name: "冬日出行", code: "winter", appointmentOn: true, running: true, periods: [.init(appointmentSwitch: 1, hour: 7, minutes: 30, days: [1,2,3,4,5])])
+            var summer = makeScene(id: 102, name: "夏日出行", code: "summer", appointmentOn: false, running: false, periods: [.init(appointmentSwitch: 0, hour: 8, minutes: 0, days: [1,2,3,4,5])])
+            summer.statusCode = 7
+            fake.scenes = [winter, summer]
+            let store = CarStore(service: fake, keyBridge: FakeKeyBridge(), clientId: "test")
+            _ = await store.refreshScenes()
+
+            let result = await CarSceneCoordinator(store: store).runNow(summer)
+            check(!result.succeeded, "target unrecognized status aborts runNow")
+            check(fake.closedSceneIds.isEmpty, "opponent not closed when target status unrecognized")
+            check(fake.executedSceneIds.isEmpty, "target not executed when target status unrecognized")
+            check(result.failed.contains(where: { $0.contains("状态未知") && $0.contains("刷新") }), "reports target unrecognized status and refresh")
+            check(result.completed.isEmpty, "nothing completed when target status unrecognized")
+            check(store.isSceneActionBusy == false, "busy cleared after target unrecognized status abort")
+        }
+
+        // MARK: M17 runNow 目标不在最新列表：零关闭零执行，只提示刷新
+        do {
+            let fake = FakeCarService()
+            fake.isMock = true
+            let winter = makeScene(id: 101, name: "冬日出行", code: "winter", appointmentOn: true, running: true, periods: [.init(appointmentSwitch: 1, hour: 7, minutes: 30, days: [1,2,3,4,5])])
+            let staleSummer = makeScene(id: 102, name: "夏日出行", code: "summer", appointmentOn: false, running: false, periods: [.init(appointmentSwitch: 0, hour: 8, minutes: 0, days: [1,2,3,4,5])])
+            fake.scenes = [winter]
+            let store = CarStore(service: fake, keyBridge: FakeKeyBridge(), clientId: "test")
+            _ = await store.refreshScenes()
+
+            let result = await CarSceneCoordinator(store: store).runNow(staleSummer)
+            check(!result.succeeded, "missing target aborts runNow")
+            check(fake.closedSceneIds.isEmpty, "opponent not closed when target missing from list")
+            check(fake.executedSceneIds.isEmpty, "target not executed when missing from list")
+            check(result.failed.contains(where: { $0.contains("不在场景列表") && $0.contains("刷新") }), "reports target missing from list and refresh")
+            check(result.completed.isEmpty, "nothing completed when target missing from list")
+            check(store.isSceneActionBusy == false, "busy cleared after target missing abort")
+        }
+
+        // MARK: M17 runNow 目标自身运行中：不重复执行，不关闭对端
+        do {
+            let fake = FakeCarService()
+            fake.isMock = true
+            let winterRunning = makeScene(id: 101, name: "冬日出行", code: "winter", appointmentOn: true, running: true, periods: [.init(appointmentSwitch: 1, hour: 7, minutes: 30, days: [1,2,3,4,5])])
+            let summerStopped = makeScene(id: 102, name: "夏日出行", code: "summer", appointmentOn: false, running: false, periods: [.init(appointmentSwitch: 0, hour: 8, minutes: 0, days: [1,2,3,4,5])])
+            fake.scenes = [winterRunning, summerStopped]
+            let store = CarStore(service: fake, keyBridge: FakeKeyBridge(), clientId: "test")
+            _ = await store.refreshScenes()
+
+            let result = await CarSceneCoordinator(store: store).runNow(winterRunning)
+            check(!result.succeeded, "running target aborts runNow")
+            check(fake.closedSceneIds.isEmpty, "opponent not closed when target running")
+            check(fake.executedSceneIds.isEmpty, "running target not executed again")
+            check(result.failed.contains(where: { $0.contains("正在运行") }), "reports target already running")
+            check(result.completed.isEmpty, "nothing completed when target running")
+            check(store.isSceneActionBusy == false, "busy cleared after running target abort")
+        }
+
         // MARK: M13 首次加载与读取失败时充电状态保持未知
         do {
             let fake = FakeCarService()
