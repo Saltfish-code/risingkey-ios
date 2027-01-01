@@ -12,21 +12,24 @@ enum SceneUpdateOutcome: Equatable {
     case savedNeedsReload(String)
 }
 
-/// 关闭场景执行的结果：关闭接口成功但列表刷新失败单独表达。
+/// 关闭场景后的核实结果：只有列表明确显示已停止（statusCode == 0）才算关闭完成。
+/// 关闭接口成功但刷新失败、场景缺失、缺状态码/未知码都属于 `.unknown`，不能显示已确认关闭。
 enum CarSceneCloseOutcome: Equatable {
-    case closed
-    case closedNeedsReload(String)
+    /// 关闭接口成功，刷新后的列表明确显示已停止。
+    case stopped
+    /// 关闭接口成功并刷新成功，但列表显示仍在运行（statusCode 1/2）。
+    case running
+    /// 关闭接口成功，但无法确认已停止（刷新失败、场景缺失、缺状态码/未知码）。
+    case unknown(reason: String, needsReload: Bool)
+    /// 关闭接口失败或被占用。
     case failed(String)
 
-    var isClosed: Bool {
-        switch self {
-        case .closed, .closedNeedsReload: return true
-        case .failed: return false
-        }
+    var isConfirmedStopped: Bool {
+        if case .stopped = self { return true }
+        return false
     }
-
     var needsReloadMessage: String? {
-        if case .closedNeedsReload(let message) = self { return message }
+        if case .unknown(let reason, true) = self { return reason }
         return nil
     }
 

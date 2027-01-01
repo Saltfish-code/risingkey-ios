@@ -595,8 +595,9 @@ final class CarStore: ObservableObject {
         }
     }
 
-    /// 关闭场景执行。关闭接口成功但列表刷新失败单独返回 `.closedNeedsReload`，不谎称已完全关闭；
-    /// 调用方（如 runNow）据此判断状态未知并中止后续步骤。
+    /// 关闭场景执行。只有刷新后的列表明确显示已停止（statusCode == 0）才返回 `.stopped`；
+    /// 刷新失败、场景缺失、缺状态码/未知码都返回 `.unknown`，不谎称已关闭。
+    /// 调用方（如 runNow）据此判断能否切换场景。
     @discardableResult
     func closeScene(_ scene: TravelScene, operationID: UUID? = nil, announce: Bool = true) async -> CarSceneCloseOutcome {
         guard canUseSceneAction(operationID) else {
@@ -611,13 +612,29 @@ final class CarStore: ObservableObject {
             if activeSceneJob?.sceneId == scene.sceneId {
                 activeSceneJob = nil
             }
-            if await refreshScenes() {
-                if announce { showToast("\(scene.name) · 已关闭") }
-                return .closed
+            guard await refreshScenes() else {
+                let message = lastError ?? "场景列表读取失败"
+                if announce {
+                    showToast("\(scene.name) · 关闭请求已发送，但场景列表刷新失败，状态待核实：\(message)")
+                }
+                return .unknown(reason: message, needsReload: true)
             }
-            let message = lastError ?? "场景列表读取失败"
-            if announce { showToast("\(scene.name) · 已关闭，但场景列表刷新失败：\(message)") }
-            return .closedNeedsReload(message)
+            guard let latest = scenes.first(where: { $0.sceneId == scene.sceneId }) else {
+                if announce { showToast("\(scene.name) · 关闭后状态未知，待核实") }
+                return .unknown(reason: "场景列表里没有找到\(scene.name)", needsReload: false)
+            }
+            switch latest.runState {
+            case .stopped:
+                if announce { showToast("\(scene.name) · 已关闭") }
+                return .stopped
+            case .running:
+                if announce { showToast("\(scene.name) · 仍在运行，请稍后核实") }
+                return .running
+            case .unknown:
+                let codeText = latest.statusCode.map(String.init) ?? "缺失"
+                if announce { showToast("\(scene.name) · 关闭后状态未知，待核实") }
+                return .unknown(reason: "运行状态未知（statusCode=\(codeText)）", needsReload: false)
+            }
         } catch let error as CarCloudError {
             if announce { showToast(error.userMessage) }
             return .failed(error.userMessage)

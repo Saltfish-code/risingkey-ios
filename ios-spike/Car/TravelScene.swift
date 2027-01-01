@@ -45,6 +45,13 @@ struct TravelSceneFunction: Equatable, Identifiable {
     var id: String { functionCode ?? functionId.map(String.init) ?? name }
 }
 
+/// 场景运行状态：1/2 明确执行中；0 明确已停止；缺字段或未识别状态码保持未知（语义待真车核对）。
+enum TravelSceneRunState: Equatable {
+    case stopped
+    case running
+    case unknown
+}
+
 /// 界面用的场景模型。`rawDetail` 保存官方 detail 原文，更新预约时原样回传并只改需要改的字段，
 /// 避免丢掉未识别的参数或字段。
 struct TravelScene: Equatable, Identifiable {
@@ -56,7 +63,7 @@ struct TravelScene: Equatable, Identifiable {
     var periodCount: Int?
     var executeDuration: Int?
     var startTime: Int64?
-    /// 列表 status 原值；非 0 暂视为执行中，待核对。
+    /// 列表 status 原值：0 已停止、1/2 执行中，其余或缺失未知（语义待核对）。
     var statusCode: Int?
     var functions: [TravelSceneFunction]
     var periods: [TravelScenePeriod]
@@ -64,8 +71,19 @@ struct TravelScene: Equatable, Identifiable {
     var rawDetail: CarJSON?
 
     var id: Int64 { sceneId }
-    /// 客户端 `SceneListItem.isExecuting()`：status 为 1 或 2 视为执行中。
-    var isRunning: Bool { statusCode == 1 || statusCode == 2 }
+    /// 运行状态三态：0 已停止、1/2 执行中，其余或缺失未知。
+    var runState: TravelSceneRunState {
+        guard let statusCode else { return .unknown }
+        switch statusCode {
+        case 0: return .stopped
+        case 1, 2: return .running
+        default: return .unknown
+        }
+    }
+    /// 兼容界面既有调用：仅明确执行中。
+    var isRunning: Bool { runState == .running }
+    /// 仅明确已停止（statusCode == 0）。
+    var isConfirmedStopped: Bool { runState == .stopped }
     var enabledPeriods: [TravelScenePeriod] { periods.filter { $0.enabled } }
     var enabledPeriodCount: Int { periods.isEmpty ? (periodCount ?? 0) : enabledPeriods.count }
 

@@ -55,34 +55,38 @@ struct CarSceneCoordinator {
 
         var result = CarSceneActionResult()
         let target = store.scenes.first(where: { $0.sceneId == scene.sceneId }) ?? scene
-        let runningOpponents = store.scenes.filter { $0.isRunning && Self.isMutuallyExclusive(target, $0) }
+        // 所有互斥对端都按三态处理：只有明确已停止（statusCode == 0）才允许执行目标；
+        // 缺状态码/未知码/仍在运行/关闭后无法确认都中止，不执行目标。
+        let opponents = store.scenes.filter { $0.sceneId != target.sceneId && Self.isMutuallyExclusive(target, $0) }
 
-        for other in runningOpponents {
-            let closeOutcome = await store.closeScene(other, operationID: token, announce: false)
-            switch closeOutcome {
-            case .failed:
-                result.failed.append("关闭\(other.name)失败")
-                result.failed.append("执行\(target.name)未执行")
-                if await store.refreshScenes() == false {
-                    result.reloadMessage = store.lastError ?? "场景列表重新读取失败"
-                }
+        for other in opponents {
+            switch other.runState {
+            case .stopped:
+                continue
+            case .unknown:
+                result.failed.append("\(other.name)状态未知，执行\(target.name)未执行，请先核实")
                 return result
-            case .closedNeedsReload(let message):
-                result.failed.append("关闭\(other.name)后状态未知，待核实")
-                result.failed.append("执行\(target.name)未执行")
-                result.reloadMessage = message
-                return result
-            case .closed:
-                guard let latest = store.scenes.first(where: { $0.sceneId == other.sceneId }) else {
-                    result.failed.append("关闭\(other.name)后状态未知，待核实")
-                    result.failed.append("执行\(target.name)未执行")
-                    return result
-                }
-                if latest.isRunning {
+            case .running:
+                let closeOutcome = await store.closeScene(other, operationID: token, announce: false)
+                switch closeOutcome {
+                case .stopped:
+                    result.completed.append("关闭\(other.name)")
+                case .running:
                     result.failed.append("\(other.name)仍在运行，执行\(target.name)未执行，请稍后核实")
                     return result
+                case .unknown(let reason, let needsReload):
+                    result.failed.append("关闭\(other.name)后状态未知，待核实")
+                    result.failed.append("执行\(target.name)未执行")
+                    if needsReload { result.reloadMessage = reason }
+                    return result
+                case .failed:
+                    result.failed.append("关闭\(other.name)失败")
+                    result.failed.append("执行\(target.name)未执行")
+                    if await store.refreshScenes() == false {
+                        result.reloadMessage = store.lastError ?? "场景列表重新读取失败"
+                    }
+                    return result
                 }
-                result.completed.append("关闭\(other.name)")
             }
         }
 
@@ -164,7 +168,7 @@ struct CarSceneCoordinator {
 
     /// 写入预约内容：先完整校验互斥对端（每次都已加载详情且可保存），全部通过后才开始写入；
     /// 先逐个停用对端，再写目标。任何对端校验失败零写入。
-    private func applyPeriodPayload(_ target: TravelScene, targetPayload: CarJSON, actionName: String,
+    private func applyPeriodPayload(target: TravelScene, targetPayload: CarJSON, actionName: String,
                                     closeOpponents: Bool, token: UUID) async -> CarSceneActionResult {
         var result = CarSceneActionResult()
 

@@ -629,10 +629,15 @@ struct TravelRootView: View {
                 if scene.isRunning {
                     let outcome = await store.closeScene(scene)
                     switch outcome {
-                    case .closed:
+                    case .stopped:
                         lastActionResult = nil
-                    case .closedNeedsReload(let message):
-                        let result = CarSceneActionResult(completed: ["关闭\(scene.name)"], reloadMessage: message)
+                    case .running:
+                        let result = CarSceneActionResult(failed: ["关闭\(scene.name)后仍在运行，请稍后核实"])
+                        lastActionResult = result
+                        store.showToast(result.summary)
+                    case .unknown(let reason, let needsReload):
+                        let result = CarSceneActionResult(failed: ["关闭\(scene.name)后状态未知，待核实"],
+                                                          reloadMessage: needsReload ? reason : nil)
                         lastActionResult = result
                         store.showToast(result.summary)
                     case .failed(let message):
