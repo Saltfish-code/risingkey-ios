@@ -391,9 +391,18 @@ struct ClimatePageView: View {
         pendingTargetTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 450_000_000)
             guard !Task.isCancelled else { return }
+            // 上一条指令还在途时等它结束（最多约 6 秒）再发，不静默丢弃这次温度调整。
+            var waited = 0
+            while store.isCommandBusy && waited < 30 {
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                waited += 1
+                if Task.isCancelled { return }
+            }
+            guard !Task.isCancelled else { return }
             pendingTargetTask = nil
             guard !store.isCommandBusy else {
                 targetDraft = nil
+                store.showToast("上一条指令还在执行，温度调整未下发，请稍后再试")
                 return
             }
             if isOn {

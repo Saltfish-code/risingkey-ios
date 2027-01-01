@@ -305,6 +305,7 @@ struct ParkingSheet: View {
         .onDisappear {
             refreshTask?.cancel()
             refreshTask = nil
+            refreshing = false
         }
     }
 
@@ -371,8 +372,8 @@ struct ParkingSheet: View {
         refreshTask?.cancel()
         refreshTask = Task { @MainActor in
             await store.refreshSnapshot(showSpinner: true)
-            guard !Task.isCancelled else { return }
             refreshing = false
+            guard !Task.isCancelled else { return }
             updateCamera()
             if coordinate == nil { store.showToast("车辆仍未上报实时坐标") }
         }
