@@ -135,28 +135,10 @@ struct VehiclePageView: View {
     }
 
     private var topCarSilhouette: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 44, style: .continuous)
-                .fill(p.isDark ? Color(hex: 0x1B2330) : Color(hex: 0xE3E8EF))
-                .overlay(RoundedRectangle(cornerRadius: 44, style: .continuous).stroke(p.line2, lineWidth: 1))
-            VStack(spacing: 10) {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(p.accent.opacity(0.25))
-                    .frame(width: 74, height: 30)
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(p.isDark ? Color(hex: 0x2A3444) : Color(hex: 0xCFD8E4))
-                    .frame(width: 84, height: 62)
-                    .overlay(
-                        Image(systemName: "bolt.car.fill")
-                            .font(.system(size: 22, weight: .semibold))
-                            .foregroundStyle(p.text3)
-                    )
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(p.accent.opacity(0.18))
-                    .frame(width: 70, height: 22)
-            }
-            .padding(.vertical, 12)
-        }
+        Image(p.isDark ? "R7TopDark" : "R7TopLight")
+            .resizable()
+            .scaledToFit()
+            .accessibilityHidden(true)
     }
 
     private func tireLabel(_ corner: CarCorner) -> some View {

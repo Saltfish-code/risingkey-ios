@@ -10,5 +10,16 @@
 	<string>用于靠近车辆时发现蓝牙钥匙信号并验证后台无感连接能力</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
+	<key>UIAppFonts</key>
+	<array>
+		<string>NotoSansSC-Regular.ttf</string>
+		<string>NotoSansSC-Medium.ttf</string>
+		<string>NotoSansSC-SemiBold.ttf</string>
+		<string>NotoSansSC-Bold.ttf</string>
+		<string>Manrope-Medium.ttf</string>
+		<string>Manrope-SemiBold.ttf</string>
+		<string>Manrope-Bold.ttf</string>
+		<string>Manrope-ExtraBold.ttf</string>
+	</array>
 </dict>
 </plist>

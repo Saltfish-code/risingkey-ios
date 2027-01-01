@@ -105,6 +105,35 @@ struct CarPalette {
         dockText: Color(hex: 0x6B788B))
 }
 
+/// 原型字体：中文 Noto Sans SC、数字/英文 Manrope（子集字体在 ios-spike/Fonts，由 Info.plist UIAppFonts 注册）。
+/// 缺字时由系统字体回退；CarUI 里的 `.font(.system(...))` 可按需替换为 `.font(.car(...))` / `.font(.carNumber(...))`。
+extension Font {
+    static func car(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        .custom(carFontName(weight, numeric: false), size: size)
+    }
+
+    static func carNumber(_ size: CGFloat, weight: Font.Weight = .bold) -> Font {
+        .custom(carFontName(weight, numeric: true), size: size)
+    }
+}
+
+private func carFontName(_ weight: Font.Weight, numeric: Bool) -> String {
+    if numeric {
+        switch weight {
+        case .heavy, .black: return "Manrope-ExtraBold"
+        case .bold: return "Manrope-Bold"
+        case .semibold: return "Manrope-SemiBold"
+        default: return "Manrope-Medium"
+        }
+    }
+    switch weight {
+    case .heavy, .black, .bold: return "NotoSansSC-Bold"
+    case .semibold: return "NotoSansSC-SemiBold"
+    case .medium: return "NotoSansSC-Medium"
+    default: return "NotoSansSC-Regular"
+    }
+}
+
 private struct CarPaletteKey: EnvironmentKey {
     static let defaultValue: CarPalette = .dark
 }

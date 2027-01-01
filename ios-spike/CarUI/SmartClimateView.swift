@@ -121,6 +121,7 @@ struct ClimatePageView: View {
             VStack(spacing: 12) {
                 statusHeader
                 climateEnvRow
+                cabinCard
                 temperatureCard
                 quickActions
                 defrostCard
@@ -182,6 +183,27 @@ struct ClimatePageView: View {
         .padding(.horizontal, 12)
         .frame(maxWidth: .infinity, minHeight: 42)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(p.surface2))
+    }
+
+    private var cabinCard: some View {
+        Image(p.isDark ? "ACCabinDark" : "ACCabinLight")
+            .resizable()
+            .scaledToFill()
+            .frame(maxWidth: .infinity)
+            .frame(height: 210)
+            .clipped()
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(p.hairline, lineWidth: 1))
+            .overlay(alignment: .bottomLeading) {
+                Text("座舱示意 · 按钮功能以实车配置为准")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(Color.black.opacity(0.38)))
+                    .padding(10)
+            }
+            .accessibilityLabel("座舱示意图")
     }
 
     private var temperatureCard: some View {

@@ -263,7 +263,7 @@ struct ControlHomeView: View {
                     RadialGradient(colors: [p.accent.opacity(p.isDark ? 0.28 : 0.16), .clear],
                                    center: .center, startRadius: 8, endRadius: 190)
                         .frame(height: 200)
-                    Image("R7")
+                    Image(p.isDark ? "R7Black" : "R7White")
                         .resizable()
                         .scaledToFit()
                         .frame(maxWidth: .infinity)

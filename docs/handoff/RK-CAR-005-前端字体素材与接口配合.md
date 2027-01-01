@@ -1,6 +1,11 @@
 # RK-CAR-005 · 前端字体、图片素材与接口配合
 
-状态：待处理
+状态：资源已加入（2027-01-01）；剩余见末尾
+
+> 2027-01-01 集成处理：
+> - 字体已加入 `ios-spike/Fonts/`（NotoSansSC-400/500/600/700、Manrope-500/600/700/800，woff2 子集转 ttf），`project.yml` 与 `Info.plist` 已注册 `UIAppFonts`；`CarTheme.swift` 提供 `Font.car(_:weight:)` 与 `Font.carNumber(_:weight:)`。CarUI 内 `.system(size:weight:)` 到 `.car` 的逐处替换留给前端下一轮（避免误替换 SF Symbols）。
+> - 图片已加入 `Art.xcassets`：`R7White` / `R7Black`（首页车图按主题切换）、`R7TopDark` / `R7TopLight`（车辆页俯视车图）、`ACCabinLight` / `ACCabinDark`（智慧空调页座舱横幅）。细化热区与布局仍可由前端继续调整。
+> - 其余（前风挡除雾命令类型、官方执行记录、告警入口、真实账号）仍需真车数据或后续接口接线。
 位置：`ios-spike/CarUI/`、`ios-spike/Car/CarCommand.swift`、`ios-spike/Car/CloudCommandTable.swift`
 提出：`feat/frontend` 前端优化
 

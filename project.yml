@@ -110,6 +110,15 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         UIBackgroundModes: [bluetooth-central, bluetooth-peripheral, location]
+        UIAppFonts:
+          - NotoSansSC-Regular.ttf
+          - NotoSansSC-Medium.ttf
+          - NotoSansSC-SemiBold.ttf
+          - NotoSansSC-Bold.ttf
+          - Manrope-Medium.ttf
+          - Manrope-SemiBold.ttf
+          - Manrope-Bold.ttf
+          - Manrope-ExtraBold.ttf
         NSLocationWhenInUseUsageDescription: 由你选择保存当前停车点或对照步行定位与蓝牙信号。坐标不写入报告。
         NSLocationAlwaysAndWhenInUseUsageDescription: 启用停车围栏后，锁屏进入停车区域时尝试恢复蓝牙扫描。可随时停止并删除停车点。
         NSMotionUsageDescription: 经你允许，仅统计本轮锁屏期间的步数、步行路程及运动状态，用于对照车辆蓝牙信号。
