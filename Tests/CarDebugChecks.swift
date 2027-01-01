@@ -74,7 +74,7 @@ struct CarDebugChecks {
         check(prepared1.manifest.contains("本轮开始：\(ts(date(2027, 1, 1, 11, 0, 0)))"))
         check(prepared1.manifest.contains("固化结束时间：\(ts(endedAt))"))
         check(prepared1.manifest.contains("导出准备时间：\(ts(ref))"))
-        check(prepared1.manifest.contains("最新事件时间（本机日志文本推断）：\(ts(date(2027, 1, 1, 12, 0, 2))"))
+        check(prepared1.manifest.contains("最新事件时间（事件源）：\(ts(date(2027, 1, 1, 12, 0, 2))"))
         check(prepared1.manifest.contains("准备时间晚于该事件"), "preparedAt after event")
         check(prepared1.manifest.contains("采集时间=\(ts(tA))"), "section collection time")
         check(prepared1.text.contains("{\"a\":1}"), "section body in text")
@@ -176,10 +176,13 @@ struct CarDebugChecks {
         check(preparedB.manifest.contains(ts(t1)), "manifest has A time")
         check(preparedB.manifest.contains(ts(t3)), "manifest has B time")
         check(preparedB.manifest.contains("断网失败：请求超时"), "manifest has failure reason")
-        check(preparedB.manifest.contains("上次成功=\(ts(t1))"), "error line points to last success A")
+        check(preparedB.manifest.contains("已恢复错误（1）"), "resolved error listed")
+        check(preparedB.manifest.contains("已恢复=\(ts(t3))"), "error resolved by later success B")
+        check(!preparedB.missingNotes.contains { $0.contains("存在 1 条采集错误") }, "resolved error does not block as missing")
         check(preparedB.text.contains("A-JSON"), "text keeps A")
         check(preparedB.text.contains("B-JSON"), "text keeps B")
         check(preparedB.text.contains("断网失败：请求超时"), "text keeps failure reason")
+        check(preparedB.text.contains("状态：已恢复（后续成功快照 \(ts(t3))）"), "text marks error resolved")
 
         var legacy = DebugLegacyJournal(steps: [
             plainStep(DebugStepID.session, .running, summary: "正在执行…"),
@@ -589,6 +592,198 @@ struct CarDebugChecks {
         check(preparedB.resultItems.count == 8)
         check(prepared1.resultItems.first { $0.id == DebugStepID.session }?.state == .collected)
         check(approach.note == "进地库")
+
+        // MARK: 6. D05 事件源与覆盖核实（真实 BackgroundRuntimeLog）
+        let now = date(2027, 1, 1, 12, 0, 0).timeIntervalSince1970
+        let nowDate = Date(timeIntervalSince1970: now)
+        var emptyLog = BackgroundRuntimeLog()
+        emptyLog.planRetry(at: now, wait: 3600)
+        let emptyText = emptyLog.eventsText(now: now)
+        check(emptyText.contains("暂无后台运行记录"), "zero-event text keeps placeholder")
+        check(emptyText.contains("重试计划"), "zero-event text keeps retry plan")
+        check(DebugExportBuilder.latestEventDate(in: [emptyText], reference: nowDate.addingTimeInterval(5), calendar: cal) == nil, "retry plan time excluded from latestEventDate")
+        let bgSectionText = "后台运行报告\n---- 后台事件明细 ----\n" + emptyText
+        check(DebugSectionQuality.isPlaceholder(sectionID: "background", text: bgSectionText) == true, "background placeholder covers no-events text")
+        let noEventCoverage = DebugExportBuilder.eventCoverage(evidence: DebugLocalEvidence(eventCount: 0, lastEventAt: nil, retryPlanCount: 1, parkingCycleCount: 0), markers: [], collectedAt: nowDate.addingTimeInterval(5))
+        check(noEventCoverage.verified == false, "zero event coverage not verified")
+        check(noEventCoverage.detail.contains("只有重试计划"), "zero event explains retry-only")
+
+        var zeroRound = makeRound(id: "r-zero", startedAt: nowDate.addingTimeInterval(-600))
+        zeroRound.sections = [
+            CollectedSection(id: "background", title: "后台运行", text: bgSectionText),
+            CollectedSection(id: "rawdiag", title: "原始诊断", text: "旧原始诊断内容")
+        ]
+        zeroRound.snapshots = [
+            DebugSectionSnapshot(sectionID: "background", title: "后台运行", text: bgSectionText, collectedAt: nowDate.addingTimeInterval(-10), roundID: "r-zero", isPlaceholder: true),
+            DebugSectionSnapshot(sectionID: "rawdiag", title: "原始诊断", text: "旧原始诊断内容", collectedAt: nowDate.addingTimeInterval(-10), roundID: "r-zero", isPlaceholder: false)
+        ]
+        let zeroPrepared = DebugExportBuilder.makePrepared(DebugExportInput(
+            round: zeroRound,
+            preparedAt: nowDate.addingTimeInterval(5),
+            endedAt: nowDate.addingTimeInterval(5),
+            localRawStatus: .ok,
+            localEvidence: DebugLocalEvidence(eventCount: 0, lastEventAt: nil, retryPlanCount: 1, parkingCycleCount: 1)
+        ))
+        check(zeroPrepared.complete == false, "zero-event package not complete")
+        check(zeroPrepared.missingNotes.contains { $0.contains("事件覆盖未核实") }, "zero-event missing includes coverage")
+        check(zeroPrepared.missingNotes.contains { $0.contains("数据段「后台运行」仅占位/未采集") }, "zero-event missing includes background placeholder")
+        check(zeroPrepared.manifest.contains("未核实"), "zero-event manifest shows unverified")
+        check(zeroPrepared.text.contains("旧原始诊断内容"), "zero-event partial package keeps raw text")
+        check(zeroPrepared.manifest.contains("未写入本地文件"), "zero-event unsaved marker present")
+        let zeroItems = DebugExportBuilder.resultItems(round: zeroRound, runningStepID: nil, hasUsableSceneList: false, localRawStatus: .ok, probeCount: 0, localEvidence: DebugLocalEvidence(eventCount: 0, lastEventAt: nil, retryPlanCount: 1, parkingCycleCount: 1), markers: [])
+        check(zeroItems.first { $0.id == DebugStepID.localLogs }?.state == .unverified, "zero-event localLogs unverified")
+
+        var realLog = BackgroundRuntimeLog()
+        realLog.record("scene", detail: "back", at: now - 10)
+        realLog.planRetry(at: now, wait: 3600)
+        let realText = realLog.eventsText(now: now)
+        let realLatest = DebugExportBuilder.latestEventDate(in: [realText], reference: nowDate.addingTimeInterval(5), calendar: cal)
+        check(realLatest == Date(timeIntervalSince1970: now - 10), "latestEventDate picks real event, not future plan")
+        let realEvidence = DebugLocalEvidence(eventCount: 1, lastEventAt: Date(timeIntervalSince1970: now - 10), retryPlanCount: 1, parkingCycleCount: 1)
+        let realMarkers = [
+            DebugEventMarker(kind: .approach, at: Date(timeIntervalSince1970: now - 20), roundStartedAt: Date(timeIntervalSince1970: now - 30)),
+            DebugEventMarker(kind: .resultSuccess, at: Date(timeIntervalSince1970: now - 5), roundStartedAt: Date(timeIntervalSince1970: now - 30))
+        ]
+        let realCoverage = DebugExportBuilder.eventCoverage(evidence: realEvidence, markers: realMarkers, collectedAt: nowDate.addingTimeInterval(2))
+        check(realCoverage.verified == true, "real event within markers verified")
+        check(realCoverage.detail.contains("已覆盖"), "real event coverage says covered")
+
+        var coveredRound = makeRound(id: "r-covered", startedAt: nowDate.addingTimeInterval(-60))
+        allRequiredSuccess(&coveredRound, at: nowDate)
+        coveredRound.sections = [
+            CollectedSection(id: "env", title: "环境与状态", text: "采集时间：ok"),
+            CollectedSection(id: "cloud-entire", title: "云端 · 整车信息", text: "{\"ok\":1}"),
+            CollectedSection(id: "background", title: "后台运行", text: "后台运行报告\n" + realText),
+            CollectedSection(id: "parking", title: "停车周期与只读影子", text: "停车 1 次")
+        ]
+        coveredRound.snapshots = coveredRound.sections.map {
+            DebugSectionSnapshot(sectionID: $0.id, title: $0.title, text: $0.text, collectedAt: nowDate, roundID: "r-covered", isPlaceholder: DebugSectionQuality.isPlaceholder(sectionID: $0.id, text: $0.text))
+        }
+        coveredRound.markers = realMarkers
+        let coveredPrepared = DebugExportBuilder.makePrepared(DebugExportInput(
+            round: coveredRound,
+            preparedAt: nowDate.addingTimeInterval(2),
+            endedAt: nowDate.addingTimeInterval(2),
+            hasUsableSceneList: false,
+            localRawStatus: .ok,
+            localEvidence: realEvidence
+        ))
+        check(!coveredPrepared.missingNotes.contains { $0.contains("事件覆盖未核实") }, "covered round not blocked by coverage")
+        check(coveredPrepared.manifest.contains("已核实"), "covered round manifest verified")
+
+        let oldEvidence = DebugLocalEvidence(eventCount: 1, lastEventAt: Date(timeIntervalSince1970: now - 120), retryPlanCount: 0, parkingCycleCount: 0)
+        let oldCoverage = DebugExportBuilder.eventCoverage(evidence: oldEvidence, markers: [DebugEventMarker(kind: .approach, at: Date(timeIntervalSince1970: now - 30), roundStartedAt: Date(timeIntervalSince1970: now - 40))], collectedAt: nowDate)
+        check(oldCoverage.verified == false && (oldCoverage.detail.contains("早于手动测试开始") || oldCoverage.detail.contains("只有旧记录")), "old record not covering markers")
+
+        let noMarkerCoverage = DebugExportBuilder.eventCoverage(evidence: realEvidence, markers: [], collectedAt: nowDate)
+        check(noMarkerCoverage.verified == false && noMarkerCoverage.detail.contains("未提供手动测试时间段") && noMarkerCoverage.detail.contains("实际事件范围"), "no markers unverified with range")
+
+        let earlyCollectedCoverage = DebugExportBuilder.eventCoverage(evidence: realEvidence, markers: [
+            DebugEventMarker(kind: .approach, at: Date(timeIntervalSince1970: now - 10), roundStartedAt: Date(timeIntervalSince1970: now - 20)),
+            DebugEventMarker(kind: .resultSuccess, at: Date(timeIntervalSince1970: now + 30), roundStartedAt: Date(timeIntervalSince1970: now - 20))
+        ], collectedAt: nowDate)
+        check(earlyCollectedCoverage.verified == false && earlyCollectedCoverage.detail.contains("早于手动测试结束"), "collect before marker end unverified")
+
+        let parkingShadow = "暂无停车周期记录\n\n当前停车周期...影子摘要..."
+        check(DebugSectionQuality.isPlaceholder(sectionID: "parking", text: parkingShadow) == true, "parking shadow summary still placeholder")
+        check(DebugExportBuilder.isPlaceholder(sectionID: "parking", text: "看起来非空文本", evidence: DebugLocalEvidence(parkingCycleCount: 0)) == true, "parking evidence zero forces placeholder")
+        var parkingRound = makeRound(id: "r-park", startedAt: nowDate)
+        parkingRound.sections = [CollectedSection(id: "parking", title: "停车周期与只读影子", text: parkingShadow)]
+        let parkingPrepared = DebugExportBuilder.makePrepared(DebugExportInput(round: parkingRound, preparedAt: nowDate, endedAt: nowDate, localRawStatus: .ok, localEvidence: DebugLocalEvidence(eventCount: 1, lastEventAt: nowDate, retryPlanCount: 0, parkingCycleCount: 0)))
+        check(parkingPrepared.missingNotes.contains { $0.contains("数据段「停车周期与只读影子」仅占位/未采集") }, "parking zero evidence makes missing")
+
+        // MARK: 7. D06 导出缓存策略
+        var cacheRound = makeRound(id: "r-cache", startedAt: nowDate)
+        cacheRound.sections = [CollectedSection(id: "background", title: "后台运行", text: "bg A")]
+        cacheRound.snapshots = [DebugSectionSnapshot(sectionID: "background", title: "后台运行", text: "bg A", collectedAt: tA, roundID: "r-cache", isPlaceholder: false)]
+        let preparedA = DebugExportBuilder.makePrepared(DebugExportInput(round: cacheRound, preparedAt: tA, endedAt: tA, latestEventAt: tA, revision: 1, localFingerprint: "fpA"))
+        check(DebugExportCachePolicy.canReuse(prepared: preparedA, roundID: "r-cache", revision: 1, localFingerprint: "fpA") == true, "same round/revision/fingerprint reuses")
+        check(DebugExportCachePolicy.canReuse(prepared: preparedA, roundID: "r-cache", revision: 1, localFingerprint: "fpB") == false, "fingerprint change invalidates")
+        check(DebugExportCachePolicy.canReuse(prepared: preparedA, roundID: "r-cache", revision: 2, localFingerprint: "fpA") == false, "revision change invalidates")
+        check(DebugExportCachePolicy.canReuse(prepared: preparedA, roundID: "other", revision: 1, localFingerprint: "fpA") == false, "round change invalidates")
+        check(DebugExportCachePolicy.canReuse(prepared: nil, roundID: "r-cache", revision: 1, localFingerprint: "fpA") == false, "nil not reusable")
+        var cacheRoundB = cacheRound
+        cacheRoundB.sections = [CollectedSection(id: "background", title: "后台运行", text: "bg B")]
+        cacheRoundB.snapshots = [DebugSectionSnapshot(sectionID: "background", title: "后台运行", text: "bg B", collectedAt: t3, roundID: "r-cache", isPlaceholder: false)]
+        let preparedB2 = DebugExportBuilder.makePrepared(DebugExportInput(round: cacheRoundB, preparedAt: t3, endedAt: t3, latestEventAt: t3, revision: 1, localFingerprint: "fpB"))
+        check(preparedB2.text != preparedA.text, "new package B differs")
+        check(preparedB2.text.contains(ts(t3)) || preparedB2.text.contains("bg B"), "new package contains B content")
+        check(preparedA.text.contains("bg A"), "old package A text unchanged")
+        check(!preparedA.text.contains("bg B"), "old package A not polluted by B")
+
+        // MARK: 8. D07 已恢复错误
+        var resolvedRound = makeRound(id: "r-resolved", startedAt: t1)
+        allRequiredSuccess(&resolvedRound, at: t2)
+        resolvedRound.sections = [
+            CollectedSection(id: "env", title: "环境与状态", text: "ok"),
+            CollectedSection(id: "cloud-entire", title: "云端 · 整车信息", text: "{\"ok\":1}")
+        ]
+        resolvedRound.errors = [DebugSectionError(sectionID: "cloud-entire", title: "云端 · 整车信息", message: "断网失败", at: t1, roundID: "r-resolved")]
+        resolvedRound.snapshots = [
+            DebugSectionSnapshot(sectionID: "cloud-entire", title: "云端 · 整车信息", text: "{\"ok\":1}", collectedAt: t2, roundID: "r-resolved", isPlaceholder: false),
+            DebugSectionSnapshot(sectionID: "env", title: "环境与状态", text: "ok", collectedAt: t2, roundID: "r-resolved", isPlaceholder: false)
+        ]
+        check(DebugExportBuilder.errorResolution(for: resolvedRound.errors[0], in: resolvedRound) == t2, "error resolved by later success")
+        check(DebugExportBuilder.unresolvedErrors(in: resolvedRound).isEmpty, "no unresolved errors")
+        check(DebugExportBuilder.resolvedErrors(in: resolvedRound).count == 1, "one resolved error")
+        let resolvedPrepared = DebugExportBuilder.makePrepared(DebugExportInput(round: resolvedRound, preparedAt: t3, endedAt: t3, hasUsableSceneList: false, localRawStatus: .ok))
+        check(resolvedPrepared.complete == true, "resolved error does not block complete")
+        check(!resolvedPrepared.missingNotes.contains { $0.contains("存在 1 条采集错误") }, "resolved error not missing")
+        check(resolvedPrepared.manifest.contains("已恢复错误（1）"), "manifest resolved count")
+        check(resolvedPrepared.manifest.contains("断网失败"), "manifest keeps error reason")
+        check(resolvedPrepared.text.contains("状态：已恢复（后续成功快照 \(ts(t2))）"), "text shows recovered status")
+
+        var twoErrorRound = makeRound(id: "r-twoerr", startedAt: t1)
+        allRequiredSuccess(&twoErrorRound, at: t3)
+        let errEntire = DebugSectionError(sectionID: "cloud-entire", title: "云端 · 整车信息", message: "整车失败", at: t1, roundID: "r-twoerr")
+        let errScene = DebugSectionError(sectionID: "cloud-scene-101", title: "场景详情 101", message: "场景失败", at: t3, roundID: "r-twoerr")
+        twoErrorRound.errors = [errEntire, errScene]
+        twoErrorRound.snapshots = [
+            DebugSectionSnapshot(sectionID: "cloud-entire", title: "云端 · 整车信息", text: "ok", collectedAt: t2, roundID: "r-twoerr", isPlaceholder: false),
+            DebugSectionSnapshot(sectionID: "cloud-scene-100", title: "场景详情 100", text: "old", collectedAt: t1.addingTimeInterval(-60), roundID: "r-twoerr", isPlaceholder: false),
+            DebugSectionSnapshot(sectionID: "cloud-scene-102", title: "场景详情 102", text: "other", collectedAt: date(2027, 1, 1, 9, 15, 0), roundID: "r-twoerr", isPlaceholder: false)
+        ]
+        check(DebugExportBuilder.unresolvedErrors(in: twoErrorRound).count == 1, "one unresolved")
+        check(DebugExportBuilder.unresolvedErrors(in: twoErrorRound).first?.sectionID == "cloud-scene-101", "scene 101 unresolved")
+        check(DebugExportBuilder.errorResolution(for: errScene, in: twoErrorRound) == nil, "scene 101 no resolution")
+        let twoErrPrepared = DebugExportBuilder.makePrepared(DebugExportInput(round: twoErrorRound, preparedAt: t3, endedAt: t3, hasUsableSceneList: false, localRawStatus: .ok))
+        check(twoErrPrepared.complete == false, "unresolved error blocks complete")
+        check(twoErrPrepared.missingNotes.contains { $0.contains("存在 1 条采集错误（未解决") }, "missing note says unresolved")
+        check(twoErrPrepared.manifest.contains("未解决错误（1）"), "manifest unresolved group")
+        check(twoErrPrepared.manifest.contains("已恢复错误（1）"), "manifest resolved group")
+
+        var oldSuccessRound = makeRound(id: "r-oldok", startedAt: t1)
+        oldSuccessRound.errors = [DebugSectionError(sectionID: "cloud-entire", title: "云端 · 整车信息", message: "旧后失败", at: t2, roundID: "r-oldok")]
+        oldSuccessRound.snapshots = [DebugSectionSnapshot(sectionID: "cloud-entire", title: "云端 · 整车信息", text: "old", collectedAt: t1, roundID: "r-oldok", isPlaceholder: false)]
+        check(DebugExportBuilder.errorResolution(for: oldSuccessRound.errors[0], in: oldSuccessRound) == nil, "success before error does not resolve")
+
+        let persistedResolved = DebugPersistedState(version: DebugPersistedState.currentVersion, rounds: [resolvedRound], activeRoundIDByVehicle: ["LSVTEST0000000001": "r-resolved"])
+        let persistedResolvedData = try! JSONEncoder().encode(persistedResolved)
+        let decodedResolved = try! JSONDecoder().decode(DebugPersistedState.self, from: persistedResolvedData)
+        let decodedRound = decodedResolved.rounds.first!
+        check(decodedRound.snapshots.count == resolvedRound.snapshots.count)
+        check(decodedRound.errors.count == resolvedRound.errors.count)
+        check(DebugExportBuilder.errorResolution(for: decodedRound.errors[0], in: decodedRound) == t2, "resolution survives persistence")
+
+        // MARK: 9. D08 任务门
+        var gate = DebugRunGate()
+        let token1 = UUID()
+        check(gate.begin(stepID: DebugStepID.entire, token: token1) == true, "first begin ok")
+        let tokenX = UUID()
+        check(gate.begin(stepID: DebugStepID.entire, token: tokenX) == false, "duplicate begin blocked")
+        check(gate.runningStepID == DebugStepID.entire, "running step unchanged on duplicate")
+        gate.reset()
+        let token2 = UUID()
+        check(gate.begin(stepID: DebugStepID.entire, token: token2) == true, "begin after reset ok")
+        check(gate.finish(token: token1) == false, "old token cannot finish new task")
+        check(gate.runningStepID == DebugStepID.entire, "old finish does not clear running step")
+        check(gate.activeToken == token2, "active token remains new")
+        let token3 = UUID()
+        check(gate.begin(stepID: DebugStepID.entire, token: token3) == false, "still blocked while new task active")
+        check(gate.finish(token: token2) == true, "new token finishes")
+        check(gate.runningStepID == nil && gate.activeToken == nil, "cleared after finish")
+        let token4 = UUID()
+        check(gate.begin(stepID: DebugStepID.entire, token: token4) == true, "begin after finish ok")
 
         print("现场采集复审离线检查通过 \(count) 项")
     }

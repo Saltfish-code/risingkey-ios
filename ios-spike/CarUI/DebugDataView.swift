@@ -57,6 +57,7 @@ struct DebugDataView: View {
             }
             .background(p.bg.ignoresSafeArea())
         }
+        .onAppear { center.refreshLocalLogChangeState() }
         .sheet(isPresented: $showProbe, onDismiss: {
             center.syncProbeStepSummary(opened: false)
         }) {
@@ -211,6 +212,17 @@ struct DebugDataView: View {
             statusRow(icon: "cloud", text: center.cloudLine, tint: p.text2)
             statusRow(icon: "car", text: center.snapshotLine, tint: p.text2)
             statusRow(icon: "internaldrive", text: "本机原始日志：\(center.localRawStatus.label)", tint: rawColor)
+            if let evidence = center.localEvidence {
+                let lastText = evidence.lastEventAt.map { CarDebugCenter.timestamp($0) } ?? "无"
+                statusRow(icon: "waveform.path.ecg",
+                          text: "后台实际事件：\(evidence.eventCount) 条 · 最后事件 \(lastText) · 重试计划 \(evidence.retryPlanCount) 条 · 停车周期 \(evidence.parkingCycleCount) 个",
+                          tint: evidence.eventCount > 0 ? p.text2 : p.amber)
+            }
+            if let coverage = center.localEventCoverage {
+                statusRow(icon: "checkmark.shield",
+                          text: "事件覆盖：\(coverage.verified ? "已核实" : "未核实") · \(coverage.detail)",
+                          tint: coverage.verified ? p.mint : p.amber)
+            }
             statusRow(icon: "list.bullet", text: "有效场景列表：\(center.hasUsableSceneList ? "可用" : "不可用")", tint: center.hasUsableSceneList ? p.text2 : p.amber)
             if let date = center.lastCollectedAt {
                 statusRow(icon: "clock", text: "最近采集：\(CarDebugCenter.timestamp(date)) · \(center.sections.count) 个数据段", tint: p.text3)
@@ -737,6 +749,24 @@ struct DebugDataView: View {
                     .foregroundStyle(p.amber)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if center.localLogsChangedAfterPrepared {
+                Text("已准备包生成后本机日志有新记录（当前包截止 \(CarDebugCenter.timestamp(prepared.endedAt))）")
+                    .font(.car(11, weight: .semibold))
+                    .foregroundStyle(p.amber)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button {
+                    center.resetPreparedExport()
+                    let fresh = center.prepareExport()
+                    sharePayload = PreparedSharePayload(text: fresh.text, roundID: fresh.roundID, complete: fresh.complete)
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.clockwise")
+                        Text("刷新并分享最新日志")
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 40)
+                }
+                .buttonStyle(CarSecondaryButtonStyle())
+            }
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -755,6 +785,12 @@ struct DebugDataView: View {
                 Text(sharedLabel)
                     .font(.car(12, weight: .semibold))
                     .foregroundStyle(p.mint)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if center.localLogsChangedAfterPrepared {
+                Text("已准备包生成后本机日志有新记录：复制/分享会自动重新准备并采集最新第 7 步（旧文件保持不变）。")
+                    .font(.car(11, weight: .semibold))
+                    .foregroundStyle(p.amber)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Text("复制/分享都会先执行同一次显式准备：固化本轮结束时间 → 刷新第 7 步本机日志 → 生成缺项清单与不可变文件（同一状态复用同一份结果）。准备完成不等于已复制/已分享/已写入文件。")
@@ -798,7 +834,7 @@ struct DebugDataView: View {
 
     private func sectionCard(_ section: CollectedSection) -> some View {
         let isOpen = expandedSectionIDs.contains(section.id)
-        let isPlaceholder = DebugSectionQuality.isPlaceholder(sectionID: section.id, text: section.text)
+        let isPlaceholder = center.isSectionPlaceholder(section)
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Button {
@@ -897,16 +933,23 @@ struct DebugDataView: View {
                             .font(.car(11))
                             .foregroundStyle(p.red)
                             .fixedSize(horizontal: false, vertical: true)
-                        Text(center.lastSuccessLabel(for: error.sectionID))
-                            .font(.car(11))
-                            .foregroundStyle(p.amber)
-                            .fixedSize(horizontal: false, vertical: true)
+                        if let resolved = center.errorResolution(error) {
+                            Text("已恢复：后续成功快照 \(CarDebugCenter.timestamp(resolved)) 已覆盖")
+                                .font(.car(11, weight: .semibold))
+                                .foregroundStyle(p.mint)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            Text("未解决 · \(center.lastSuccessLabel(for: error.sectionID))")
+                                .font(.car(11))
+                                .foregroundStyle(p.amber)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(8)
                     .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(p.redSoft))
                 }
-                Text("成功快照不会被失败覆盖；当前显示的仍是上次成功内容。")
+                Text("成功快照不会被后续失败覆盖；保留错误历史，但已恢复（后续成功）的错误不再计入缺项。")
                     .font(.car(11))
                     .foregroundStyle(p.text3)
                     .fixedSize(horizontal: false, vertical: true)
@@ -976,7 +1019,7 @@ struct DebugDataView: View {
     private var markersCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("现场手动标记（相对本轮开始）").font(.car(14, weight: .bold)).foregroundStyle(p.text)
-            Text("可事后补点，按点击时刻记录相对本轮开始的偏移；不要求在接近/到门前先把 App 切到前台，实际事件仍以第 7 步后台事件明细为准。")
+            Text("可事后补点，按点击时刻记录相对本轮开始的偏移；接近/到门/离车/折返/实际结果等标记同时用于核对第 7 步后台事件覆盖时间段；不需要接近前把 App 切到前台，实际事件以第 7 步后台事件明细为准。")
                 .font(.car(11))
                 .foregroundStyle(p.text3)
                 .fixedSize(horizontal: false, vertical: true)

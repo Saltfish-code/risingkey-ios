@@ -179,6 +179,20 @@ enum DebugLocalRawStatus: Equatable {
     }
 }
 
+struct DebugLocalEvidence: Equatable, Codable {
+    var eventCount: Int
+    var lastEventAt: Date?
+    var retryPlanCount: Int
+    var parkingCycleCount: Int
+
+    init(eventCount: Int = 0, lastEventAt: Date? = nil, retryPlanCount: Int = 0, parkingCycleCount: Int = 0) {
+        self.eventCount = eventCount
+        self.lastEventAt = lastEventAt
+        self.retryPlanCount = retryPlanCount
+        self.parkingCycleCount = parkingCycleCount
+    }
+}
+
 struct DebugRound: Identifiable, Equatable, Codable {
     var id: String
     /// 内部隔离键：完整 VIN 或 "unselected" / "legacy"。
@@ -195,6 +209,7 @@ struct DebugRound: Identifiable, Equatable, Codable {
     var markers: [DebugEventMarker]
     var snapshotLine: String
     var lastCollectedAt: Date?
+    var localEvidence: DebugLocalEvidence? = nil
 
     var vehicleLabel: String {
         if vehicleKey.count == 17 {
@@ -399,9 +414,9 @@ enum DebugSectionQuality {
         case "rawdiag":
             return trimmed.hasPrefix("暂无原始诊断文件") || trimmed.hasPrefix("原始诊断文件读取失败")
         case "parking":
-            return trimmed == "暂无停车周期记录"
+            return trimmed.hasPrefix("暂无停车周期记录")
         case "background":
-            return trimmed.contains("暂无后台事件")
+            return trimmed.contains("暂无后台事件") || trimmed.contains("暂无后台运行记录")
         case "field":
             return trimmed.contains("暂无现场摘要") && trimmed.contains("暂无系统日志")
         case "login":
@@ -458,6 +473,41 @@ enum DebugSnapshotQuality {
     }
 }
 
+// MARK: - D06 导出缓存策略
+
+enum DebugExportCachePolicy {
+    static func canReuse(prepared: DebugPreparedExport?, roundID: String, revision: Int, localFingerprint: String) -> Bool {
+        guard let prepared else { return false }
+        return prepared.roundID == roundID && prepared.revision == revision && prepared.localFingerprint == localFingerprint
+    }
+}
+
+// MARK: - D08 任务门
+
+struct DebugRunGate: Equatable {
+    private(set) var runningStepID: String?
+    private(set) var activeToken: UUID?
+
+    mutating func begin(stepID: String, token: UUID) -> Bool {
+        guard runningStepID == nil else { return false }
+        runningStepID = stepID
+        activeToken = token
+        return true
+    }
+
+    mutating func finish(token: UUID) -> Bool {
+        guard activeToken == token else { return false }
+        runningStepID = nil
+        activeToken = nil
+        return true
+    }
+
+    mutating func reset() {
+        runningStepID = nil
+        activeToken = nil
+    }
+}
+
 // MARK: - 导出准备（D01/D02/D04：清单、不可变文本、结果分类、最新事件解析）
 
 enum DebugResultState: String, Equatable {
@@ -502,6 +552,7 @@ struct DebugPreparedExport: Identifiable, Equatable {
     let complete: Bool
     let missingNotes: [String]
     let resultItems: [DebugResultItem]
+    let localFingerprint: String
 }
 
 struct DebugExportInput {
@@ -521,6 +572,13 @@ struct DebugExportInput {
     var fileURL: URL? = nil
     var fileSaved: Bool = false
     var fileError: String? = nil
+    var localEvidence: DebugLocalEvidence? = nil
+    var localFingerprint: String = ""
+}
+
+struct DebugEventCoverage: Equatable {
+    let verified: Bool
+    let detail: String
 }
 
 enum DebugExportBuilder {
@@ -540,6 +598,74 @@ enum DebugExportBuilder {
         DebugStepID.probe: "车控字段探测（需人在车旁）"
     ]
 
+    static func isPlaceholder(sectionID: String, text: String, evidence: DebugLocalEvidence?) -> Bool {
+        if DebugSectionQuality.isPlaceholder(sectionID: sectionID, text: text) {
+            return true
+        }
+        guard let evidence else { return false }
+        if sectionID == "background" {
+            return evidence.eventCount == 0
+        }
+        if sectionID == "parking" {
+            return evidence.parkingCycleCount == 0
+        }
+        return false
+    }
+
+    static func eventCoverage(evidence: DebugLocalEvidence, markers: [DebugEventMarker], collectedAt: Date) -> DebugEventCoverage {
+        let ts: (Date) -> String = { DebugTimeFormat.timestamp($0) }
+        if evidence.eventCount <= 0 {
+            if evidence.retryPlanCount > 0 {
+                return DebugEventCoverage(verified: false, detail: "只有重试计划（\(evidence.retryPlanCount) 条），没有实际后台事件")
+            }
+            return DebugEventCoverage(verified: false, detail: "没有实际后台事件（0 条）")
+        }
+        guard let last = evidence.lastEventAt else {
+            return DebugEventCoverage(verified: false, detail: "事件条数 \(evidence.eventCount) 但缺少最后事件时间")
+        }
+        if markers.isEmpty {
+            return DebugEventCoverage(verified: false, detail: "未提供手动测试时间段；实际事件范围：最后事件 \(ts(last))，采集 \(ts(collectedAt))")
+        }
+        let markerDates = markers.map(\.at).sorted()
+        guard let windowStart = markerDates.first, let windowEnd = markerDates.last else {
+            return DebugEventCoverage(verified: false, detail: "未提供手动测试时间段；实际事件范围：最后事件 \(ts(last))，采集 \(ts(collectedAt))")
+        }
+        if last < windowStart {
+            // 允许事后打开向导：刚完成实测但事件早于手动标记/向导打开时，不直接判为旧记录。
+            let age = max(0, collectedAt.timeIntervalSince(last))
+            let note: String
+            if age <= 6 * 3600 {
+                let minutes = max(1, Int((age / 60).rounded()))
+                note = "；距采集约 \(minutes) 分钟，可能是打开向导/标记前的实测记录，未核实覆盖本次测试"
+            } else {
+                note = "；距采集已超过 6 小时，只有旧记录"
+            }
+            return DebugEventCoverage(verified: false, detail: "最新事件时间 \(ts(last)) 早于手动测试开始 \(ts(windowStart))\(note)")
+        }
+        if collectedAt < windowEnd {
+            return DebugEventCoverage(verified: false, detail: "采集时间 \(ts(collectedAt)) 早于手动测试结束 \(ts(windowEnd))，请重新采集第 7 步")
+        }
+        return DebugEventCoverage(verified: true, detail: "已覆盖手动测试时间段 \(ts(windowStart)) ～ \(ts(windowEnd))（最新事件 \(ts(last))，采集 \(ts(collectedAt))）")
+    }
+
+    static func errorResolution(for error: DebugSectionError, in round: DebugRound) -> Date? {
+        let matches: (DebugSectionSnapshot) -> Bool = { snapshot in
+            guard !snapshot.isPlaceholder else { return false }
+            guard snapshot.collectedAt > error.at else { return false }
+            if snapshot.sectionID == error.sectionID { return true }
+            return error.sectionID == "cloud-scene-" && snapshot.sectionID.hasPrefix("cloud-scene-")
+        }
+        return round.snapshots.filter(matches).map(\.collectedAt).max()
+    }
+
+    static func unresolvedErrors(in round: DebugRound) -> [DebugSectionError] {
+        round.errors.filter { errorResolution(for: $0, in: round) == nil }
+    }
+
+    static func resolvedErrors(in round: DebugRound) -> [DebugSectionError] {
+        round.errors.filter { errorResolution(for: $0, in: round) != nil }
+    }
+
     /// "+mm:ss"；超过 60 分钟用 "+hh:mm:ss"。
     static func formatOffset(_ seconds: TimeInterval) -> String {
         let total = Int(max(0, seconds.rounded(.down)))
@@ -553,14 +679,20 @@ enum DebugExportBuilder {
     }
 
     /// 解析文本中的 "yyyy-MM-dd HH:mm:ss" 与后台事件行 "MM-dd HH:mm:ss"，
-    /// 返回最大且不晚于 reference+86400 的 Date；解析不到返回 nil。
+    /// 返回最大且不晚于 reference+300s 的 Date；解析不到返回 nil。
     static func latestEventDate(in texts: [String], reference: Date, calendar: Calendar = .current) -> Date? {
-        let joined = texts.filter { !$0.isEmpty }.joined(separator: "\n")
+        let filteredLines = texts
+            .filter { !$0.isEmpty }
+            .flatMap { $0.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) }
+            .filter { line in
+                !(line.contains("计划=") || line.contains("重试计划") || line.contains("计划:"))
+            }
+        let joined = filteredLines.joined(separator: "\n")
         guard !joined.isEmpty else { return nil }
         let pattern = "(?<!\\d)(\\d{4})-(\\d{2})-(\\d{2}) (\\d{2}):(\\d{2}):(\\d{2})|(?<![\\d-])(\\d{2})-(\\d{2}) (\\d{2}):(\\d{2}):(\\d{2})"
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
         let ns = joined as NSString
-        let cutoff = reference.addingTimeInterval(86400)
+        let cutoff = reference.addingTimeInterval(300)
         let referenceYear = calendar.component(.year, from: reference)
         var best: Date?
         let matches = regex.matches(in: joined, range: NSRange(location: 0, length: ns.length))
@@ -636,7 +768,7 @@ enum DebugExportBuilder {
     }
 
     /// 依次生成 8 项结果分类：session、vehicles、entire、driver、sceneList、sceneDetails、localLogs、probe。
-    static func resultItems(round: DebugRound, runningStepID: String?, hasUsableSceneList: Bool, localRawStatus: DebugLocalRawStatus, probeCount: Int) -> [DebugResultItem] {
+    static func resultItems(round: DebugRound, runningStepID: String?, hasUsableSceneList: Bool, localRawStatus: DebugLocalRawStatus, probeCount: Int, localEvidence: DebugLocalEvidence? = nil, markers: [DebugEventMarker] = []) -> [DebugResultItem] {
         var items: [DebugResultItem] = []
         for stepID in stepOrder {
             let step = round.steps.first(where: { $0.id == stepID })
@@ -680,6 +812,37 @@ enum DebugExportBuilder {
                 if status == .failed {
                     state = .failed
                     detail = "采集失败：\(failureText)；\(successContext)"
+                } else if let evidence = localEvidence {
+                    let collectedAt = round.snapshots
+                        .filter { $0.sectionID == "rawdiag" || $0.sectionID == "background" }
+                        .map(\.collectedAt)
+                        .max() ?? round.lastCollectedAt ?? round.endedAt ?? Date()
+                    let cov = eventCoverage(evidence: evidence, markers: markers, collectedAt: collectedAt)
+                    if !cov.verified {
+                        state = .unverified
+                        detail = "未核实：\(cov.detail)\(summary.isEmpty ? "" : "；\(summary)")"
+                    } else {
+                        switch localRawStatus {
+                        case .missing:
+                            state = .unverified
+                            detail = "未核实：本机摘要已采，原始诊断文件缺失（RisingKeyRawDiag.log）\(summary.isEmpty ? "" : "；\(summary)")"
+                        case .readFailed(let message):
+                            state = .unverified
+                            detail = "未核实：本机摘要已采，原始诊断文件读取失败：\(message)\(summary.isEmpty ? "" : "；\(summary)")"
+                        case .ok:
+                            switch status {
+                            case .success, .warning:
+                                state = .collected
+                                detail = summary.isEmpty ? "本机摘要与原始诊断文件已采集" : summary
+                            case .skipped:
+                                state = .optionalSkipped
+                                detail = "可选跳过：\(summary.isEmpty ? "已跳过" : summary)"
+                            default:
+                                state = .unverified
+                                detail = "未核实：\(summary.isEmpty ? "尚未刷新本机日志（\(status.label)）" : summary)"
+                            }
+                        }
+                    }
                 } else {
                     switch localRawStatus {
                     case .missing:
@@ -748,7 +911,13 @@ enum DebugExportBuilder {
         let round = input.round
         let ts: (Date) -> String = { DebugTimeFormat.timestamp($0) }
         let requiredIDs = DebugWizardPolicy.requiredStepIDs(hasUsableSceneList: input.hasUsableSceneList)
-        let validSections = round.sections.filter { !DebugSectionQuality.isPlaceholder(sectionID: $0.id, text: $0.text) }
+        let placeholder: (CollectedSection) -> Bool = { section in
+            isPlaceholder(sectionID: section.id, text: section.text, evidence: input.localEvidence)
+        }
+        let validSections = round.sections.filter { !placeholder($0) }
+        let coverage: DebugEventCoverage? = input.localEvidence.map {
+            eventCoverage(evidence: $0, markers: round.markers, collectedAt: input.endedAt)
+        }
 
         // 1) 缺项
         var rawNotes: [String] = []
@@ -773,14 +942,18 @@ enum DebugExportBuilder {
             let title = step?.title ?? defaultStepTitles[runningID] ?? runningID
             rawNotes.append("步骤「\(title)」正在执行（尚未完成）")
         }
-        for section in round.sections where DebugSectionQuality.isPlaceholder(sectionID: section.id, text: section.text) {
+        for section in round.sections where placeholder(section) {
             rawNotes.append("数据段「\(section.title)」仅占位/未采集")
         }
         if validSections.isEmpty {
             rawNotes.append("本轮尚未采集任何有效数据段（仅向导记录）")
         }
-        if !round.errors.isEmpty {
-            rawNotes.append("存在 \(round.errors.count) 条采集错误（见最近采集错误）")
+        let unresolved = unresolvedErrors(in: round)
+        if !unresolved.isEmpty {
+            rawNotes.append("存在 \(unresolved.count) 条采集错误（未解决，见最近采集错误）")
+        }
+        if let coverage, !coverage.verified {
+            rawNotes.append("事件覆盖未核实：\(coverage.detail)")
         }
         switch input.localRawStatus {
         case .ok:
@@ -848,21 +1021,29 @@ enum DebugExportBuilder {
             m.append("- 无数据段")
         } else {
             for section in round.sections {
-                let placeholder = DebugSectionQuality.isPlaceholder(sectionID: section.id, text: section.text)
+                let isPlaceholderSection = placeholder(section)
                 let latest = DebugHistoryPolicy.latestSnapshot(for: section.id, in: round.snapshots, includePlaceholder: true)?.collectedAt
                 let timeText = latest.map(ts) ?? "未记录"
-                m.append("- \(section.title) [\(section.id)] · 采集时间=\(timeText) · 状态=\(placeholder ? "仅占位（未采集）" : "正常") · 字数=\(section.charCount)")
+                m.append("- \(section.title) [\(section.id)] · 采集时间=\(timeText) · 状态=\(isPlaceholderSection ? "仅占位（未采集）" : "正常") · 字数=\(section.charCount)")
             }
         }
 
         if let eventAt = input.latestEventAt {
             let relation = input.preparedAt >= eventAt ? "晚于" : "早于"
             let gap = Int(abs(input.preparedAt.timeIntervalSince(eventAt)))
-            m.append("最新事件时间（本机日志文本推断）：\(ts(eventAt))；准备时间\(relation)该事件（相差 \(gap) 秒）")
+            m.append("最新事件时间（事件源）：\(ts(eventAt))；准备时间\(relation)该事件（相差 \(gap) 秒）")
         } else {
             m.append("最新事件时间：无法确认（本机日志文本未解析到事件时间，无法确认是否覆盖最新后台事件）")
         }
         m.append("本机原始日志状态：\(input.localRawStatus.label)")
+
+        if let evidence = input.localEvidence {
+            m.append("---------------- 本机事件与停车证据 ----------------")
+            let lastEvent = evidence.lastEventAt.map(ts) ?? "无"
+            m.append("- 后台实际事件：\(evidence.eventCount) 条；最后事件时间=\(lastEvent)；重试计划=\(evidence.retryPlanCount) 条（不计入事件时间）；停车周期=\(evidence.parkingCycleCount) 个")
+            let coverageText = coverage.map { ($0.verified ? "已核实" : "未核实") + "：\($0.detail)" } ?? "未核实：缺少覆盖核实结果"
+            m.append("- 本次测试覆盖核实：\(coverageText)")
+        }
 
         var snapshotSectionIDs: [String] = []
         for snapshot in round.snapshots where !snapshotSectionIDs.contains(snapshot.sectionID) {
@@ -886,15 +1067,32 @@ enum DebugExportBuilder {
         if round.errors.isEmpty {
             m.append("无采集错误")
         } else {
-            for error in round.errors.sorted(by: { $0.at < $1.at }) {
-                let related = round.snapshots.filter { snapshot in
-                    guard !snapshot.isPlaceholder else { return false }
-                    if snapshot.sectionID == error.sectionID { return true }
-                    return snapshot.sectionID.hasPrefix("cloud-scene-") && error.sectionID.hasPrefix("cloud-scene-")
+            let unresolvedList = round.errors.filter { errorResolution(for: $0, in: round) == nil }.sorted { $0.at < $1.at }
+            let resolvedList = round.errors.filter { errorResolution(for: $0, in: round) != nil }.sorted { $0.at < $1.at }
+            m.append("未解决错误（\(unresolvedList.count)）：")
+            if unresolvedList.isEmpty {
+                m.append("无")
+            } else {
+                for error in unresolvedList {
+                    let related = round.snapshots.filter { snapshot in
+                        guard !snapshot.isPlaceholder else { return false }
+                        if snapshot.sectionID == error.sectionID { return true }
+                        return snapshot.sectionID.hasPrefix("cloud-scene-") && error.sectionID.hasPrefix("cloud-scene-")
+                    }
+                    let lastOK = related.filter { $0.collectedAt <= error.at }.map { $0.collectedAt }.max()
+                    let lastOKText = lastOK.map(ts) ?? "尚无成功记录"
+                    m.append("- \(ts(error.at)) · \(error.title)（\(error.sectionID)）· \(error.message) · 上次成功=\(lastOKText)")
                 }
-                let lastOK = related.filter { $0.collectedAt <= error.at }.map { $0.collectedAt }.max()
-                let lastOKText = lastOK.map(ts) ?? "尚无成功记录"
-                m.append("- \(ts(error.at)) · \(error.title)（\(error.sectionID)）· \(error.message) · 上次成功=\(lastOKText)")
+            }
+            m.append("已恢复错误（\(resolvedList.count)）——后续成功快照已覆盖：")
+            if resolvedList.isEmpty {
+                m.append("已恢复错误：无")
+            } else {
+                for error in resolvedList {
+                    let resolvedAt = errorResolution(for: error, in: round)
+                    let resolvedText = resolvedAt.map(ts) ?? "未知时间"
+                    m.append("- \(ts(error.at)) · \(error.title)（\(error.sectionID)）· 原因=\(error.message) · 已恢复=\(resolvedText)")
+                }
             }
         }
 
@@ -979,10 +1177,10 @@ enum DebugExportBuilder {
             t.append("")
         } else {
             for section in round.sections {
-                let placeholder = DebugSectionQuality.isPlaceholder(sectionID: section.id, text: section.text)
+                let isPlaceholderSection = placeholder(section)
                 let latest = DebugHistoryPolicy.latestSnapshot(for: section.id, in: round.snapshots, includePlaceholder: true)?.collectedAt
                 let timeText = latest.map(ts) ?? "未记录"
-                let stateText = placeholder ? "仅占位（未采集）" : "正常"
+                let stateText = isPlaceholderSection ? "仅占位（未采集）" : "正常"
                 t.append("==================== \(section.title) [\(section.id)] · 采集时间=\(timeText) · \(stateText) ====================")
                 t.append(section.text)
                 t.append("")
@@ -1012,6 +1210,11 @@ enum DebugExportBuilder {
             for error in round.errors.sorted(by: { $0.at < $1.at }) {
                 t.append("[\(ts(error.at))] \(error.title) [\(error.sectionID)] · roundID=\(error.roundID)")
                 t.append(error.message)
+                if let resolvedAt = errorResolution(for: error, in: round) {
+                    t.append("状态：已恢复（后续成功快照 \(ts(resolvedAt))）")
+                } else {
+                    t.append("状态：未解决")
+                }
                 t.append("")
             }
         }
@@ -1047,7 +1250,9 @@ enum DebugExportBuilder {
             runningStepID: input.runningStepID,
             hasUsableSceneList: input.hasUsableSceneList,
             localRawStatus: input.localRawStatus,
-            probeCount: input.probeCount
+            probeCount: input.probeCount,
+            localEvidence: input.localEvidence,
+            markers: round.markers
         )
 
         return DebugPreparedExport(
@@ -1063,7 +1268,8 @@ enum DebugExportBuilder {
             fileError: input.fileError,
             complete: complete,
             missingNotes: notes,
-            resultItems: items
+            resultItems: items,
+            localFingerprint: input.localFingerprint
         )
     }
 }

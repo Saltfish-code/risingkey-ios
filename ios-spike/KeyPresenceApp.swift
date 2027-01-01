@@ -765,6 +765,24 @@ final class PresenceModel: ObservableObject {
         _ = backgroundRuntimeRevision
         return runtimeLog.eventsText(now: Date().timeIntervalSince1970)
     }
+    var backgroundRuntimeEventCount: Int {
+        _ = backgroundRuntimeRevision
+        return runtimeLog.events.count
+    }
+    var backgroundRuntimeLastEventAt: Date? {
+        _ = backgroundRuntimeRevision
+        guard let t = runtimeLog.events.map(\.t).max() else { return nil }
+        return Date(timeIntervalSince1970: t)
+    }
+    var backgroundRuntimeRetryPlanCount: Int {
+        _ = backgroundRuntimeRevision
+        return runtimeLog.tasks.count
+    }
+    var parkingCycleCount: Int {
+        _ = parkingRevision
+        _ = shadowRevision
+        return parkingTracker.allCycles.count
+    }
     var parkingCyclesText: String {
         _ = parkingRevision
         _ = shadowRevision

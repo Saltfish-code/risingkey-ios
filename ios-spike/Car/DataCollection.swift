@@ -71,6 +71,7 @@ final class CarDebugCenter: ObservableObject {
     @Published private(set) var markers: [DebugEventMarker] = []
     @Published private(set) var storageWarning: String?
     @Published private(set) var preparedExport: DebugPreparedExport?
+    @Published private(set) var localEvidence: DebugLocalEvidence?
 
     let probeRunner = ProbeRunner()
     private let model: PresenceModel
@@ -88,6 +89,11 @@ final class CarDebugCenter: ObservableObject {
     private var roundEpoch = UUID()
     /// 本轮最近一次本机日志采集解析到的最新事件时间。
     private var latestLocalEventAt: Date?
+    /// 观察 PresenceModel 的本机日志变化，用于 D06 提示“已准备包后有新记录”。
+    private var localLogObserver: AnyCancellable?
+    @Published private(set) var localLogsChangedAfterPrepared = false
+    /// D08：只有持有当前 token 的任务能清理自己的 runningStepID。
+    private var runGate = DebugRunGate()
     /// init 阶段避免 refreshSession 触发轮次切换。
     private var didLoadState = false
     /// 当前 live 轮次归属的车辆隔离键（完整 VIN / "unselected" / "legacy"）。
@@ -100,6 +106,10 @@ final class CarDebugCenter: ObservableObject {
         loadState()
         didLoadState = true
         syncProbeStepSummary()
+        localLogObserver = model.objectWillChange.sink { [weak self] _ in
+            Task { @MainActor [weak self] in self?.refreshLocalLogChangeState() }
+        }
+        refreshLocalLogChangeState()
     }
 
     static func makeDefaultSteps() -> [DebugStepRecord] {
@@ -191,7 +201,8 @@ final class CarDebugCenter: ObservableObject {
             errors: latestErrors,
             markers: markers,
             snapshotLine: snapshotLine,
-            lastCollectedAt: lastCollectedAt
+            lastCollectedAt: lastCollectedAt,
+            localEvidence: localEvidence
         )
     }
 
@@ -220,7 +231,9 @@ final class CarDebugCenter: ObservableObject {
         markers = round.markers
         snapshotLine = round.snapshotLine.isEmpty ? "车况摘要：尚未采集" : round.snapshotLine
         lastCollectedAt = round.lastCollectedAt
+        localEvidence = round.localEvidence
         runningStepID = nil
+        runGate.reset()
         isCollecting = false
         preparedExport = nil
         latestLocalEventAt = nil
@@ -240,7 +253,10 @@ final class CarDebugCenter: ObservableObject {
         snapshotLine = "车况摘要：尚未采集"
         lastCollectedAt = nil
         latestLocalEventAt = nil
+        localEvidence = nil
+        localLogsChangedAfterPrepared = false
         runningStepID = nil
+        runGate.reset()
         isCollecting = false
         preparedExport = nil
     }
@@ -282,8 +298,10 @@ final class CarDebugCenter: ObservableObject {
         }
         roundEpoch = UUID()
         runningStepID = nil
+        runGate.reset()
         isCollecting = false
         preparedExport = nil
+        localLogsChangedAfterPrepared = false
         stateRevision += 1
         updateVehicleContextLabel()
         refreshResumableRound()
@@ -316,8 +334,10 @@ final class CarDebugCenter: ObservableObject {
         applyRound(target)
         roundEpoch = UUID()
         runningStepID = nil
+        runGate.reset()
         isCollecting = false
         preparedExport = nil
+        localLogsChangedAfterPrepared = false
         stateRevision += 1
         updateVehicleContextLabel()
         refreshResumableRound()
@@ -330,6 +350,44 @@ final class CarDebugCenter: ObservableObject {
         markers.append(DebugEventMarker(kind: kind, at: now, roundStartedAt: roundStartedAt))
         stateRevision += 1
         persistJournal()
+    }
+
+    /// D06：本机日志/事件/原始诊断文件变化指纹（不写入状态）。
+    private func currentLocalLogFingerprint() -> String {
+        let rawURL = model.rawDiagFileURLForExport
+        let attrs = try? FileManager.default.attributesOfItem(atPath: rawURL.path)
+        let rawMod = (attrs?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? -1
+        let rawSize = (attrs?[.size] as? NSNumber)?.intValue ?? -1
+        return [
+            "br:\(model.backgroundRuntimeRevision)",
+            "pr:\(model.parkingRevision)",
+            "sr:\(model.shadowRevision)",
+            "ev:\(model.backgroundRuntimeEventCount)",
+            "raw:\(rawMod):\(rawSize)",
+            "logs:\(model.fullLog.count):\(model.fieldSummaryText.count):\(model.smsSummary.count)"
+        ].joined(separator: "|")
+    }
+
+    func refreshLocalLogChangeState() {
+        if let prepared = preparedExport, prepared.roundID == roundID {
+            localLogsChangedAfterPrepared = prepared.localFingerprint != currentLocalLogFingerprint()
+        } else {
+            localLogsChangedAfterPrepared = false
+        }
+    }
+
+    func isSectionPlaceholder(_ section: CollectedSection) -> Bool {
+        DebugExportBuilder.isPlaceholder(sectionID: section.id, text: section.text, evidence: localEvidence)
+    }
+
+    var localEventCoverage: DebugEventCoverage? {
+        guard let evidence = localEvidence else { return nil }
+        let collected = roundEndedAt ?? lastCollectedAt ?? Date()
+        return DebugExportBuilder.eventCoverage(evidence: evidence, markers: markers, collectedAt: collected)
+    }
+
+    func errorResolution(_ error: DebugSectionError) -> Date? {
+        DebugExportBuilder.errorResolution(for: error, in: currentRoundSnapshot())
     }
 
     func sectionCollectedAt(_ section: CollectedSection) -> Date? {
@@ -401,7 +459,9 @@ final class CarDebugCenter: ObservableObject {
             runningStepID: runningStepID,
             hasUsableSceneList: hasUsableSceneList,
             localRawStatus: localRawStatus,
-            probeCount: probeRunner.records.count
+            probeCount: probeRunner.records.count,
+            localEvidence: localEvidence,
+            markers: markers
         )
     }
 
@@ -513,6 +573,7 @@ final class CarDebugCenter: ObservableObject {
         roundEpoch = UUID()
         roundID = UUID().uuidString
         runningStepID = nil
+        runGate.reset()
         isCollecting = false
         archivedRounds = []
         steps = Self.makeDefaultSteps()
@@ -523,10 +584,12 @@ final class CarDebugCenter: ObservableObject {
         snapshotLine = "车况摘要：尚未采集"
         lastCollectedAt = nil
         latestLocalEventAt = nil
+        localEvidence = nil
         roundStartedAt = Date()
         roundEndedAt = nil
         vehicleKey = currentVehicleKey
         preparedExport = nil
+        localLogsChangedAfterPrepared = false
         stateRevision += 1
         updateVehicleContextLabel()
         refreshResumableRound()
@@ -664,22 +727,26 @@ final class CarDebugCenter: ObservableObject {
     private func runCloudStep(id: String, ctx: AsyncContext? = nil, operation: @escaping () async -> DebugStepResult) async {
         guard runningStepID == nil else { return }
         let context = ctx ?? captureContext()
-        runningStepID = id
+        let taskToken = UUID()
+        guard runGate.begin(stepID: id, token: taskToken) else { return }
+        runningStepID = runGate.runningStepID
         markStepRunning(id)
         persistJournal()
         let result = await operation()
-        // 清空 / 新轮 / 切车后，晚到的结果必须丢弃，且不能清掉新轮的状态。
-        guard !isStale(context) else {
-            if roundID == context.roundID && runningStepID == id { runningStepID = nil }
-            return
+        // 只允许本次任务清理自己的状态：若新任务已占用 gate（token 不同），finish 返回 false，绝不会清掉新任务的 runningStepID。
+        let isCurrentContext = !isStale(context)
+        if isCurrentContext {
+            updateStep(id, status: result.status, summary: result.summary, guidance: result.guidance)
+            let now = Date()
+            lastCollectedAt = now
+            if !isCollecting && runningStepID == id {
+                roundEndedAt = now
+            }
         }
-        updateStep(id, status: result.status, summary: result.summary, guidance: result.guidance)
-        if runningStepID == id { runningStepID = nil }
-        let now = Date()
-        lastCollectedAt = now
-        if !isCollecting && runningStepID == nil {
-            roundEndedAt = now
+        if runGate.finish(token: taskToken) {
+            runningStepID = runGate.runningStepID
         }
+        guard isCurrentContext else { return }
         stateRevision += 1
         persistJournal()
     }
@@ -688,13 +755,14 @@ final class CarDebugCenter: ObservableObject {
     private func runLocalLogsNow(recordStep: Bool) {
         let reference = Date()
         let result = collectLocalSectionsDetailed(reference: reference)
+        localEvidence = result.evidence
+        latestLocalEventAt = result.latestEventAt
         for section in result.sections {
-            let placeholder = DebugSectionQuality.isPlaceholder(sectionID: section.id, text: section.text)
+            let placeholder = DebugExportBuilder.isPlaceholder(sectionID: section.id, text: section.text, evidence: result.evidence)
             upsertSuccessSection(id: section.id, title: section.title, text: section.text, collectedAt: reference, isPlaceholder: placeholder, persist: false)
         }
-        latestLocalEventAt = result.latestEventAt
         if recordStep {
-            let outcome = localLogsStepOutcome(result)
+            let outcome = localLogsStepOutcome(result, reference: reference, markers: markers)
             updateStep(DebugStepID.localLogs, status: outcome.status, summary: outcome.summary, guidance: outcome.guidance)
         }
         let now = Date()
@@ -1026,7 +1094,7 @@ final class CarDebugCenter: ObservableObject {
     // MARK: - 本机日志/云端辅助
 
     /// 采集本机日志文本（不写状态）。rawdiag 读不到时区分「缺失」与「读取失败」。
-    private func collectLocalSectionsDetailed(reference: Date) -> (sections: [CollectedSection], rawStatus: DebugLocalRawStatus, latestEventAt: Date?) {
+    private func collectLocalSectionsDetailed(reference: Date) -> (sections: [CollectedSection], rawStatus: DebugLocalRawStatus, latestEventAt: Date?, evidence: DebugLocalEvidence) {
         let stageText: String
         switch model.stage {
         case .ready: stageText = "已登录"
@@ -1073,26 +1141,34 @@ final class CarDebugCenter: ObservableObject {
         let rawStatus = rawOutcome.rawStatus
         out.append(CollectedSection(id: "rawdiag", title: "原始诊断 RisingKeyRawDiag.log", text: rawOutcome.rawText))
 
-        let latestEventAt = DebugExportBuilder.latestEventDate(in: [model.backgroundRuntimeEventsText], reference: reference)
-        return (out, rawStatus, latestEventAt)
+        let evidence = DebugLocalEvidence(
+            eventCount: model.backgroundRuntimeEventCount,
+            lastEventAt: model.backgroundRuntimeLastEventAt,
+            retryPlanCount: model.backgroundRuntimeRetryPlanCount,
+            parkingCycleCount: model.parkingCycleCount
+        )
+        return (out, rawStatus, evidence.lastEventAt, evidence)
     }
 
-    private func localLogsStepOutcome(_ result: (sections: [CollectedSection], rawStatus: DebugLocalRawStatus, latestEventAt: Date?)) -> DebugStepResult {
+    private func localLogsStepOutcome(_ result: (sections: [CollectedSection], rawStatus: DebugLocalRawStatus, latestEventAt: Date?, evidence: DebugLocalEvidence), reference: Date, markers: [DebugEventMarker]) -> DebugStepResult {
         let count = result.sections.count
+        let coverage = DebugExportBuilder.eventCoverage(evidence: result.evidence, markers: markers, collectedAt: reference)
+        let coverageText = coverage.verified ? "事件覆盖已核实：\(coverage.detail)" : "事件覆盖未核实：\(coverage.detail)"
+        let coverageGuidance: String? = coverage.verified ? nil : "可事后手动标记接近/到门/离车/折返/实际结果，或离车后稍候重新执行第 7 步以覆盖最新后台事件；未核实时仍可导出部分包。"
         switch result.rawStatus {
         case .ok:
-            let outcome: DebugStepResult = (.success, "本机日志已刷新（\(count) 段），原始诊断文件正常。", nil)
-            return outcome
+            if coverage.verified {
+                return (.success, "本机日志已刷新（\(count) 段），原始诊断文件正常；\(coverageText)", nil)
+            }
+            return (.warning, "本机日志已刷新（\(count) 段），原始诊断文件正常；\(coverageText)。未核实不影响导出部分包。", coverageGuidance)
         case .missing:
-            let outcome: DebugStepResult = (.warning,
-                                           "本机日志已刷新（\(count) 段）。未发现原始诊断文件，已保留可用摘要。",
-                                           "先运行一轮无感后再执行第 7 步，可补齐原始诊断文件；缺失时仍可导出部分包。")
-            return outcome
+            let summary = "本机日志已刷新（\(count) 段）。未发现原始诊断文件，已保留可用摘要；\(coverageText)。"
+            let baseGuidance = "先运行一轮无感后再执行第 7 步，可补齐原始诊断文件；缺失时仍可导出部分包。"
+            return (.warning, summary, coverageGuidance.map { baseGuidance + " " + $0 } ?? baseGuidance)
         case .readFailed(let message):
-            let outcome: DebugStepResult = (.warning,
-                                           "本机日志已刷新（\(count) 段）。原始诊断文件读取失败：\(message)；已保留可用摘要。",
-                                           "可稍后重试第 7 步重新读取原始诊断文件；导出会标记该缺项，不影响导出其余本机摘要。")
-            return outcome
+            let summary = "本机日志已刷新（\(count) 段）。原始诊断文件读取失败：\(message)；已保留可用摘要；\(coverageText)。"
+            let baseGuidance = "可稍后重试第 7 步重新读取原始诊断文件；导出会标记该缺项，不影响导出其余本机摘要。"
+            return (.warning, summary, coverageGuidance.map { baseGuidance + " " + $0 } ?? baseGuidance)
         }
     }
 
@@ -1163,8 +1239,11 @@ final class CarDebugCenter: ObservableObject {
 
     @discardableResult
     func prepareExport() -> DebugPreparedExport {
-        // 1. 复制/分享共用同一份不可变结果。
-        if let existing = preparedExport, existing.roundID == roundID, existing.revision == stateRevision {
+        let fingerprintBefore = currentLocalLogFingerprint()
+        // 1. 同一快照（轮次/向导修订/本机日志指纹都未变）时复制/分享共用同一份不可变结果；
+        //    若后台新增了事件/日志或原始文件变化，指纹不同会重新采集本机段生成新包。
+        if let existing = preparedExport,
+           DebugExportCachePolicy.canReuse(prepared: existing, roundID: roundID, revision: stateRevision, localFingerprint: fingerprintBefore) {
             return existing
         }
         // 2. 先固化本次导出的截止时间；只有空闲（无云端步骤执行/批量采集）时才把它记为本轮结束时间。
@@ -1176,13 +1255,15 @@ final class CarDebugCenter: ObservableObject {
 
         // 3. 同步刷新第 7 步本机日志（不写盘，最后统一 persist）。
         let local = collectLocalSectionsDetailed(reference: endedAt)
+        localEvidence = local.evidence
+        latestLocalEventAt = local.latestEventAt
         for section in local.sections {
-            let placeholder = DebugSectionQuality.isPlaceholder(sectionID: section.id, text: section.text)
+            let placeholder = DebugExportBuilder.isPlaceholder(sectionID: section.id, text: section.text, evidence: local.evidence)
             upsertSuccessSection(id: section.id, title: section.title, text: section.text, collectedAt: endedAt, isPlaceholder: placeholder, persist: false)
         }
-        latestLocalEventAt = local.latestEventAt
-        let localOutcome = localLogsStepOutcome(local)
+        let localOutcome = localLogsStepOutcome(local, reference: endedAt, markers: markers)
         updateStep(DebugStepID.localLogs, status: localOutcome.status, summary: localOutcome.summary, guidance: localOutcome.guidance)
+        let localFingerprint = currentLocalLogFingerprint()
 
         // 4. 先做一份 provisional，得到缺项清单与完整性。
         let provisionalInput = DebugExportInput(
@@ -1197,7 +1278,9 @@ final class CarDebugCenter: ObservableObject {
             storageWarning: storageWarning,
             liveProbeSection: probeRunner.records.isEmpty ? nil : probeSection(),
             probeCount: probeRunner.records.count,
-            revision: stateRevision
+            revision: stateRevision,
+            localEvidence: localEvidence,
+            localFingerprint: localFingerprint
         )
         let provisional = DebugExportBuilder.makePrepared(provisionalInput)
 
@@ -1229,7 +1312,9 @@ final class CarDebugCenter: ObservableObject {
             probeCount: probeRunner.records.count,
             revision: stateRevision,
             fileURL: url,
-            fileSaved: true
+            fileSaved: true,
+            localEvidence: localEvidence,
+            localFingerprint: localFingerprint
         )
         let finalPrepared = DebugExportBuilder.makePrepared(finalInput)
         let prepared: DebugPreparedExport
@@ -1247,12 +1332,14 @@ final class CarDebugCenter: ObservableObject {
 
         // 7. 固化结果并落盘；persist 不改变 stateRevision，保证后续复制/分享复用。
         preparedExport = prepared
+        localLogsChangedAfterPrepared = false
         persistJournal()
         return prepared
     }
 
     func resetPreparedExport() {
         preparedExport = nil
+        localLogsChangedAfterPrepared = false
     }
 
     /// 兼容旧名：不修改状态、不在 SwiftUI body 触发采集。
@@ -1270,7 +1357,9 @@ final class CarDebugCenter: ObservableObject {
             storageWarning: storageWarning,
             liveProbeSection: probeRunner.records.isEmpty ? nil : probeSection(),
             probeCount: probeRunner.records.count,
-            revision: stateRevision
+            revision: stateRevision,
+            localEvidence: localEvidence,
+            localFingerprint: currentLocalLogFingerprint()
         )
         return DebugExportBuilder.makePrepared(input).text
     }
@@ -1355,6 +1444,7 @@ final class CarDebugCenter: ObservableObject {
         } catch {
             storageWarning = "本地保存失败：\(error.localizedDescription)；请立即准备导出并另存文件，避免记录丢失。"
         }
+        refreshLocalLogChangeState()
     }
 
     private var legacyPersistenceURL: URL {
