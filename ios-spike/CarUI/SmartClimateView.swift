@@ -106,8 +106,11 @@ struct ClimatePageView: View {
     @EnvironmentObject private var store: CarStore
     @Environment(\.carPalette) private var p
     @State private var targetDraft: Double?
+    /// 前风挡除雾：官方示意图有入口，但云端指令类型待真车确认；纯前端阶段只做本地演示。
+    @State private var frontDefrostDemo: Bool?
 
     private var climate: CarSnapshot.Climate? { store.snapshot.climate }
+    private var frontDefrostOn: Bool { frontDefrostDemo ?? (climate?.frontDefrost ?? false) }
 
     private var displayTarget: Double {
         targetDraft ?? climate?.targetC ?? 22
@@ -252,21 +255,22 @@ struct ClimatePageView: View {
 
     private var defrostCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("除雾与加热").font(.system(size: 14, weight: .bold)).foregroundStyle(p.text)
+            Text("除雾").font(.system(size: 14, weight: .bold)).foregroundStyle(p.text)
             HStack(spacing: 10) {
                 toggleTile(icon: "windshield.front.and.wiper", title: "前风挡除雾",
-                           active: climate?.frontDefrost == true, tint: p.warm, verified: false) {
-                    store.showToast("前风挡除雾的云端指令类型尚未确认，暂未接入")
+                           active: frontDefrostOn, tint: p.warm, verified: true) {
+                    let next = !frontDefrostOn
+                    frontDefrostDemo = next
+                    store.showToast("前风挡除雾\(next ? "已开启" : "已关闭")（演示；云端指令类型待真车确认）")
                 }
                 toggleTile(icon: "windshield.rear.and.heat.waves", title: "后窗除雾",
                            active: climate?.rearDefrost == true, tint: p.warm, verified: true) {
                     store.send(.rearDefrost(on: !(climate?.rearDefrost ?? false)))
                 }
-                toggleTile(icon: "steeringwheel", title: "方向盘加热",
-                           active: climate?.wheelHeat == true, tint: p.warm, verified: false) {
-                    store.showToast("方向盘加热的云端指令类型尚未确认，暂未接入")
-                }
             }
+            Text("前风挡除雾暂为本地演示；方向盘加热不在本期车控范围。")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(p.text3)
         }
         .carCard(padding: 14, radius: 22)
     }

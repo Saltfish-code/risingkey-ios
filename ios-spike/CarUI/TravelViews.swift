@@ -565,15 +565,14 @@ struct TimeEditorSheet: View {
     @State private var enabled: Bool
 
     private let hours = Array(0...23)
-    private let minutes = Array(stride(from: 0, through: 55, by: 5))
+    private let minutes = Array(0...59)
     private let weekdayNames = ["一", "二", "三", "四", "五", "六", "日"]
 
     init(target: TimeEditorTarget, onSave: @escaping (TravelScenePeriod, Bool) -> Void) {
         self.target = target
         self.onSave = onSave
         _hour = State(initialValue: min(23, max(0, target.period.hour)))
-        let rounded = (target.period.minutes / 5) * 5
-        _minute = State(initialValue: min(55, max(0, rounded)))
+        _minute = State(initialValue: min(59, max(0, target.period.minutes)))
         _days = State(initialValue: Set(target.period.days.filter { (1...7).contains($0) }))
         _enabled = State(initialValue: target.period.enabled)
     }

@@ -42,11 +42,13 @@ struct ControlHomeView: View {
     let openSmartPage: (SmartPageTab, Int64?) -> Void
     let openSheet: (CarSheet) -> Void
     let openAccount: () -> Void
+    let openVehicle: () -> Void
 
     @State private var showTrunkConfirm = false
     @State private var seeking = false
     @State private var seekTask: Task<Void, Never>?
     @State private var syncing = false
+    @State private var selectedTrip: TripsPayload.Trip?
 
     private var snapshot: CarSnapshot { store.snapshot }
     private var locked: Bool? { snapshot.security?.locked }
@@ -62,6 +64,7 @@ struct ControlHomeView: View {
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 12) {
                     header
+                    if snapshot.vehicle.online == false { offlineStrip }
                     rangeBlock
                     carHero
                     heroLogLine
@@ -72,12 +75,38 @@ struct ControlHomeView: View {
                 .padding(.top, 6)
                 .padding(.bottom, 12)
             }
+            .scrollBounceBehavior(.basedOnSize)
 
             if showTrunkConfirm {
                 trunkConfirmOverlay
             }
         }
+        .sheet(item: $selectedTrip) { trip in
+            TripDetailSheet(trip: trip)
+                .environment(\.carPalette, p)
+                .preferredColorScheme(p.isDark ? .dark : .light)
+                .presentationDetents([.medium, .large])
+                .presentationBackground(p.sheet)
+        }
         .onDisappear { seekTask?.cancel() }
+    }
+
+    private var offlineStrip: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "wifi.slash").font(.system(size: 12, weight: .semibold))
+            Text("车辆离线，显示最近缓存").font(.system(size: 12, weight: .semibold))
+            Spacer(minLength: 4)
+            Button {
+                Task { await store.wakeUp() }
+            } label: {
+                Text("唤醒").font(.system(size: 12, weight: .bold)).foregroundStyle(p.accent)
+            }
+            .buttonStyle(.plain)
+        }
+        .foregroundStyle(p.amber)
+        .padding(.horizontal, 12)
+        .frame(minHeight: 34)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(p.amberSoft))
     }
 
     // MARK: - 顶栏
@@ -126,9 +155,9 @@ struct ControlHomeView: View {
                 if account.isLoggedIn {
                     AvatarView(preset: account.avatarPreset, photo: account.avatarPhoto, size: 38)
                 } else {
-                    Image(systemName: "person.fill")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(p.text2)
+                    Image(systemName: "person")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(p.text)
                         .frame(width: 38, height: 38)
                         .background(Circle().fill(p.surface2))
                 }
@@ -161,20 +190,30 @@ struct ControlHomeView: View {
                     Text(socText).font(.system(size: 13, weight: .bold))
                 }
                 .foregroundStyle(snapshot.charging ? p.mint : p.text2)
-                if snapshot.charging, let remain = snapshot.battery?.remainMin, remain > 0 {
-                    Text("充电中 · 约 \(remain) 分钟")
+                if snapshot.charging {
+                    Text(chargingInlineText)
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(p.mint)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                 }
                 Spacer(minLength: 0)
             }
             if let trip = store.latestTrip {
-                HStack(spacing: 5) {
-                    Image(systemName: "arrow.triangle.swap").font(.system(size: 11, weight: .semibold))
-                    Text("上次行程 · \(trip.dateLabel) \(tripStartText(trip)) · \(formatKm(trip.distanceKm)) km")
-                        .font(.system(size: 12, weight: .medium))
+                Button {
+                    selectedTrip = trip
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.triangle.swap").font(.system(size: 11, weight: .semibold))
+                        Text("上次行程 · \(trip.dateLabel) \(tripStartText(trip)) · \(formatKm(trip.distanceKm)) km")
+                            .font(.system(size: 12, weight: .medium))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(p.text2)
+                    .contentShape(Rectangle())
                 }
-                .foregroundStyle(p.text2)
+                .buttonStyle(.plain)
+                .accessibilityLabel("查看上次行程详情")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -183,6 +222,13 @@ struct ControlHomeView: View {
     private var rangeText: String {
         guard let range = snapshot.battery?.rangeKm else { return "--" }
         return String(format: "%.0f", range)
+    }
+
+    private var chargingInlineText: String {
+        if let remain = snapshot.battery?.remainMin, remain > 0 {
+            return "充电中 · 约 \(remain) 分钟"
+        }
+        return "充电中"
     }
 
     private var socText: String {
@@ -203,43 +249,47 @@ struct ControlHomeView: View {
 
     // MARK: - 车模与钥匙
 
+    private var keyColor: Color {
+        let state = store.keyState
+        return (state.connected && state.keyStatus == .active) ? p.accent : p.text3
+    }
+
     private var carHero: some View {
         ZStack(alignment: .topTrailing) {
-            ZStack {
-                RadialGradient(colors: [p.accent.opacity(p.isDark ? 0.28 : 0.16), .clear],
-                               center: .center, startRadius: 8, endRadius: 190)
-                    .frame(height: 200)
-                Image("R7")
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxWidth: .infinity)
-                    .shadow(color: .black.opacity(p.isDark ? 0.55 : 0.18), radius: 18, y: 12)
-                    .accessibilityHidden(true)
+            Button {
+                openVehicle()
+            } label: {
+                ZStack {
+                    RadialGradient(colors: [p.accent.opacity(p.isDark ? 0.28 : 0.16), .clear],
+                                   center: .center, startRadius: 8, endRadius: 190)
+                        .frame(height: 200)
+                    Image("R7")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: .infinity)
+                        .shadow(color: .black.opacity(p.isDark ? 0.55 : 0.18), radius: 18, y: 12)
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 196)
+                .contentShape(Rectangle())
             }
-            .frame(maxWidth: .infinity)
-            .frame(height: 196)
+            .buttonStyle(PressableButtonStyle())
+            .accessibilityLabel("车辆概览，点击查看车辆状态")
 
+            // 34×34 透明点按区，无外框/底色/绿点；中心与右上角头像水平对齐。
             Button {
                 openSheet(.key)
             } label: {
-                Image(systemName: keyIcon)
-                    .font(.system(size: 19, weight: .bold))
+                CarKeyGlyph(size: 23)
                     .foregroundStyle(keyColor)
-                    .frame(width: 38, height: 38)
+                    .frame(width: 34, height: 34)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .padding(.top, 2)
+            .padding(.trailing, 2)
             .accessibilityLabel("数字钥匙")
         }
-    }
-
-    private var keyIcon: String {
-        store.keyState.canSendRKE ? "key.fill" : "key"
-    }
-
-    private var keyColor: Color {
-        let state = store.keyState
-        return (state.canSendRKE && state.keyStatus == .active) ? p.accent : p.text3
     }
 
     // MARK: - 车模下方小字
@@ -251,35 +301,56 @@ struct ControlHomeView: View {
                 openSheet(.operationLog)
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: logSymbol(op.status)).font(.system(size: 11, weight: .bold))
-                    Text("\(op.label) · \(timeText(op.completedAt ?? op.acceptedAt))")
-                        .font(.system(size: 12, weight: .medium))
+                    ZStack {
+                        Circle().fill(logTint(op.status).opacity(0.14)).frame(width: 20, height: 20)
+                        Image(systemName: logSymbol(op.status))
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(logTint(op.status))
+                    }
+                    Text(op.label)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(p.text2)
                         .lineLimit(1)
+                    Text(timeText(op.completedAt ?? op.acceptedAt))
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(p.text3)
                 }
-                .foregroundStyle(p.text2)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(Capsule().fill(p.surface2))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(Capsule().fill(p.surface))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableButtonStyle())
+            .accessibilityLabel("最近一次操作")
         } else if let line = store.latestAppointmentLine {
             Button {
                 openSmartPage(.travel, nil)
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: "calendar").font(.system(size: 11, weight: .bold))
-                    Text(line).font(.system(size: 12, weight: .medium)).lineLimit(1)
+                    ZStack {
+                        Circle().fill(p.accentSoft).frame(width: 20, height: 20)
+                        Image(systemName: "calendar")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(p.accent)
+                    }
+                    Text(line)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(p.text2)
+                        .lineLimit(1)
                 }
-                .foregroundStyle(p.text2)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(Capsule().fill(p.surface2))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(Capsule().fill(p.surface))
             }
-            .buttonStyle(.plain)
-        } else {
-            Text("暂无操作记录")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(p.text3)
+            .buttonStyle(PressableButtonStyle())
+        }
+    }
+
+    private func logTint(_ status: CarCommandStatus) -> Color {
+        switch status {
+        case .confirmed: return p.mint
+        case .failed: return p.red
+        case .pending: return p.accent
+        case .timeout, .needsReview: return p.amber
         }
     }
 
@@ -444,7 +515,7 @@ struct ControlHomeView: View {
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "calendar").font(.system(size: 11, weight: .semibold))
-                        Text(appointmentPillText).font(.system(size: 12, weight: .semibold))
+                        Text(schedulePillText).font(.system(size: 12, weight: .semibold))
                     }
                     .foregroundStyle(p.text2)
                     .padding(.horizontal, 10)
@@ -473,16 +544,14 @@ struct ControlHomeView: View {
         .carCard(padding: 14, radius: 24)
     }
 
-    private var appointmentPillText: String {
+    private var schedulePillText: String {
         let scenes = store.scenes
-        guard !scenes.isEmpty else { return "未预约" }
-        let short: (TravelScene) -> String = { $0.name.replacingOccurrences(of: "出行", with: "") }
-        let running = scenes.filter { $0.isRunning }
-        if !running.isEmpty { return "备车中 " + running.map(short).joined(separator: "·") }
-        let reserved = scenes.filter { $0.isAppointmentOn }
-        if reserved.isEmpty { return "未预约" }
-        let names = Array(Set(reserved.map(short))).sorted()
-        return "已预约 " + names.joined(separator: "·")
+        if scenes.contains(where: { $0.isRunning }) { return "备车中" }
+        let times = scenes.flatMap { scene -> [(Int, Int, String)] in
+            scene.enabledPeriods.map { ($0.hour, $0.minutes, $0.timeText) }
+        }
+        guard let earliest = times.min(by: { ($0.0, $0.1) < ($1.0, $1.1) }) else { return "未预约" }
+        return "已预约 \(earliest.2)"
     }
 
     private var targetTempText: String {
@@ -514,7 +583,8 @@ struct ControlHomeView: View {
         let isSummer = key == "summer"
         let active = scene?.isRunning == true
         let reserved = scene?.isAppointmentOn == true
-        let tint: Color = active ? (isSummer ? p.cool : p.warm) : (reserved ? p.text2 : p.text3)
+        // 未预约与已预约都用灰色图标，只有文字区分「待开启 / 已预约」；执行中才用场景彩色。
+        let tint: Color = active ? (isSummer ? p.cool : p.warm) : p.text3
         let subtitle: String = active ? "备车中" : (reserved ? "已预约" : "待开启")
         return Button {
             openSmartPage(.travel, scene?.sceneId)

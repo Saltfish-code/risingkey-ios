@@ -3,7 +3,6 @@ import SwiftUI
 enum CarTab: Hashable {
     case control
     case vehicle
-    case me
 }
 
 enum SmartPageTab: String, Hashable {
@@ -24,11 +23,12 @@ enum CarSheet: String, Identifiable, Hashable {
     case operationLog
     case execLog
     case probe
+    case account
 
     var id: String { rawValue }
 }
 
-/// 新版原生界面根视图（原型 v6 结构：车控 / 车辆 / 我的）。
+/// 新版原生界面根视图（原型 v6/v7 结构：底部固定「车控 / 车辆」两个入口，账号与设置从右上角头像进入）。
 /// 目前通过 `CarRootView.preview()` 或从旧界面入口以全屏方式打开，不替换 `KeyPresenceApp` 的正式根。
 @MainActor
 struct CarRootView: View {
@@ -42,7 +42,6 @@ struct CarRootView: View {
     @State private var smartTab: SmartPageTab = .climate
     @State private var smartSceneId: Int64?
     @State private var vehicleSegment: VehicleSegment = .status
-    @StateObject private var probeRunner = ProbeRunner()
 
     var body: some View {
         let scheme = appearance.preferredScheme()
@@ -61,7 +60,11 @@ struct CarRootView: View {
                                 showSmartPage = true
                             },
                             openSheet: { sheet = $0 },
-                            openAccount: { tab = .me }
+                            openAccount: { sheet = .account },
+                            openVehicle: {
+                                vehicleSegment = .status
+                                tab = .vehicle
+                            }
                         )
                     case .vehicle:
                         VehiclePageView(segment: $vehicleSegment,
@@ -71,9 +74,6 @@ struct CarRootView: View {
                                             smartSceneId = nil
                                             showSmartPage = true
                                         })
-                    case .me:
-                        AccountPageView(openSheet: { sheet = $0 })
-                            .environmentObject(probeRunner)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -96,9 +96,13 @@ struct CarRootView: View {
         .environment(\.carPalette, palette)
         .preferredColorScheme(scheme)
         .sheet(item: $sheet) { item in
-            sheetContent(item)
+            CarSheetContent(item: item)
+                .environmentObject(store)
+                .environmentObject(appearance)
+                .environmentObject(account)
                 .environment(\.carPalette, palette)
-                .presentationDetents([.medium, .large])
+                .preferredColorScheme(scheme)
+                .presentationDetents(item == .account ? [.large] : [.medium, .large])
                 .presentationDragIndicator(.visible)
                 .presentationBackground(palette.sheet)
         }
@@ -117,8 +121,14 @@ struct CarRootView: View {
         }
     }
 
-    @ViewBuilder
-    private func sheetContent(_ item: CarSheet) -> some View {
+}
+
+/// 统一的二级弹层内容；根视图与账号弹层各自用本地 sheet 承载，避免弹层上再叠弹层时互相抢占。
+struct CarSheetContent: View {
+    @EnvironmentObject private var store: CarStore
+    let item: CarSheet
+
+    var body: some View {
         switch item {
         case .windows:
             WindowsSheet()
@@ -134,6 +144,8 @@ struct CarRootView: View {
             ExecLogSheet()
         case .probe:
             ProbeSheet(snapshotProvider: { CarSnapshotMapper.summaryLine(store.snapshot) })
+        case .account:
+            AccountPageView()
         }
     }
 }
@@ -146,10 +158,14 @@ private struct CarTabBar: View {
         HStack(spacing: 0) {
             item(.control, "车控", "car.side")
             item(.vehicle, "车辆", "gauge.medium")
-            item(.me, "我的", "person")
         }
-        .padding(.vertical, 8)
-        .background(p.bg)
+        .padding(.top, 6)
+        .padding(.bottom, 4)
+        .background(
+            p.bg.overlay(alignment: .top) {
+                Rectangle().fill(p.hairline).frame(height: 1)
+            }
+        )
     }
 
     private func item(_ target: CarTab, _ title: String, _ icon: String) -> some View {
@@ -159,7 +175,7 @@ private struct CarTabBar: View {
             VStack(spacing: 3) {
                 Image(systemName: icon)
                     .font(.system(size: 20, weight: .semibold))
-                    .frame(width: 44, height: 28)
+                    .frame(width: 44, height: 26)
                 Text(title).font(.system(size: 11, weight: .semibold))
             }
             .foregroundStyle(tab == target ? p.accent : p.dockText)
