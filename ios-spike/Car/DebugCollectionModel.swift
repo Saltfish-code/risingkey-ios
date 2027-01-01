@@ -184,12 +184,15 @@ struct DebugLocalEvidence: Equatable, Codable {
     var lastEventAt: Date?
     var retryPlanCount: Int
     var parkingCycleCount: Int
+    /// 实际后台事件时间列表（来自 runtimeLog.events，排除重试计划）；用于按用户标记时间段计数。
+    var eventTimes: [Date]?
 
-    init(eventCount: Int = 0, lastEventAt: Date? = nil, retryPlanCount: Int = 0, parkingCycleCount: Int = 0) {
+    init(eventCount: Int = 0, lastEventAt: Date? = nil, retryPlanCount: Int = 0, parkingCycleCount: Int = 0, eventTimes: [Date]? = nil) {
         self.eventCount = eventCount
         self.lastEventAt = lastEventAt
         self.retryPlanCount = retryPlanCount
         self.parkingCycleCount = parkingCycleCount
+        self.eventTimes = eventTimes
     }
 }
 
@@ -623,29 +626,41 @@ enum DebugExportBuilder {
         guard let last = evidence.lastEventAt else {
             return DebugEventCoverage(verified: false, detail: "事件条数 \(evidence.eventCount) 但缺少最后事件时间")
         }
+        let rangeText = "实际事件 \(evidence.eventCount) 条，最后事件 \(ts(last))，采集 \(ts(collectedAt))"
         if markers.isEmpty {
-            return DebugEventCoverage(verified: false, detail: "未提供手动测试时间段；实际事件范围：最后事件 \(ts(last))，采集 \(ts(collectedAt))")
+            return DebugEventCoverage(verified: false, detail: "未提供手动测试时间段；实际事件范围：\(rangeText)")
         }
         let markerDates = markers.map(\.at).sorted()
         guard let windowStart = markerDates.first, let windowEnd = markerDates.last else {
-            return DebugEventCoverage(verified: false, detail: "未提供手动测试时间段；实际事件范围：最后事件 \(ts(last))，采集 \(ts(collectedAt))")
+            return DebugEventCoverage(verified: false, detail: "未提供手动测试时间段；实际事件范围：\(rangeText)")
         }
-        if last < windowStart {
-            // 允许事后打开向导：刚完成实测但事件早于手动标记/向导打开时，不直接判为旧记录。
-            let age = max(0, collectedAt.timeIntervalSince(last))
-            let note: String
-            if age <= 6 * 3600 {
-                let minutes = max(1, Int((age / 60).rounded()))
-                note = "；距采集约 \(minutes) 分钟，可能是打开向导/标记前的实测记录，未核实覆盖本次测试"
-            } else {
-                note = "；距采集已超过 6 小时，只有旧记录"
-            }
-            return DebugEventCoverage(verified: false, detail: "最新事件时间 \(ts(last)) 早于手动测试开始 \(ts(windowStart))\(note)")
+        // 至少两个不同时间的有效标记才能构成测试时间段；单点不能推断覆盖。
+        if windowEnd <= windowStart {
+            return DebugEventCoverage(verified: false, detail: "手动标记至少需要开始与结束两个不同时间（当前仅一个时间点），未核实覆盖；\(rangeText)")
         }
         if collectedAt < windowEnd {
             return DebugEventCoverage(verified: false, detail: "采集时间 \(ts(collectedAt)) 早于手动测试结束 \(ts(windowEnd))，请重新采集第 7 步")
         }
-        return DebugEventCoverage(verified: true, detail: "已覆盖手动测试时间段 \(ts(windowStart)) ～ \(ts(windowEnd))（最新事件 \(ts(last))，采集 \(ts(collectedAt))）")
+        let times = evidence.eventTimes ?? []
+        guard !times.isEmpty else {
+            return DebugEventCoverage(verified: false, detail: "缺少事件时间列表，无法核对标记时间段；\(rangeText)")
+        }
+        let inWindow = times.filter { $0 >= windowStart && $0 <= windowEnd }
+        guard !inWindow.isEmpty else {
+            let outsideNote: String
+            if last > windowEnd {
+                outsideNote = "；窗外另有更新事件（最后事件 \(ts(last))）"
+            } else if last < windowStart {
+                outsideNote = "；最近事件早于标记开始（\(ts(last))）"
+            } else {
+                outsideNote = ""
+            }
+            return DebugEventCoverage(verified: false, detail: "标记期间内没有事件\(outsideNote)，不推断覆盖；\(rangeText)")
+        }
+        let latestOutside = times.filter { $0 > windowEnd }.max()
+        let outsideText = latestOutside.map { "；窗外另有更新事件（最后事件 \(ts($0))）" } ?? ""
+        // 只陈述标记期间内的实际事件数，不推断全程完整；窗口外新事件仍单独提示。
+        return DebugEventCoverage(verified: true, detail: "标记期间有 \(inWindow.count) 条事件（窗口 \(ts(windowStart)) ～ \(ts(windowEnd))，采集 \(ts(collectedAt))）\(outsideText)；仅表示标记期间有记录，不推断全程完整")
     }
 
     static func errorResolution(for error: DebugSectionError, in round: DebugRound) -> Date? {

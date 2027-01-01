@@ -637,16 +637,17 @@ struct CarDebugChecks {
         realLog.record("scene", detail: "back", at: now - 10)
         realLog.planRetry(at: now, wait: 3600)
         let realText = realLog.eventsText(now: now)
-        let realLatest = DebugExportBuilder.latestEventDate(in: [realText], reference: nowDate.addingTimeInterval(5), calendar: cal)
+        let realLatest = DebugExportBuilder.latestEventDate(in: [realText], reference: nowDate.addingTimeInterval(5), calendar: Calendar.current)
         check(realLatest == Date(timeIntervalSince1970: now - 10), "latestEventDate picks real event, not future plan")
-        let realEvidence = DebugLocalEvidence(eventCount: 1, lastEventAt: Date(timeIntervalSince1970: now - 10), retryPlanCount: 1, parkingCycleCount: 1)
+        let realEvidence = DebugLocalEvidence(eventCount: 1, lastEventAt: Date(timeIntervalSince1970: now - 10), retryPlanCount: 1, parkingCycleCount: 1, eventTimes: [Date(timeIntervalSince1970: now - 10)])
         let realMarkers = [
             DebugEventMarker(kind: .approach, at: Date(timeIntervalSince1970: now - 20), roundStartedAt: Date(timeIntervalSince1970: now - 30)),
             DebugEventMarker(kind: .resultSuccess, at: Date(timeIntervalSince1970: now - 5), roundStartedAt: Date(timeIntervalSince1970: now - 30))
         ]
         let realCoverage = DebugExportBuilder.eventCoverage(evidence: realEvidence, markers: realMarkers, collectedAt: nowDate.addingTimeInterval(2))
         check(realCoverage.verified == true, "real event within markers verified")
-        check(realCoverage.detail.contains("已覆盖"), "real event coverage says covered")
+        check(realCoverage.detail.contains("标记期间有 1 条事件"), "real event coverage reports window count")
+        check(realCoverage.detail.contains("不推断全程完整"), "coverage does not claim full-run completeness")
 
         var coveredRound = makeRound(id: "r-covered", startedAt: nowDate.addingTimeInterval(-60))
         allRequiredSuccess(&coveredRound, at: nowDate)
@@ -671,9 +672,42 @@ struct CarDebugChecks {
         check(!coveredPrepared.missingNotes.contains { $0.contains("事件覆盖未核实") }, "covered round not blocked by coverage")
         check(coveredPrepared.manifest.contains("已核实"), "covered round manifest verified")
 
-        let oldEvidence = DebugLocalEvidence(eventCount: 1, lastEventAt: Date(timeIntervalSince1970: now - 120), retryPlanCount: 0, parkingCycleCount: 0)
-        let oldCoverage = DebugExportBuilder.eventCoverage(evidence: oldEvidence, markers: [DebugEventMarker(kind: .approach, at: Date(timeIntervalSince1970: now - 30), roundStartedAt: Date(timeIntervalSince1970: now - 40))], collectedAt: nowDate)
-        check(oldCoverage.verified == false && (oldCoverage.detail.contains("早于手动测试开始") || oldCoverage.detail.contains("只有旧记录")), "old record not covering markers")
+        let oldEvidence = DebugLocalEvidence(eventCount: 1, lastEventAt: Date(timeIntervalSince1970: now - 120), retryPlanCount: 0, parkingCycleCount: 0, eventTimes: [Date(timeIntervalSince1970: now - 120)])
+        let oldCoverage = DebugExportBuilder.eventCoverage(evidence: oldEvidence, markers: [
+            DebugEventMarker(kind: .approach, at: Date(timeIntervalSince1970: now - 30), roundStartedAt: Date(timeIntervalSince1970: now - 40)),
+            DebugEventMarker(kind: .leaveCar, at: Date(timeIntervalSince1970: now - 20), roundStartedAt: Date(timeIntervalSince1970: now - 40))
+        ], collectedAt: nowDate)
+        check(oldCoverage.verified == false && oldCoverage.detail.contains("标记期间内没有事件"), "old record outside markers not verified")
+
+        // D05 收尾验收：窗外唯一事件（10:06 唯一事件、标记 10:00–10:05）不能算已覆盖
+        let outsideOnly = DebugExportBuilder.eventCoverage(
+            evidence: DebugLocalEvidence(eventCount: 1, lastEventAt: Date(timeIntervalSince1970: now - 10), retryPlanCount: 0, parkingCycleCount: 1, eventTimes: [Date(timeIntervalSince1970: now - 10)]),
+            markers: [
+                DebugEventMarker(kind: .approach, at: Date(timeIntervalSince1970: now - 40), roundStartedAt: Date(timeIntervalSince1970: now - 50)),
+                DebugEventMarker(kind: .leaveCar, at: Date(timeIntervalSince1970: now - 30), roundStartedAt: Date(timeIntervalSince1970: now - 50))
+            ],
+            collectedAt: nowDate.addingTimeInterval(5)
+        )
+        check(outsideOnly.verified == false && outsideOnly.detail.contains("标记期间内没有事件") && outsideOnly.detail.contains("窗外另有更新事件"), "unique event outside marker window not verified")
+
+        // D05 收尾验收：单个标记点不能通过
+        let singleMarker = DebugExportBuilder.eventCoverage(
+            evidence: realEvidence,
+            markers: [DebugEventMarker(kind: .arriveDoor, at: Date(timeIntervalSince1970: now - 15), roundStartedAt: Date(timeIntervalSince1970: now - 30))],
+            collectedAt: nowDate.addingTimeInterval(2)
+        )
+        check(singleMarker.verified == false && singleMarker.detail.contains("至少需要开始与结束两个不同时间"), "single marker point not verified")
+
+        // D05 收尾验收：窗内有事件且窗外另有更新 → 只报窗内条数并提示窗外更新，不推断全程完整
+        let insideAndNewer = DebugExportBuilder.eventCoverage(
+            evidence: DebugLocalEvidence(eventCount: 2, lastEventAt: Date(timeIntervalSince1970: now - 2), retryPlanCount: 0, parkingCycleCount: 1, eventTimes: [Date(timeIntervalSince1970: now - 15), Date(timeIntervalSince1970: now - 2)]),
+            markers: realMarkers,
+            collectedAt: nowDate.addingTimeInterval(2)
+        )
+        check(insideAndNewer.verified == true, "event inside window verified")
+        check(insideAndNewer.detail.contains("标记期间有 1 条事件"), "only counts in-window events")
+        check(insideAndNewer.detail.contains("窗外另有更新事件"), "notes newer event outside window")
+        check(insideAndNewer.detail.contains("不推断全程完整"), "does not infer full completeness")
 
         let noMarkerCoverage = DebugExportBuilder.eventCoverage(evidence: realEvidence, markers: [], collectedAt: nowDate)
         check(noMarkerCoverage.verified == false && noMarkerCoverage.detail.contains("未提供手动测试时间段") && noMarkerCoverage.detail.contains("实际事件范围"), "no markers unverified with range")

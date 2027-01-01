@@ -1145,7 +1145,8 @@ final class CarDebugCenter: ObservableObject {
             eventCount: model.backgroundRuntimeEventCount,
             lastEventAt: model.backgroundRuntimeLastEventAt,
             retryPlanCount: model.backgroundRuntimeRetryPlanCount,
-            parkingCycleCount: model.parkingCycleCount
+            parkingCycleCount: model.parkingCycleCount,
+            eventTimes: model.backgroundRuntimeEventTimes
         )
         return (out, rawStatus, evidence.lastEventAt, evidence)
     }

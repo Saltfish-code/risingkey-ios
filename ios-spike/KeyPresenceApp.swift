@@ -774,6 +774,10 @@ final class PresenceModel: ObservableObject {
         guard let t = runtimeLog.events.map(\.t).max() else { return nil }
         return Date(timeIntervalSince1970: t)
     }
+    var backgroundRuntimeEventTimes: [Date] {
+        _ = backgroundRuntimeRevision
+        return runtimeLog.events.map { Date(timeIntervalSince1970: $0.t) }
+    }
     var backgroundRuntimeRetryPlanCount: Int {
         _ = backgroundRuntimeRevision
         return runtimeLog.tasks.count
