@@ -18,6 +18,32 @@ struct CarSnapshot: Codable, Equatable {
         var chargeLimitPct: Double?
         var remainMin: Int?
         var sohPct: Double?
+        /// 原始 `bmsChargeStatus` 码（映射见 `chargeStatusText`；语义来自 `VehicleStatus.chargeStatusLabel`，待实车复核）。
+        var chargeStatusCode: Int?
+        /// `abs(bmsPackVol * bmsPackCrnt) / 1000`，仅用于展示。
+        var chargePowerKw: Double?
+
+        var chargeStatusText: String {
+            guard let code = chargeStatusCode else { return "未知" }
+            switch code {
+            case 1: return "慢充中"
+            case 2: return "充电完成"
+            case 3: return "电池均衡中"
+            case 4: return "充电异常"
+            case 5: return "连接中"
+            case 6: return "充放电枪异常"
+            case 7: return "已连接未充电"
+            case 8: return "充电中止"
+            case 9: return "充电已预约"
+            case 10: return "快充中"
+            case 11: return "放电枪已连接"
+            case 12: return "混合充电中"
+            case 13: return "放电中"
+            case 14: return "放电中止"
+            case 15: return "放电结束"
+            default: return "未插枪"
+            }
+        }
     }
 
     struct Windows: Codable, Equatable {

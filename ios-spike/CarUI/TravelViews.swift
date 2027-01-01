@@ -6,6 +6,34 @@ struct TimeEditorTarget: Identifiable {
     let period: TravelScenePeriod
 }
 
+/// 首页场景卡片与智慧出行列表共用的预约启用/关闭逻辑；只调用 CarStore 已有接口。
+@MainActor
+enum CarSceneActions {
+    @discardableResult
+    static func setEnabled(_ scene: TravelScene, enabled: Bool, store: CarStore) async -> Bool {
+        let detailed = scene.detailLoaded ? scene : (await store.loadSceneDetail(scene) ?? scene)
+        guard let raw = detailed.rawDetail else {
+            store.showToast("场景详情未载入，无法保存预约")
+            return false
+        }
+        var periods = detailed.periods
+        if periods.isEmpty {
+            store.showToast("该场景还没有预约时间，请先添加时间")
+            return false
+        }
+        if enabled {
+            // 开启时若没有启用时间，自动启用已有时间（与原型一致）。
+            if !periods.contains(where: { $0.enabled }) {
+                periods = periods.map { var p = $0; p.appointmentSwitch = 1; return p }
+            }
+        } else {
+            periods = periods.map { var p = $0; p.appointmentSwitch = 0; return p }
+        }
+        guard let updated = TravelSceneEditor.setPeriods(raw, periods: periods) else { return false }
+        return await store.updateScene(updated)
+    }
+}
+
 /// 智慧出行：场景列表 + 场景详情（预约开关、包含功能、预约时间、立即执行）。
 struct TravelRootView: View {
     @EnvironmentObject private var store: CarStore
@@ -195,26 +223,7 @@ struct TravelRootView: View {
     }
 
     private func setSceneEnabled(_ scene: TravelScene, enabled: Bool) async {
-        let detailed = scene.detailLoaded ? scene : (await store.loadSceneDetail(scene) ?? scene)
-        guard let raw = detailed.rawDetail else {
-            store.showToast("场景详情未载入，无法保存预约")
-            return
-        }
-        var periods = detailed.periods
-        if periods.isEmpty {
-            store.showToast("该场景还没有预约时间，请先添加时间")
-            return
-        }
-        if enabled {
-            // 开启时若没有启用时间，自动启用已有时间（与原型一致）。
-            if !periods.contains(where: { $0.enabled }) {
-                periods = periods.map { var p = $0; p.appointmentSwitch = 1; return p }
-            }
-        } else {
-            periods = periods.map { var p = $0; p.appointmentSwitch = 0; return p }
-        }
-        guard let updated = TravelSceneEditor.setPeriods(raw, periods: periods) else { return }
-        _ = await store.updateScene(updated)
+        _ = await CarSceneActions.setEnabled(scene, enabled: enabled, store: store)
     }
 
     private func closeConfirmOverlay(_ scene: TravelScene) -> some View {

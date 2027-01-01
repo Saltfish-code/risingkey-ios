@@ -1,4 +1,5 @@
 import SwiftUI
+import MapKit
 
 // MARK: - 车窗
 
@@ -199,47 +200,87 @@ struct ParkingSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.carPalette) private var p
 
+    @State private var camera: MapCameraPosition = .automatic
+    @State private var refreshing = false
+    @State private var refreshTask: Task<Void, Never>?
+
     private var location: CarSnapshot.Location? { store.snapshot.location }
+
+    /// 真实服务只显示车辆实际坐标；Mock 预览没有坐标时用上海演示点，并明确标注“演示位置”。
+    private var realCoordinate: CLLocationCoordinate2D? {
+        guard let lat = location?.lat, let lng = location?.lng else { return nil }
+        return CLLocationCoordinate2D(latitude: lat, longitude: lng)
+    }
+
+    private var coordinate: CLLocationCoordinate2D? {
+        realCoordinate ?? (store.service.isMock ? CLLocationCoordinate2D(latitude: 31.2304, longitude: 121.4737) : nil)
+    }
+
+    private var isDemoCoordinate: Bool { realCoordinate == nil && coordinate != nil }
+
+    private var coordinateKey: String {
+        guard let c = coordinate else { return "none" }
+        return String(format: "%.5f,%.5f", c.latitude, c.longitude)
+    }
 
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
-                CarSheetHeader(title: "停放位置", subtitle: "静态示意，真实地图待接入") { dismiss() }
+                CarSheetHeader(title: "车辆位置", subtitle: "实时位置与导航") { dismiss() }
 
-                ZStack {
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .fill(LinearGradient(colors: [p.surface2, p.surface], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    Path { path in
-                        for index in 0..<5 {
-                            let y = 30 + CGFloat(index) * 34
-                            path.move(to: CGPoint(x: 0, y: y))
-                            path.addLine(to: CGPoint(x: 400, y: y + 18))
-                        }
-                    }
-                    .stroke(p.line2, lineWidth: 1)
-                    .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-                    VStack(spacing: 6) {
-                        Image(systemName: "mappin.circle.fill")
-                            .font(.system(size: 34, weight: .semibold))
-                            .foregroundStyle(p.accent)
-                        Text(location?.title ?? "位置未知")
-                            .font(.car(16, weight: .bold)).foregroundStyle(p.text)
-                        Text([location?.subtitle, location?.parkedLabel].compactMap { $0 }.joined(separator: " · "))
-                            .font(.car(12, weight: .medium)).foregroundStyle(p.text2)
-                    }
+                mapCard
+
+                if isDemoCoordinate {
+                    Text("当前是本地预览的演示位置；真实车辆需先由接口层上报经纬度。")
+                        .font(.car(11))
+                        .foregroundStyle(p.amber)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .frame(height: 180)
 
                 VStack(spacing: 0) {
-                    infoRow("位置", location?.title ?? "未知")
+                    infoRow("位置", location?.title ?? (isDemoCoordinate ? "演示位置" : "未知"))
                     Divider().overlay(p.hairline)
                     infoRow("停放点", location?.parkedLabel ?? location?.subtitle ?? "未知")
                     Divider().overlay(p.hairline)
                     infoRow("坐标", coordinateText)
                     Divider().overlay(p.hairline)
                     infoRow("停放时长", parkedSinceText)
+                    if let updated = store.snapshot.vehicle.lastSyncAt {
+                        Divider().overlay(p.hairline)
+                        infoRow("位置更新", timeText(updated))
+                    }
                 }
                 .carCard(padding: 4, radius: 20)
+
+                HStack(spacing: 10) {
+                    Button {
+                        refreshLocation()
+                    } label: {
+                        HStack(spacing: 6) {
+                            if refreshing {
+                                ProgressView().controlSize(.small).tint(p.text)
+                            } else {
+                                Image(systemName: "arrow.clockwise").font(.system(size: 13, weight: .bold))
+                            }
+                            Text(refreshing ? "刷新中…" : "刷新位置")
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                    }
+                    .buttonStyle(CarSecondaryButtonStyle())
+                    .disabled(refreshing)
+
+                    Button {
+                        openNavigation()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "arrow.triangle.turn.up.right.diamond.fill").font(.system(size: 13, weight: .bold))
+                            Text("导航到车辆")
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                    }
+                    .buttonStyle(CarPrimaryButtonStyle())
+                    .disabled(coordinate == nil)
+                }
 
                 Button {
                     store.send(.seek(start: true, seconds: 3))
@@ -251,18 +292,116 @@ struct ParkingSheet: View {
                     }
                     .frame(minHeight: 48)
                 }
-                .buttonStyle(CarPrimaryButtonStyle())
+                .buttonStyle(CarSecondaryButtonStyle())
 
-                Text("地图与地名逆解析尚未接入；有坐标时如实显示，没有就显示未知。")
+                Text("点「导航到车辆」会打开 Apple 地图并规划到车辆位置的行车路线；地图与坐标以车辆上报为准，不编造位置。")
                     .font(.car(11)).foregroundStyle(p.text3)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(18)
         }
+        .onAppear { updateCamera() }
+        .onChange(of: coordinateKey) { _, _ in updateCamera() }
+        .onDisappear {
+            refreshTask?.cancel()
+            refreshTask = nil
+            refreshing = false
+        }
+    }
+
+    @ViewBuilder
+    private var mapCard: some View {
+        if let coord = coordinate {
+            Map(position: $camera) {
+                Annotation("车辆位置", coordinate: coord) {
+                    ZStack {
+                        Circle().fill(p.accent.opacity(0.20)).frame(width: 44, height: 44)
+                        Circle().fill(p.accent).frame(width: 24, height: 24)
+                        Image(systemName: "car.fill")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(.white)
+                    }
+                    .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
+                }
+            }
+            .mapStyle(.standard(elevation: .flat))
+            .frame(height: 200)
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(p.hairline, lineWidth: 1))
+            .overlay(alignment: .bottomLeading) {
+                if isDemoCoordinate {
+                    Text("演示位置")
+                        .font(.car(10, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(Color.black.opacity(0.55)))
+                        .padding(10)
+                }
+            }
+        } else {
+            ZStack {
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .fill(LinearGradient(colors: [p.surface2, p.surface], startPoint: .topLeading, endPoint: .bottomTrailing))
+                VStack(spacing: 8) {
+                    Image(systemName: "mappin.slash")
+                        .font(.system(size: 30, weight: .semibold))
+                        .foregroundStyle(p.text3)
+                    Text("车辆未上报实时坐标")
+                        .font(.car(15, weight: .bold)).foregroundStyle(p.text)
+                    Text("可点下方「刷新位置」重试；有坐标后这里会显示地图。")
+                        .font(.car(12, weight: .medium)).foregroundStyle(p.text2)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 18)
+                }
+            }
+            .frame(height: 200)
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(p.hairline, lineWidth: 1))
+        }
+    }
+
+    private func updateCamera() {
+        guard let coord = coordinate else { return }
+        camera = .region(MKCoordinateRegion(center: coord,
+                                            span: MKCoordinateSpan(latitudeDelta: 0.008, longitudeDelta: 0.008)))
+    }
+
+    private func refreshLocation() {
+        guard !refreshing else { return }
+        refreshing = true
+        refreshTask?.cancel()
+        refreshTask = Task { @MainActor in
+            await store.refreshSnapshot(showSpinner: true)
+            refreshing = false
+            guard !Task.isCancelled else { return }
+            updateCamera()
+            if coordinate == nil { store.showToast("车辆仍未上报实时坐标") }
+        }
+    }
+
+    private func openNavigation() {
+        if isDemoCoordinate {
+            store.showToast("当前是演示位置，真实坐标上报后再导航")
+            return
+        }
+        guard let coord = coordinate else {
+            store.showToast("车辆未上报实时坐标，暂时无法导航")
+            return
+        }
+        let item = MKMapItem(placemark: MKPlacemark(coordinate: coord))
+        item.name = location?.title ?? "车辆位置"
+        _ = item.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeDriving])
+    }
+
+    private func timeText(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "M/d HH:mm"
+        return formatter.string(from: date)
     }
 
     private var coordinateText: String {
-        guard let lat = location?.lat, let lng = location?.lng else { return "未知" }
-        return String(format: "%.4f, %.4f", lat, lng)
+        guard let c = coordinate else { return "未知" }
+        return String(format: "%.4f, %.4f", c.latitude, c.longitude)
     }
 
     private var parkedSinceText: String {

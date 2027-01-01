@@ -38,6 +38,10 @@ enum CarSnapshotMapper {
         if let status = hv["bmsChargeStatus"]?.intValue {
             // 1 慢充中、10 快充中、12 混合充电中；其余（含 2 充电完成）不算正在充电。
             battery.charging = [1, 10, 12].contains(Int(status))
+            battery.chargeStatusCode = Int(status)
+        }
+        if let voltage = number(period["bmsPackVol"]), let current = number(period["bmsPackCrnt"]) {
+            battery.chargePowerKw = abs(voltage * current / 1000)
         }
         snapshot.battery = battery
 
