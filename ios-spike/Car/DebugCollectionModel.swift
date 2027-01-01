@@ -801,7 +801,14 @@ enum DebugExportBuilder {
                 successContext = "尚无成功记录"
             }
             let at = step?.updatedAt ?? latestError?.at ?? lastSuccess
-            let failureText = summary.isEmpty ? (latestError?.message ?? "无错误详情") : summary
+            let failureText: String
+            if summary.isEmpty {
+                failureText = latestError?.message ?? "无错误详情"
+            } else if let message = latestError?.message, !message.isEmpty, message != summary {
+                failureText = "\(summary)（最近错误：\(message)）"
+            } else {
+                failureText = summary
+            }
 
             var state: DebugResultState
             var detail: String
