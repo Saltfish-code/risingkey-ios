@@ -558,7 +558,9 @@ final class CarDebugCenter: ObservableObject {
         runLocalLogsNow(recordStep: true)
         guard !isStale(ctx) else { return }
         isCollecting = false
-        lastCollectedAt = Date()
+        let now = Date()
+        lastCollectedAt = now
+        roundEndedAt = now
         stateRevision += 1
         persistJournal()
         flash("采集完成：\(sections.count) 个数据段")
@@ -592,7 +594,9 @@ final class CarDebugCenter: ObservableObject {
         await runCloudStep(id: DebugStepID.sceneDetails, ctx: ctx) { [self] in await self.collectSceneDetails(updateStepRecord: false) }
         guard !isStale(ctx) else { return }
         isCollecting = false
-        lastCollectedAt = Date()
+        let now = Date()
+        lastCollectedAt = now
+        roundEndedAt = now
         stateRevision += 1
         persistJournal()
         flash("云端只读数据已补采（实际采集时间见各数据段）")
@@ -665,10 +669,17 @@ final class CarDebugCenter: ObservableObject {
         persistJournal()
         let result = await operation()
         // 清空 / 新轮 / 切车后，晚到的结果必须丢弃，且不能清掉新轮的状态。
-        guard !isStale(context) else { return }
+        guard !isStale(context) else {
+            if roundID == context.roundID && runningStepID == id { runningStepID = nil }
+            return
+        }
         updateStep(id, status: result.status, summary: result.summary, guidance: result.guidance)
         if runningStepID == id { runningStepID = nil }
-        lastCollectedAt = Date()
+        let now = Date()
+        lastCollectedAt = now
+        if !isCollecting && runningStepID == nil {
+            roundEndedAt = now
+        }
         stateRevision += 1
         persistJournal()
     }
@@ -686,7 +697,11 @@ final class CarDebugCenter: ObservableObject {
             let outcome = localLogsStepOutcome(result)
             updateStep(DebugStepID.localLogs, status: outcome.status, summary: outcome.summary, guidance: outcome.guidance)
         }
-        lastCollectedAt = Date()
+        let now = Date()
+        lastCollectedAt = now
+        if !isCollecting && runningStepID == nil {
+            roundEndedAt = now
+        }
         stateRevision += 1
         persistJournal()
     }
@@ -1152,9 +1167,12 @@ final class CarDebugCenter: ObservableObject {
         if let existing = preparedExport, existing.roundID == roundID, existing.revision == stateRevision {
             return existing
         }
-        // 2. 先固化本轮结束时间。
+        // 2. 先固化本次导出的截止时间；只有空闲（无云端步骤执行/批量采集）时才把它记为本轮结束时间。
+        // 运行中导出仍标明尚未完成，待采集真正结束后由完成路径写入最终 roundEndedAt，下次导出再刷新。
         let endedAt = Date()
-        roundEndedAt = endedAt
+        if runningStepID == nil && !isCollecting {
+            roundEndedAt = endedAt
+        }
 
         // 3. 同步刷新第 7 步本机日志（不写盘，最后统一 persist）。
         let local = collectLocalSectionsDetailed(reference: endedAt)
