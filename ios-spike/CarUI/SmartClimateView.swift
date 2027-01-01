@@ -20,6 +20,9 @@ struct SmartClimateRootView: View {
                     .padding(.horizontal, 18)
                     .padding(.top, 8)
                     .padding(.bottom, 10)
+                if store.service.isMock {
+                    CarPreviewStrip(isMock: true)
+                }
                 Group {
                     if tab == .climate {
                         ClimatePageView()
@@ -29,10 +32,15 @@ struct SmartClimateRootView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            VStack {
+            VStack(spacing: 8) {
+                CarReviewBanner()
                 CarReceiptOverlay()
-                Spacer()
             }
+            .animation(.easeOut(duration: 0.2), value: store.activeReceipt)
+        }
+        .overlay(alignment: .bottom) {
+            CarToastLayer(bottomPadding: 18)
+                .animation(.easeOut(duration: 0.2), value: store.toast)
         }
         .onAppear {
             guard !didInit else { return }
@@ -405,10 +413,15 @@ struct ClimatePageView: View {
                 store.showToast("上一条指令还在执行，温度调整未下发，请稍后再试")
                 return
             }
+            let admission: CarCommandAdmission
             if isOn {
-                store.send(.climateTarget(celsius: next))
+                admission = store.send(.climateTarget(celsius: next))
             } else {
-                store.sendSequence([.climatePower(on: true), .climateTarget(celsius: next)])
+                admission = store.sendSequence([.climatePower(on: true), .climateTarget(celsius: next)])
+            }
+            if !admission.isAccepted {
+                targetDraft = nil
+                // store 已 showToast(rejectionReason)，这里只回滚草稿，不重复提示。
             }
         }
     }

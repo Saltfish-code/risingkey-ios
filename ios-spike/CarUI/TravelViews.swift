@@ -14,9 +14,6 @@ enum CarSceneActions {
     static func runNow(_ scene: TravelScene, store: CarStore) async -> Bool {
         let othersRunning = store.scenes.filter { $0.sceneId != scene.sceneId && $0.isRunning }
         for other in othersRunning {
-            if store.activeSceneJob != nil {
-                store.finishSceneJob()
-            }
             await store.closeScene(other)
             await store.refreshScenes()
             let stillRunning = store.scenes.first(where: { $0.sceneId == other.sceneId })?.isRunning == true
@@ -26,9 +23,6 @@ enum CarSceneActions {
             }
         }
 
-        if store.activeSceneJob != nil {
-            store.finishSceneJob()
-        }
         await store.executeScene(scene)
         return store.activeSceneJob?.sceneId == scene.sceneId
             || store.scenes.first(where: { $0.sceneId == scene.sceneId })?.isRunning == true
@@ -118,17 +112,18 @@ struct TravelRootView: View {
                 closeConfirmOverlay(scene)
             }
         }
-        .sheet(item: $editorTarget) { target in
+        .sheet(item: $editorTarget, onDismiss: { editorTarget = nil }) { target in
             TimeEditorSheet(target: target) { period, delete in
-                if let scene = selectedScene { save(period: period, delete: delete, scene: scene) }
-                editorTarget = nil
+                await saveTime(period: period, delete: delete, sceneId: selectedSceneId)
             }
+            .environmentObject(store)
             .environment(\.carPalette, p)
             .presentationDetents([.large])
             .presentationBackground(p.sheet)
         }
         .sheet(isPresented: $showExecLog) {
             ExecLogSheet()
+                .environmentObject(store)
                 .environment(\.carPalette, p)
                 .presentationDetents([.medium, .large])
                 .presentationBackground(p.sheet)
@@ -140,6 +135,16 @@ struct TravelRootView: View {
     private var list: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
+
+                if store.isSceneActionBusy {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("正在提交场景操作，请稍候…")
+                            .font(.car(12, weight: .medium))
+                            .foregroundStyle(p.text2)
+                    }
+                    .padding(.horizontal, 4)
+                }
                 Text("到点自动备车，由官方云端执行。点卡片设置功能与预约时间；夏日出行与冬日出行不能同时开启，开启或执行其中一个会自动关闭另一个。")
                     .font(.car(12, weight: .medium))
                     .foregroundStyle(p.text2)
@@ -253,6 +258,8 @@ struct TravelRootView: View {
                     .background(Circle().fill(on ? p.mintSoft : p.surface2))
             }
             .buttonStyle(.plain)
+            .disabled(store.isSceneActionBusy || store.syncingSceneId != nil)
+            .opacity((store.isSceneActionBusy || store.syncingSceneId != nil) ? 0.6 : 1)
             .padding(16)
             .accessibilityLabel(on ? "关闭\(scene.name)预约" : "开启\(scene.name)预约")
         }
@@ -330,6 +337,16 @@ struct TravelRootView: View {
         let loading = store.syncingSceneId == scene.sceneId && !scene.detailLoaded
         return ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
+
+                if store.isSceneActionBusy {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("正在提交场景操作，请稍候…")
+                            .font(.car(12, weight: .medium))
+                            .foregroundStyle(p.text2)
+                    }
+                    .padding(.horizontal, 4)
+                }
                 Button {
                     selectedSceneId = nil
                 } label: {
@@ -427,6 +444,8 @@ struct TravelRootView: View {
                         .background(Circle().fill(scene.isAppointmentOn ? p.mintSoft : p.surface2))
                 }
                 .buttonStyle(.plain)
+                .disabled(store.isSceneActionBusy || store.syncingSceneId != nil)
+                .opacity((store.isSceneActionBusy || store.syncingSceneId != nil) ? 0.6 : 1)
                 .accessibilityLabel(scene.isAppointmentOn ? "关闭预约开关" : "开启预约开关")
             }
             Text(scene.sceneCode == "winter" || scene.name.contains("冬")
@@ -462,6 +481,7 @@ struct TravelRootView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .disabled(store.isSceneActionBusy)
                 }
             }
             Text("功能开关与参数以官方返回的 functionArray 为准；当前只做 openStatus 开关。")
@@ -477,7 +497,9 @@ struct TravelRootView: View {
     }
 
     private func toggleFunction(scene: TravelScene, function: TravelSceneFunction) {
-        guard let raw = scene.rawDetail else {
+        guard !store.isSceneActionBusy else { return }
+        let latest = store.scenes.first(where: { $0.sceneId == scene.sceneId }) ?? scene
+        guard latest.detailLoaded, let raw = latest.rawDetail else {
             store.showToast("场景详情未载入，无法保存")
             return
         }
@@ -511,6 +533,7 @@ struct TravelRootView: View {
                             .frame(width: 32, height: 44)
                     }
                     .buttonStyle(.plain)
+                    .disabled(store.isSceneActionBusy)
                     .accessibilityLabel(period.enabled ? "停用该时间" : "启用该时间")
 
                     Button {
@@ -531,6 +554,7 @@ struct TravelRootView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .disabled(store.isSceneActionBusy)
                 }
                 if index != scene.periods.count - 1 { Divider().overlay(p.hairline) }
             }
@@ -548,7 +572,7 @@ struct TravelRootView: View {
                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(p.surface2))
             }
             .buttonStyle(PressableButtonStyle())
-            .disabled(scene.periods.count >= TravelSceneEditor.maxPeriods)
+            .disabled(scene.periods.count >= TravelSceneEditor.maxPeriods || store.isSceneActionBusy)
             .padding(.top, 4)
         }
         .carCard(padding: 14, radius: 22)
@@ -569,7 +593,7 @@ struct TravelRootView: View {
             }
         } label: {
             HStack(spacing: 8) {
-                if store.syncingSceneId == scene.sceneId {
+                if store.sceneActionSceneId == scene.sceneId || store.syncingSceneId == scene.sceneId {
                     ProgressView().controlSize(.small).tint(scene.isRunning ? color : p.accentInk)
                 } else {
                     Image(systemName: scene.isRunning ? "stop.fill" : "bolt.fill").font(.system(size: 13, weight: .bold))
@@ -581,39 +605,45 @@ struct TravelRootView: View {
             .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(scene.isRunning ? color.opacity(0.16) : p.accent))
         }
         .buttonStyle(PressableButtonStyle())
-        .disabled(store.syncingSceneId == scene.sceneId || store.activeSceneJob != nil)
+        .disabled(store.isSceneActionBusy || store.syncingSceneId != nil)
     }
 
     // MARK: - 编辑预约
 
     private func togglePeriod(scene: TravelScene, index: Int) {
-        guard let raw = scene.rawDetail, scene.periods.indices.contains(index) else { return }
-        var periods = scene.periods
+        guard !store.isSceneActionBusy else { return }
+        let latest = store.scenes.first(where: { $0.sceneId == scene.sceneId }) ?? scene
+        guard latest.detailLoaded, let raw = latest.rawDetail, latest.periods.indices.contains(index) else { return }
+        var periods = latest.periods
         periods[index].appointmentSwitch = periods[index].enabled ? 0 : 1
         guard let updated = TravelSceneEditor.setPeriods(raw, periods: periods) else { return }
         Task { _ = await store.updateScene(updated) }
     }
 
-    private func save(period: TravelScenePeriod, delete: Bool, scene: TravelScene) {
+    private func saveTime(period: TravelScenePeriod, delete: Bool, sceneId: Int64?) async -> Bool {
+        guard let scene = store.scenes.first(where: { $0.sceneId == sceneId }) else {
+            store.showToast("场景详情未载入，无法保存")
+            return false
+        }
         guard let raw = scene.rawDetail else {
             store.showToast("场景详情未载入，无法保存")
-            return
+            return false
         }
         var periods = scene.periods
         if delete {
-            guard let index = editorTarget?.index, periods.indices.contains(index) else { return }
+            guard let index = editorTarget?.index, periods.indices.contains(index) else { return false }
             periods.remove(at: index)
         } else if let index = editorTarget?.index, periods.indices.contains(index) {
             periods[index] = period
         } else {
             guard periods.count < TravelSceneEditor.maxPeriods else {
                 store.showToast("最多 3 个预约时间")
-                return
+                return false
             }
             periods.append(period)
         }
-        guard let updated = TravelSceneEditor.setPeriods(raw, periods: periods) else { return }
-        Task { _ = await store.updateScene(updated) }
+        guard let updated = TravelSceneEditor.setPeriods(raw, periods: periods) else { return false }
+        return await store.updateScene(updated)
     }
 }
 
@@ -621,7 +651,8 @@ struct TravelRootView: View {
 
 struct TimeEditorSheet: View {
     let target: TimeEditorTarget
-    let onSave: (TravelScenePeriod, Bool) -> Void
+    let onSave: (TravelScenePeriod, Bool) async -> Bool
+    @EnvironmentObject private var store: CarStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.carPalette) private var p
 
@@ -629,12 +660,14 @@ struct TimeEditorSheet: View {
     @State private var minute: Int
     @State private var days: Set<Int>
     @State private var enabled: Bool
+    @State private var saving = false
+    @State private var saveError: String?
 
     private let hours = Array(0...23)
     private let minutes = Array(0...59)
     private let weekdayNames = ["一", "二", "三", "四", "五", "六", "日"]
 
-    init(target: TimeEditorTarget, onSave: @escaping (TravelScenePeriod, Bool) -> Void) {
+    init(target: TimeEditorTarget, onSave: @escaping (TravelScenePeriod, Bool) async -> Bool) {
         self.target = target
         self.onSave = onSave
         _hour = State(initialValue: min(23, max(0, target.period.hour)))
@@ -650,6 +683,9 @@ struct TimeEditorSheet: View {
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(spacing: 16) {
+                if store.service.isMock {
+                    CarPreviewStrip(isMock: true)
+                }
                 CarSheetHeader(title: isEditing ? "编辑预约时间" : "添加预约时间", subtitle: "到点由官方云端执行场景") { dismiss() }
 
                 VStack(spacing: 4) {
@@ -718,30 +754,72 @@ struct TimeEditorSheet: View {
                 .tint(p.mint)
                 .carCard(padding: 14, radius: 20)
 
+                if let saveError {
+                    Text(saveError)
+                        .font(.car(12, weight: .medium))
+                        .foregroundStyle(p.red)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
                 Button {
                     let period = TravelScenePeriod(appointmentSwitch: enabled ? 1 : 0, hour: hour,
                                                    minutes: minute, days: days.sorted())
-                    onSave(period, false)
+                    Task { @MainActor in
+                        saving = true
+                        saveError = nil
+                        let ok = await onSave(period, false)
+                        saving = false
+                        if ok {
+                            dismiss()
+                        } else {
+                            saveError = "保存失败，已保留当前草稿，请重试。"
+                        }
+                    }
                 } label: {
-                    Text("保存").frame(maxWidth: .infinity, minHeight: 48)
+                    Group {
+                        if saving {
+                            HStack(spacing: 8) {
+                                ProgressView().controlSize(.small).tint(p.accentInk)
+                                Text("保存中…")
+                            }
+                        } else {
+                            Text("保存")
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 48)
                 }
                 .buttonStyle(CarPrimaryButtonStyle())
+                .disabled(saving)
 
                 if isEditing {
                     Button(role: .destructive) {
                         let period = TravelScenePeriod(appointmentSwitch: enabled ? 1 : 0, hour: hour,
                                                        minutes: minute, days: days.sorted())
-                        onSave(period, true)
+                        Task { @MainActor in
+                            saving = true
+                            saveError = nil
+                            let ok = await onSave(period, true)
+                            saving = false
+                            if ok {
+                                dismiss()
+                            } else {
+                                saveError = "删除失败，已保留当前草稿，请重试。"
+                            }
+                        }
                     } label: {
-                        Text("删除这个时间").frame(maxWidth: .infinity, minHeight: 44)
+                        Text(saving ? "处理中…" : "删除这个时间")
+                            .frame(maxWidth: .infinity, minHeight: 44)
                     }
                     .font(.car(14, weight: .semibold))
                     .foregroundStyle(p.red)
                     .buttonStyle(.plain)
+                    .disabled(saving)
                 }
             }
             .padding(18)
+            .disabled(saving)
         }
+        .interactiveDismissDisabled(saving)
     }
 
     private var repeatPreview: String {

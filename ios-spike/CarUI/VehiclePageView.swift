@@ -30,6 +30,7 @@ struct VehiclePageView: View {
         }
         .sheet(item: $selectedTrip) { trip in
             TripDetailSheet(trip: trip)
+                .environmentObject(store)
                 .environment(\.carPalette, p)
                 .preferredColorScheme(p.isDark ? .dark : .light)
                 .presentationDetents([.medium, .large])
@@ -492,12 +493,16 @@ struct CarSegmented<Value: Hashable>: View {
 
 struct TripDetailSheet: View {
     let trip: TripsPayload.Trip
+    @EnvironmentObject private var store: CarStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.carPalette) private var p
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                if store.service.isMock {
+                    CarPreviewStrip(isMock: true)
+                }
                 CarSheetHeader(title: "行程详情", subtitle: "\(trip.dateLabel) · \(trip.timeRangeText)") { dismiss() }
 
                 HStack(spacing: 8) {

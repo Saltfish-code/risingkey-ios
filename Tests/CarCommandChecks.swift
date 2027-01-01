@@ -9,6 +9,15 @@ struct CarCommandChecks {
             count += 1
         }
 
+        // MARK: CarCommandAdmission
+
+        let accepted: CarCommandAdmission = .accepted
+        check(accepted.isAccepted, "admission accepted")
+        check(accepted.rejectionReason == nil, "admission accepted no reason")
+        let rejected: CarCommandAdmission = .rejected("x")
+        check(!rejected.isAccepted, "admission rejected")
+        check(rejected.rejectionReason == "x", "admission reason")
+
         // MARK: CarJSON
 
         let sample: CarJSON = .object(["a": 1, "b": "x", "c": .bool(true), "d": .array([.int(2), .null])])
@@ -101,9 +110,15 @@ struct CarCommandChecks {
         check(slow.pollTick(now: 15.99) == .wait(interval: 0.4), "under timeout")
         check(slow.pollTick(now: 16) == .timedOut, "timeout at boundary")
         check(slow.lastReceipt?.status == .timeout && slow.lastReceipt?.id == "cmd_slow", "timeout receipt")
+        check(slow.lastReceipt?.error == .commandTimeout, "timeout error code")
         check(slow.needsReview, "timeout blocks")
+        check(slow.blockedLabel == "上锁", "timeout keeps blocked label")
         check(slow.apply(.confirmed(detail: "late"), now: 17) == nil, "late result ignored until ack? no, state is needsReview so nil")
         slow.acknowledgeReview(now: 20)
+        check(!slow.needsReview, "ack clears needsReview")
+        check(slow.blockedLabel == nil, "ack clears blocked label")
+        check(slow.begin(CommandRunPolicy.Intent(requestKey: "k-timeout-after", contractType: "lock", label: "上锁"), now: 20.5) == .cooldown(retryAfter: 1), "cooldown after timeout ack")
+        check(slow.begin(CommandRunPolicy.Intent(requestKey: "k-timeout-after2", contractType: "lock", label: "上锁"), now: 21.5) == .submit, "submit after cooldown")
 
         // MARK: Unknown result -> needsReview
         var unknown = CommandRunPolicy()

@@ -2,6 +2,7 @@ import SwiftUI
 
 /// 从旧界面打开新版车控界面预览时使用的装配：全部用本地替身数据，不发网络或蓝牙。
 struct CarPreviewHost: View {
+    @Environment(\.dismiss) private var dismiss
     @StateObject private var store: CarStore
     @StateObject private var appearance: AppearanceStore
     @StateObject private var account: AccountStore
@@ -19,7 +20,7 @@ struct CarPreviewHost: View {
     }
 
     var body: some View {
-        CarRootView()
+        CarRootView(onExit: { dismiss() })
             .environmentObject(store)
             .environmentObject(appearance)
             .environmentObject(account)

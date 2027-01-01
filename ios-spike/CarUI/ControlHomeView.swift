@@ -141,6 +141,7 @@ struct ControlHomeView: View {
         }
         .sheet(item: $selectedTrip) { trip in
             TripDetailSheet(trip: trip)
+                .environmentObject(store)
                 .environment(\.carPalette, p)
                 .preferredColorScheme(p.isDark ? .dark : .light)
                 .presentationDetents([.medium, .large])

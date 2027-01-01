@@ -10,9 +10,12 @@ final class CarStore: ObservableObject {
     @Published var tripPeriod: TripPeriod = .today
     @Published private(set) var operationLog: [CarCommandReceipt] = []
     @Published var activeReceipt: CarCommandReceipt?
+    @Published private(set) var reviewReceipt: CarCommandReceipt?
     @Published private(set) var activeSceneJob: TravelScene?
     @Published private(set) var isLoadingSnapshot = false
     @Published private(set) var syncingSceneId: Int64?
+    @Published private(set) var sceneActionSceneId: Int64?
+    @Published private(set) var isSavingScene = false
     @Published private(set) var needsReview = false
     @Published private(set) var blockedLabel: String?
     @Published var toast: String?
@@ -23,17 +26,24 @@ final class CarStore: ObservableObject {
     let service: CarServicing
     private let resolver: CloudCommandResolver?
     private let clientId: String
-    private var policy = CommandRunPolicy()
+    let vehicleKey: String
+    private var policy: CommandRunPolicy
     private var commandTask: Task<Void, Never>?
     private var sequenceTask: Task<Void, Never>?
+    private var sequenceID: UUID?
+    private var lastTerminalReceipt: CarCommandReceipt?
+    private var refreshGate = CarRefreshGate()
     private var toastTask: Task<Void, Never>?
 
     init(service: CarServicing, keyBridge: VehicleKeyBridge, resolver: CloudCommandResolver? = nil,
-         clientId: String = "risingkey-ios") {
+         clientId: String = "risingkey-ios", vehicleKey: String = "default",
+         policy: CommandRunPolicy? = nil) {
         self.service = service
         self.keyBridge = keyBridge
         self.resolver = resolver
         self.clientId = clientId
+        self.vehicleKey = vehicleKey
+        self.policy = policy ?? CommandRunPolicy()
         self.keyState = keyBridge.state
         if let mock = service as? MockCarService {
             self.snapshot = mock.snapshot
@@ -59,7 +69,15 @@ final class CarStore: ObservableObject {
 
     // MARK: - 派生展示
 
-    var isCommandBusy: Bool { commandTask != nil }
+    var isCommandBusy: Bool { commandTask != nil || sequenceTask != nil }
+    var isSceneActionBusy: Bool { sceneActionSceneId != nil || isSavingScene }
+
+    var reviewDescription: String? {
+        guard needsReview else { return nil }
+        if let message = reviewReceipt?.error?.message, !message.isEmpty { return message }
+        if let detail = reviewReceipt?.detail, !detail.isEmpty { return detail }
+        return "结果未确认，请现场核实后再操作"
+    }
 
     /// 首页车模下方小字：最近一条操作记录，没有就显示最近预约。
     var lastOperation: CarCommandReceipt? { operationLog.first }
@@ -97,10 +115,16 @@ final class CarStore: ObservableObject {
     // MARK: - 数据刷新
 
     func refreshSnapshot(showSpinner: Bool = false) async {
-        if showSpinner { isLoadingSnapshot = true }
-        defer { isLoadingSnapshot = false }
+        let token = refreshGate.begin(vehicleKey: vehicleKey, showSpinner: showSpinner)
+        isLoadingSnapshot = refreshGate.isLoading
+        defer {
+            if refreshGate.finish(token) {
+                isLoadingSnapshot = false
+            }
+        }
         do {
             let fresh = try await service.fetchSnapshot()
+            guard refreshGate.isCurrent(token), !Task.isCancelled else { return }
             snapshot = fresh
             lastError = nil
             // 钥匙状态来自桥接层，云端快照不覆盖本地蓝牙连接状态。
@@ -108,8 +132,10 @@ final class CarStore: ObservableObject {
             if snapshot.key?.passiveArmed == nil { snapshot.key?.passiveArmed = keyBridge.state.passiveArmed }
             if snapshot.key?.sensitivity == nil { snapshot.key?.sensitivity = keyBridge.state.sensitivity.rawValue }
         } catch let error as CarCloudError {
+            guard refreshGate.isCurrent(token), !Task.isCancelled else { return }
             lastError = error.userMessage
         } catch {
+            guard refreshGate.isCurrent(token), !Task.isCancelled else { return }
             lastError = "车辆状态读取失败"
         }
     }
@@ -153,70 +179,115 @@ final class CarStore: ObservableObject {
     // MARK: - 车控指令
 
     /// 用户触发的单条指令入口；合成序列执行期间忽略其他点击。
-    func send(_ command: CarCommand) {
-        guard commandTask == nil, sequenceTask == nil else { return }
-        dispatch(command)
+    @discardableResult
+    func send(_ command: CarCommand) -> CarCommandAdmission {
+        guard commandTask == nil, sequenceTask == nil else {
+            return reject("上一条指令还在执行，请稍候再试")
+        }
+        return dispatch(command)
     }
 
-    private func dispatch(_ command: CarCommand) {
+    private func dispatch(_ command: CarCommand, fromSequence: Bool = false) -> CarCommandAdmission {
         guard let valid = command.validated() else {
-            showToast("参数不合法")
-            return
+            return reject("参数不合法")
         }
-        guard commandTask == nil else { return }
+        guard commandTask == nil else {
+            return reject("上一条指令还在执行，请稍候再试")
+        }
         guard !policy.needsReview else {
-            showToast("上一条指令结果未确认，请先现场核实")
-            return
+            publishPolicyState()
+            return reject("上一条指令结果未确认，请先现场核实")
         }
-        if shouldUseBLE(valid), let task = makeBLETask(valid) {
+        lastTerminalReceipt = nil
+        if shouldUseBLE(valid) {
+            guard let task = makeBLETask(valid) else {
+                return reject("蓝牙钥匙不可用")
+            }
             commandTask = task
-            return
+            return .accepted
         }
         if service.isMock {
             // 预览替身：直接取每个动作的第一候选，让所有界面交互都能演示回执流程。
             guard let type = CloudCommandTable.commandType(for: valid),
                   let candidate = CloudCommandTable.candidates(for: valid).first else {
-                showToast("该指令在预览里未接入")
-                return
+                return reject("该指令在预览里未接入")
             }
             let resolved = ResolvedCloudCommand(contractType: valid.contractType, commandType: type,
                                                 label: valid.label, application: candidate.application)
-            startCloud(valid, resolved: resolved)
-            return
+            return startCloud(valid, resolved: resolved)
         }
         guard let resolver, let resolved = resolver.resolve(valid) else {
-            showToast("该指令尚未完成真机字段验证，暂不发送")
-            return
+            return reject("该指令尚未完成真机字段验证，暂不发送")
         }
-        startCloud(valid, resolved: resolved)
+        return startCloud(valid, resolved: resolved)
     }
 
     /// 按顺序执行一组合成动作（例如快速降温 = 开空调 + 设 18°C）。上一条确认后才发下一条；
     /// 任意一条失败或进入人工复核立即停止，不重试。
-    func sendSequence(_ commands: [CarCommand]) {
-        guard !commands.isEmpty, commandTask == nil, sequenceTask == nil else { return }
-        sequenceTask = Task { @MainActor [weak self] in
-            defer { self?.sequenceTask = nil }
-            for (index, command) in commands.enumerated() {
-                guard let self, !Task.isCancelled else { return }
-                self.dispatch(command)
-                guard self.commandTask != nil else { return }
-                while self.commandTask != nil {
-                    try? await Task.sleep(nanoseconds: 80_000_000)
-                    if Task.isCancelled { return }
+    @discardableResult
+    func sendSequence(_ commands: [CarCommand]) -> CarCommandAdmission {
+        guard !commands.isEmpty else { return reject("没有可执行的指令") }
+        guard commandTask == nil, sequenceTask == nil else {
+            return reject("上一条指令还在执行，请稍候再试")
+        }
+        guard !policy.needsReview else {
+            publishPolicyState()
+            return reject("上一条指令结果未确认，请先现场核实")
+        }
+        for command in commands {
+            guard let valid = command.validated() else { return reject("参数不合法") }
+            if !service.isMock && !shouldUseBLE(valid) {
+                guard let resolver, resolver.resolve(valid) != nil else {
+                    return reject("该指令尚未完成真机字段验证，暂不发送")
                 }
-                guard self.activeReceipt?.status == .confirmed else { return }
+            }
+            if service.isMock {
+                guard let type = CloudCommandTable.commandType(for: valid),
+                      !CloudCommandTable.candidates(for: valid).isEmpty else {
+                    return reject("该指令在预览里未接入")
+                }
+                _ = type
+            }
+        }
+        let id = UUID()
+        sequenceID = id
+        sequenceTask = Task { @MainActor [weak self] in
+            defer {
+                if let self, self.sequenceID == id {
+                    self.sequenceTask = nil
+                    self.sequenceID = nil
+                    self.publishPolicyState()
+                }
+            }
+            for (index, command) in commands.enumerated() {
+                guard let self, !Task.isCancelled, self.sequenceID == id else { return }
+                let admission = self.dispatch(command, fromSequence: true)
+                guard admission.isAccepted else { return }
+                while self.commandTask != nil {
+                    if Task.isCancelled || self.sequenceID != id { return }
+                    try? await Task.sleep(nanoseconds: 80_000_000)
+                }
+                if Task.isCancelled || self.sequenceID != id { return }
+                guard let receipt = self.lastTerminalReceipt, receipt.status == .confirmed else { return }
                 if index < commands.count - 1 {
-                    let wait = self.policy.limits.cooldown + 0.15
-                    try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+                    let waitSeconds = self.policy.limits.cooldown + 0.15
+                    let deadline = Self.monotonicNow() + waitSeconds
+                    while Self.monotonicNow() < deadline {
+                        if Task.isCancelled || self.sequenceID != id { return }
+                        try? await Task.sleep(nanoseconds: 50_000_000)
+                    }
                 }
             }
         }
+        return .accepted
     }
 
     func cancelSequence() {
+        guard sequenceTask != nil else { return }
         sequenceTask?.cancel()
         sequenceTask = nil
+        sequenceID = nil
+        publishPolicyState()
     }
 
     private func shouldUseBLE(_ command: CarCommand) -> Bool {
@@ -243,13 +314,12 @@ final class CarStore: ObservableObject {
                 return
             }
             guard let self else { return }
-            self.commandTask = nil
             self.complete(receipt)
         }
         return task
     }
 
-    private func startCloud(_ command: CarCommand, resolved: ResolvedCloudCommand) {
+    private func startCloud(_ command: CarCommand, resolved: ResolvedCloudCommand) -> CarCommandAdmission {
         let intent = CommandRunPolicy.Intent(requestKey: UUID().uuidString,
                                              contractType: resolved.contractType,
                                              label: resolved.label,
@@ -259,15 +329,14 @@ final class CarStore: ObservableObject {
         case .submit:
             break
         case .busy:
-            return
+            return reject("上一条指令还在执行，请稍候再试")
         case .needsReview:
             publishPolicyState()
-            return
+            return reject("上一条指令结果未确认，请先现场核实")
         case .cooldown(let seconds):
-            showToast(String(format: "操作太频繁，%.1f 秒后再试", seconds))
-            return
+            return reject(String(format: "操作太频繁，%.1f 秒后再试", seconds))
         case .duplicate:
-            return
+            return reject("重复指令已忽略")
         }
         publishPolicyState()
         let service = self.service
@@ -316,6 +385,7 @@ final class CarStore: ObservableObject {
                 }
             }
         }
+        return .accepted
     }
 
     private func handleSubmitFailure(_ error: Error, resolved: ResolvedCloudCommand) {
@@ -348,6 +418,7 @@ final class CarStore: ObservableObject {
             complete(receipt, refresh: false)
         } else {
             finishCommand(nil)
+            lastTerminalReceipt = nil
         }
     }
 
@@ -356,7 +427,27 @@ final class CarStore: ObservableObject {
         policy.acknowledgeReview(now: Self.monotonicNow())
         publishPolicyState()
         activeReceipt = nil
+        reviewReceipt = nil
+        lastTerminalReceipt = nil
         showToast("已解除复核阻塞，可继续操作")
+    }
+
+    func reopenReview() {
+        guard policy.needsReview else { return }
+        if reviewReceipt == nil {
+            reviewReceipt = CarCommandReceipt(
+                id: "review",
+                commandType: "review",
+                label: policy.blockedLabel ?? "上一条指令",
+                channel: .cloud,
+                status: .needsReview,
+                acceptedAt: Date(),
+                completedAt: Date(),
+                error: .needsReview,
+                detail: "结果未确认"
+            )
+        }
+        activeReceipt = reviewReceipt
     }
 
     func dismissReceipt() {
@@ -366,6 +457,10 @@ final class CarStore: ObservableObject {
 
     private func complete(_ receipt: CarCommandReceipt?, refresh: Bool = true) {
         if let receipt {
+            lastTerminalReceipt = receipt
+            if receipt.status == .timeout || receipt.status == .needsReview {
+                reviewReceipt = receipt
+            }
             activeReceipt = receipt
             operationLog.insert(receipt, at: 0)
             if operationLog.count > 30 { operationLog.removeLast(operationLog.count - 30) }
@@ -396,6 +491,14 @@ final class CarStore: ObservableObject {
     private func publishPolicyState() {
         needsReview = policy.needsReview
         blockedLabel = policy.blockedLabel
+        if !needsReview {
+            reviewReceipt = nil
+        }
+    }
+
+    private func reject(_ reason: String) -> CarCommandAdmission {
+        showToast(reason)
+        return .rejected(reason)
     }
 
     private static func monotonicNow() -> Double {
@@ -436,9 +539,12 @@ final class CarStore: ObservableObject {
     }
 
     func executeScene(_ scene: TravelScene) async {
-        guard activeSceneJob == nil else { return }
-        syncingSceneId = scene.sceneId
-        defer { syncingSceneId = nil }
+        guard !isSceneActionBusy else {
+            showToast("场景操作还在处理中，请稍候")
+            return
+        }
+        sceneActionSceneId = scene.sceneId
+        defer { if sceneActionSceneId == scene.sceneId { sceneActionSceneId = nil } }
         do {
             try await service.executeScene(scene)
             activeSceneJob = scene
@@ -452,12 +558,17 @@ final class CarStore: ObservableObject {
     }
 
     func closeScene(_ scene: TravelScene) async {
-        guard activeSceneJob == nil else { return }
-        syncingSceneId = scene.sceneId
-        defer { syncingSceneId = nil }
+        guard !isSceneActionBusy else {
+            showToast("场景操作还在处理中，请稍候")
+            return
+        }
+        sceneActionSceneId = scene.sceneId
+        defer { if sceneActionSceneId == scene.sceneId { sceneActionSceneId = nil } }
         do {
             try await service.closeScene(scene)
-            activeSceneJob = nil
+            if activeSceneJob?.sceneId == scene.sceneId {
+                activeSceneJob = nil
+            }
             showToast("\(scene.name) · 已关闭")
             await refreshScenes()
         } catch let error as CarCloudError {
@@ -474,6 +585,12 @@ final class CarStore: ObservableObject {
     /// 更新场景预约（periodList / functionArray 的原始 JSON 已由 `TravelSceneEditor` 改好）。
     @discardableResult
     func updateScene(_ rawDetail: CarJSON) async -> Bool {
+        guard !isSceneActionBusy else {
+            showToast("场景操作还在处理中，请稍候")
+            return false
+        }
+        isSavingScene = true
+        defer { isSavingScene = false }
         do {
             scenes = try await service.updateScene(rawDetail)
             showToast("预约已保存")

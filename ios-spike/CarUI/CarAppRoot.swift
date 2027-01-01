@@ -11,6 +11,7 @@ final class CarHostModel: ObservableObject {
     @Published private(set) var store: CarStore
     @Published private(set) var sessionGeneration = 0
     @Published private(set) var isRealSession = false
+    @Published private(set) var sessionError: String?
 
     let model: PresenceModel
     private var cancellables = Set<AnyCancellable>()
@@ -40,20 +41,29 @@ final class CarHostModel: ObservableObject {
         let ready = (model.stage == .ready)
         let normalizedVin = model.normalizedVIN
 
-        if ready, let restored = CarSession.restoreCloud(preferredVin: normalizedVin), restored.vin.count == 17 {
-            let signature = "real|\(restored.clientId)|\(restored.vin)"
-            guard signature != lastSignature else { return }
-            let service = CloudCarService(client: restored.client, vin: restored.vin)
-            let newStore = CarStore(service: service,
-                                    keyBridge: PresenceVehicleKeyBridge(model: model),
-                                    resolver: CloudCommandResolver(store: UserDefaultsCommandProfileStore()),
-                                    clientId: restored.clientId)
-            probeRunner.configure(client: restored.client, vin: restored.vin, clientId: restored.clientId)
-            store = newStore
-            isRealSession = true
-            lastSignature = signature
-            sessionGeneration += 1
-            return
+        if ready, normalizedVin.count == 17 {
+            if let restored = CarSession.restoreCloud(preferredVin: normalizedVin), restored.vin.count == 17 {
+                sessionError = nil
+                let signature = "real|\(restored.clientId)|\(restored.vin)"
+                guard signature != lastSignature else { return }
+                let service = CloudCarService(client: restored.client, vin: restored.vin)
+                let newStore = CarStore(service: service,
+                                        keyBridge: PresenceVehicleKeyBridge(model: model),
+                                        resolver: CloudCommandResolver(store: UserDefaultsCommandProfileStore()),
+                                        clientId: restored.clientId,
+                                        vehicleKey: restored.vin)
+                probeRunner.configure(client: restored.client, vin: restored.vin, clientId: restored.clientId)
+                store = newStore
+                isRealSession = true
+                lastSignature = signature
+                sessionGeneration += 1
+                return
+            } else {
+                sessionError = "无法读取登录会话：登录凭证缺失或已失效，请重新登录后再试。"
+                // fall through to mock-hidden state below
+            }
+        } else {
+            sessionError = nil
         }
 
         let signature = "mock"
@@ -92,12 +102,22 @@ struct CarAppRoot: View {
         ZStack {
             palette.bg.ignoresSafeArea()
             Group {
-                if model.stage == .ready && model.normalizedVIN.count == 17 && host.isRealSession {
-                    CarRootView(probeRunner: host.probeRunner)
-                        .environmentObject(host.store)
-                        .environmentObject(host.appearance)
-                        .environmentObject(host.account)
-                        .id(host.sessionGeneration)
+                if model.stage == .ready && model.normalizedVIN.count == 17 {
+                    if host.isRealSession {
+                        CarRootView(probeRunner: host.probeRunner)
+                            .environmentObject(host.store)
+                            .environmentObject(host.appearance)
+                            .environmentObject(host.account)
+                            .id(host.sessionGeneration)
+                    } else {
+                        CarSessionErrorView(
+                            title: "无法读取车辆数据",
+                            message: host.sessionError ?? "无法读取登录会话",
+                            onRetry: { host.rebuildIfNeeded() },
+                            onBack: { Task { await host.account.logout() } },
+                            backTitle: "退出登录 / 重新登录"
+                        )
+                    }
                 } else {
                     AccountPageView(presence: model, showsCloseButton: false)
                         .environmentObject(host.store)

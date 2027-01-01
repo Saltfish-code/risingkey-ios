@@ -146,6 +146,22 @@ struct CarCommandError: Codable, Equatable {
     var isRetryable: Bool { retryable }
 }
 
+/// 车控入口的明确受理结果：未接收时给出可展示的原因，调用方据此回滚草稿/提示。
+enum CarCommandAdmission: Equatable {
+    case accepted
+    case rejected(String)
+
+    var isAccepted: Bool {
+        if case .accepted = self { return true }
+        return false
+    }
+
+    var rejectionReason: String? {
+        if case .rejected(let reason) = self { return reason }
+        return nil
+    }
+}
+
 struct CarCommandReceipt: Codable, Equatable, Identifiable {
     let id: String
     var commandType: String

@@ -283,6 +283,14 @@ struct CarReceiptOverlay: View {
                     }
                     Text(receipt.label).font(.car(15, weight: .semibold)).foregroundStyle(p.text)
                     Spacer()
+                    if store.service.isMock {
+                        Text("预览 · 模拟回执")
+                            .font(.car(10, weight: .bold))
+                            .foregroundStyle(p.amber)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(p.amberSoft))
+                    }
                     Text(receipt.channel == .ble ? "蓝牙" : "云端")
                         .font(.car(11, weight: .semibold))
                         .foregroundStyle(p.text2)
@@ -290,6 +298,11 @@ struct CarReceiptOverlay: View {
                         .background(Capsule().fill(p.surface2))
                 }
                 Text(statusText).font(.car(13, weight: .semibold)).foregroundStyle(statusColor)
+                if store.needsReview, receipt.status != .needsReview, receipt.status != .pending {
+                    Text("结果未确认，需现场核实后再继续操作")
+                        .font(.car(12, weight: .medium))
+                        .foregroundStyle(p.amber)
+                }
                 if let detail = receipt.detail, !detail.isEmpty {
                     Text(detail).font(.car(12)).foregroundStyle(p.text2).lineLimit(3)
                 }
@@ -297,7 +310,11 @@ struct CarReceiptOverlay: View {
                     Text(error.message).font(.car(12)).foregroundStyle(p.text2)
                 }
                 HStack(spacing: 10) {
-                    if receipt.status == .needsReview {
+                    if store.needsReview {
+                        if receipt.isTerminal {
+                            Button("稍后处理") { store.dismissReceipt() }
+                                .buttonStyle(CarSecondaryButtonStyle())
+                        }
                         Button("已现场核实") { store.acknowledgeReview() }
                             .buttonStyle(CarSecondaryButtonStyle())
                     } else if receipt.isTerminal {
@@ -310,6 +327,160 @@ struct CarReceiptOverlay: View {
             .padding(.horizontal, 16)
             .padding(.top, 6)
             .shadow(color: .black.opacity(0.3), radius: 20, y: 8)
+        }
+    }
+}
+
+// MARK: - 预览标记 / 会话错误 / 复核横幅 / Toast 承载
+
+/// 预览模式持久标记：真实入口（无 onExit 且非 mock）不显示。
+struct CarPreviewStrip: View {
+    var onExit: (() -> Void)? = nil
+    var isMock: Bool
+    @Environment(\.carPalette) private var p
+
+    var body: some View {
+        if onExit != nil || isMock {
+            HStack(spacing: 8) {
+                if let onExit {
+                    Button {
+                        onExit()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "chevron.left")
+                            Text("返回")
+                        }
+                        .font(.car(12, weight: .semibold))
+                        .foregroundStyle(p.accent)
+                        .frame(minHeight: 32)
+                        .padding(.horizontal, 8)
+                        .background(Capsule().fill(p.surface2))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("返回旧界面")
+                }
+                if isMock {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(p.amber)
+                    Text("预览模式 · 模拟数据，不会发送真实指令")
+                        .font(.car(11, weight: .semibold))
+                        .foregroundStyle(p.amber)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 38)
+            .background(p.sheet)
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(p.hairline).frame(height: 1)
+            }
+        }
+    }
+}
+
+/// 真实会话不可用时的明确错误页（不回退模拟数据）。
+struct CarSessionErrorView: View {
+    let title: String
+    let message: String
+    let onRetry: () -> Void
+    let onBack: () -> Void
+    var backTitle: String = "返回"
+    @Environment(\.carPalette) private var p
+
+    var body: some View {
+        ZStack {
+            p.bg.ignoresSafeArea()
+            VStack(spacing: 18) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 34, weight: .semibold))
+                    .foregroundStyle(p.amber)
+                    .padding(.top, 4)
+
+                Text(title)
+                    .font(.car(18, weight: .bold))
+                    .foregroundStyle(p.text)
+                    .multilineTextAlignment(.center)
+
+                Text(message)
+                    .font(.car(13, weight: .medium))
+                    .foregroundStyle(p.text2)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                VStack(spacing: 10) {
+                    Button("重试", action: onRetry)
+                        .buttonStyle(CarPrimaryButtonStyle())
+                    Button(backTitle, action: onBack)
+                        .buttonStyle(CarSecondaryButtonStyle())
+                }
+                .padding(.top, 6)
+            }
+            .carCard(padding: 18, radius: 22)
+            .padding(.horizontal, 24)
+            .frame(maxWidth: 420)
+        }
+    }
+}
+
+/// 指令结果未确认时的持久复核横幅（关闭浮层后仍可点开回执）。
+struct CarReviewBanner: View {
+    @EnvironmentObject private var store: CarStore
+    @Environment(\.carPalette) private var p
+
+    var body: some View {
+        if store.needsReview && store.activeReceipt == nil {
+            Button {
+                store.reopenReview()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(p.amber)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("待现场核实：\(store.blockedLabel ?? "上一条指令")")
+                            .font(.car(12, weight: .bold))
+                            .foregroundStyle(p.text)
+                        Text(store.reviewDescription ?? "结果未确认，请现场核实后再操作")
+                            .font(.car(11, weight: .medium))
+                            .foregroundStyle(p.text2)
+                            .lineLimit(2)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(p.text3)
+                }
+                .padding(.horizontal, 12)
+                .frame(minHeight: 48)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(p.amberSoft)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(p.amber.opacity(0.35), lineWidth: 1)
+                )
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 16)
+            .accessibilityLabel("待现场核实，点击查看回执")
+        }
+    }
+}
+
+/// 页面承载 toast（不依赖具体 sheet/根页面的局部状态）。
+struct CarToastLayer: View {
+    @EnvironmentObject private var store: CarStore
+    var bottomPadding: CGFloat = 20
+
+    var body: some View {
+        if let toast = store.toast {
+            CarToastView(text: toast)
+                .padding(.bottom, bottomPadding)
+                .onTapGesture { store.toast = nil }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
         }
     }
 }

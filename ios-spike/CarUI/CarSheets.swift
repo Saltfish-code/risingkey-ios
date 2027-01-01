@@ -211,7 +211,9 @@ struct ParkingSheet: View {
 
     /// 真实服务只显示车辆实际坐标；Mock 预览没有坐标时用上海演示点，并明确标注“演示位置”。
     private var realCoordinate: CLLocationCoordinate2D? {
-        guard let lat = location?.lat, let lng = location?.lng else { return nil }
+        guard let loc = location,
+              CarCoordinate.isValid(latitude: loc.lat, longitude: loc.lng),
+              let lat = loc.lat, let lng = loc.lng else { return nil }
         return CLLocationCoordinate2D(latitude: lat, longitude: lng)
     }
 
@@ -248,10 +250,10 @@ struct ParkingSheet: View {
                     infoRow("坐标", coordinateText)
                     Divider().overlay(p.hairline)
                     infoRow("停放时长", parkedSinceText)
-                    if let updated = store.snapshot.vehicle.lastSyncAt {
-                        Divider().overlay(p.hairline)
-                        infoRow("位置更新", timeText(updated))
-                    }
+                    Divider().overlay(p.hairline)
+                    infoRow("位置更新", isDemoCoordinate ? "演示位置" : (location?.updatedAt.map(timeText) ?? "未知"))
+                    Divider().overlay(p.hairline)
+                    infoRow("请求时间", store.snapshot.vehicle.requestedAt.map(timeText) ?? "未知")
                 }
                 .carCard(padding: 4, radius: 20)
 
@@ -417,7 +419,11 @@ struct ParkingSheet: View {
             refreshing = false
             guard !Task.isCancelled else { return }
             updateCamera()
-            if coordinate == nil { store.showToast("车辆仍未上报实时坐标") }
+            if let err = store.lastError, coordinate != nil {
+                store.showToast(err)
+            } else if coordinate == nil {
+                store.showToast("车辆仍未上报实时坐标")
+            }
         }
     }
 
@@ -426,8 +432,8 @@ struct ParkingSheet: View {
             store.showToast("当前是演示位置，真实坐标上报后再导航")
             return
         }
-        guard let coord = coordinate else {
-            store.showToast("车辆未上报实时坐标，暂时无法导航")
+        guard let coord = realCoordinate, CLLocationCoordinate2DIsValid(coord) else {
+            store.showToast("车辆位置坐标无效，暂时无法导航")
             return
         }
         let item = MKMapItem(placemark: MKPlacemark(coordinate: coord))
@@ -725,6 +731,9 @@ struct ExecLogSheet: View {
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 12) {
+                if store.service.isMock {
+                    CarPreviewStrip(isMock: true)
+                }
                 CarSheetHeader(title: "执行记录", subtitle: "预约执行与手动执行") { dismiss() }
                 VStack(spacing: 8) {
                     Image(systemName: "list.bullet.rectangle").font(.system(size: 26)).foregroundStyle(p.text3)

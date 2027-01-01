@@ -8,14 +8,15 @@ enum CarSnapshotMapper {
         let root = data.objectValue ?? [:]
         var snapshot = CarSnapshot()
 
-        // 车辆在线与快照时间（语义见 VehicleStatus.isVehicleOnline / getLatestVehicleReportTimeMs）
+        // 车辆在线与报告时间（语义见 VehicleStatus.isVehicleOnline / getLatestVehicleReportTimeMs）
         let online = root["isOnLine"]?.intValue
         if let online {
             snapshot.vehicle.online = online == 1 ? true : (online == 0 ? false : root["isConnected"]?.intValue == 1)
         } else if let connected = root["isConnected"]?.intValue {
             snapshot.vehicle.online = connected == 1
         }
-        snapshot.vehicle.lastSyncAt = latestReportDate(root: root, now: now)
+        snapshot.vehicle.requestedAt = now
+        snapshot.vehicle.lastSyncAt = latestReportDate(root: root)
 
         let period = root["period"]?.objectValue ?? [:]
         let ac = root["ac"]?.objectValue ?? [:]
@@ -40,9 +41,8 @@ enum CarSnapshotMapper {
             battery.charging = [1, 10, 12].contains(Int(status))
             battery.chargeStatusCode = Int(status)
         }
-        if let voltage = number(period["bmsPackVol"]), let current = number(period["bmsPackCrnt"]) {
-            battery.chargePowerKw = abs(voltage * current / 1000)
-        }
+        // 充电功率：充放电方向、单位与状态尚未真车确认前不映射，避免把放电/未插枪显示成充电功率。
+        battery.chargePowerKw = nil
         snapshot.battery = battery
 
         // 门锁、尾门、车窗（VehicleStatus.isLocked：0/1 未锁，2/3/4 已锁）
@@ -100,12 +100,18 @@ enum CarSnapshotMapper {
         telemetry.voltage12v = number(period["battVoltage"])
         snapshot.telemetry = telemetry
 
-        // 位置（只有坐标时没有地名，地名由界面或后续逆地理提供）
-        var location = CarSnapshot.Location()
-        location.lat = number(period["latitude"])
-        location.lng = number(period["longitude"])
-        if location.lat != nil || location.lng != nil { snapshot.location = location }
-
+        // 位置：只接受有效坐标；时间只绑定 period 同源采集时间，缺失保持 nil。
+        let lat = number(period["latitude"])
+        let lng = number(period["longitude"])
+        if CarCoordinate.isValid(latitude: lat, longitude: lng) {
+            var location = CarSnapshot.Location()
+            location.lat = lat
+            location.lng = lng
+            location.updatedAt = normalizedDate(period["eventTime"])
+            snapshot.location = location
+        } else {
+            snapshot.location = nil
+        }
         return snapshot
     }
 
@@ -126,27 +132,36 @@ enum CarSnapshotMapper {
     }
 
     private static func dateFromMillis(_ value: CarJSON?) -> Date? {
-        guard let ms = value?.intValue, ms > 1_500_000_000_000, ms < 4_102_444_800_000 else { return nil }
-        return Date(timeIntervalSince1970: Double(ms) / 1000)
+        normalizedDate(value)
     }
 
-    /// `getLatestVehicleReportTimeMs()`：取 period / basic / lock / updateTime 的最晚有效时间，
-    /// 小于 10^10 视为秒并换算成毫秒。
-    private static func latestReportDate(root: [String: CarJSON], now: Date) -> Date {
+    /// 统一时间解析：支持秒（< 10^10，乘 1000）与毫秒；只接受合法范围。
+    private static func normalizedDate(_ value: CarJSON?) -> Date? {
+        guard let value = value?.intValue, value > 0 else { return nil }
+        var ms = Double(value)
+        if value < 10_000_000_000 { ms *= 1000 }
+        guard ms > 1_500_000_000_000, ms < 4_102_444_800_000 else { return nil }
+        return Date(timeIntervalSince1970: ms / 1000)
+    }
+
+    /// `getLatestVehicleReportTimeMs()`：取 period / basic / lock / updateTime 中最新有效时间；没有可解析时间返回 nil。
+    private static func latestReportDate(root: [String: CarJSON]) -> Date? {
         let candidates: [CarJSON?] = [
             root["updateTime"],
             root["period"]?.objectValue?["eventTime"],
             root["basic"]?.objectValue?["eventTime"],
             root["lock"]?.objectValue?["eventTime"]
         ]
-        var best: Double = 0
+        var best: Date?
         for candidate in candidates {
-            guard let value = candidate?.intValue, value > 0 else { continue }
-            var ms = Double(value)
-            if value < 10_000_000_000 { ms *= 1000 }
-            if ms > 1_500_000_000_000, ms < 4_102_444_800_000 { best = max(best, ms) }
+            guard let date = normalizedDate(candidate) else { continue }
+            if let current = best {
+                if date > current { best = date }
+            } else {
+                best = date
+            }
         }
-        return best > 0 ? Date(timeIntervalSince1970: best / 1000) : now
+        return best
     }
 
     /// 温度占位值 -1 / 254 / 255 视为未知。

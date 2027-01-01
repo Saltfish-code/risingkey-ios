@@ -8,6 +8,8 @@ struct CarSnapshot: Codable, Equatable {
         var vinTail: String?
         var online: Bool?
         var lastSyncAt: Date?
+        /// 本次向云端请求/解析的时间，和车辆上报时间分开。
+        var requestedAt: Date?
         var source: String?
     }
 
@@ -43,6 +45,18 @@ struct CarSnapshot: Codable, Equatable {
             case 15: return "放电结束"
             default: return "未插枪"
             }
+        }
+
+        /// 车端上报的充电上限文案；缺失明确显示未知，不使用界面草稿值。
+        var chargeLimitText: String {
+            guard let pct = chargeLimitPct, pct.isFinite else { return "上限未知" }
+            return String(format: "上限 %.0f%%", pct)
+        }
+
+        /// 只有确认在充电且功率已确认时才展示；当前 mapper 在方向/单位未确认前不会写入 chargePowerKw。
+        var confirmedChargePowerText: String? {
+            guard charging == true, let kw = chargePowerKw, kw.isFinite, kw > 0.05 else { return nil }
+            return String(format: "%.1f kW", kw)
         }
     }
 
@@ -145,6 +159,8 @@ struct CarSnapshot: Codable, Equatable {
         var subtitle: String?
         var parkedLabel: String?
         var parkedSince: Date?
+        /// 位置同源采集时间；缺失 nil。
+        var updatedAt: Date?
     }
 
     struct Key: Codable, Equatable {
@@ -177,6 +193,16 @@ struct CarSnapshot: Codable, Equatable {
     }
 
     var charging: Bool { battery?.charging == true }
+}
+
+/// 车辆经纬度校验：拒绝非有限值、越界值、常见未定位占位值 (0,0)。
+enum CarCoordinate {
+    static func isValid(latitude: Double?, longitude: Double?) -> Bool {
+        guard let lat = latitude, let lng = longitude, lat.isFinite, lng.isFinite else { return false }
+        guard (-90.0...90.0).contains(lat), (-180.0...180.0).contains(lng) else { return false }
+        if abs(lat) < 0.000001 && abs(lng) < 0.000001 { return false }
+        return true
+    }
 }
 
 enum CarKeyStatus: String, Codable {

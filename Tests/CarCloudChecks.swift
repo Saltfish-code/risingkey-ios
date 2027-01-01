@@ -323,6 +323,132 @@ struct CarCloudChecks {
         check(CloudCommandRequest(commandType: "acSwitch", application: [:], clientId: "client", needSendMsg: 0, timestampMs: 1).body() == nil)
         check(CloudCommandRequest(commandType: "acSwitch", application: ["a": 1], clientId: "client", needSendMsg: 0, timestampMs: 0).body() == nil)
 
+
+        // MARK: M06 位置/时间/坐标
+
+        check(CarCoordinate.isValid(latitude: 31.2304, longitude: 121.4737))
+        check(!CarCoordinate.isValid(latitude: 0, longitude: 0), "(0,0) 占位")
+        check(!CarCoordinate.isValid(latitude: Double.nan, longitude: 121), "NaN")
+        check(!CarCoordinate.isValid(latitude: 31, longitude: Double.infinity), "infinity")
+        check(!CarCoordinate.isValid(latitude: 90.1, longitude: 121), "lat out of range")
+        check(!CarCoordinate.isValid(latitude: 31, longitude: -180.1), "lng out of range")
+        check(!CarCoordinate.isValid(latitude: nil, longitude: 121), "nil lat")
+        check(CarCoordinate.isValid(latitude: 90, longitude: 180), "boundary 90,180")
+        check(CarCoordinate.isValid(latitude: -90, longitude: -180), "boundary -90,-180")
+
+        let locJSON = CarJSON.parse("""
+        {"getEntireCarInfo":{"period":{"latitude":31.23,"longitude":121.47,"eventTime":1798000000},
+        "lock":{"vehLockingState":2,"eventTime":1798003600}}}
+        """)
+        // 测试直接按 getEntireCarInfo 根对象构造
+        let locRoot = locJSON?.objectValue?["getEntireCarInfo"] ?? .null
+        let now = Date(timeIntervalSince1970: 1798004000)
+        let locSnapshot = CarSnapshotMapper.snapshot(fromEntireCarInfo: locRoot, now: now)
+        check(locSnapshot.location?.lat == 31.23, "location lat")
+        check(locSnapshot.location?.lng == 121.47, "location lng")
+        check(locSnapshot.location?.updatedAt == Date(timeIntervalSince1970: 1798000000), "location updatedAt uses period eventTime")
+        check(locSnapshot.vehicle.lastSyncAt == Date(timeIntervalSince1970: 1798003600), "lastSyncAt uses latest report time")
+        check(locSnapshot.vehicle.requestedAt == now, "requestedAt uses request time")
+
+        let noTimeJSON = CarJSON.parse("""
+        {"period":{"latitude":31.23,"longitude":121.47}}
+        """) ?? .null
+        let noTimeSnapshot = CarSnapshotMapper.snapshot(fromEntireCarInfo: noTimeJSON, now: now)
+        check(noTimeSnapshot.location?.lat == 31.23, "no-time location kept")
+        check(noTimeSnapshot.location?.updatedAt == nil, "missing period eventTime -> nil")
+        check(noTimeSnapshot.vehicle.lastSyncAt == nil, "missing report time -> nil, not now")
+        check(noTimeSnapshot.vehicle.requestedAt == now, "requestedAt still set when report time missing")
+
+        let zeroJSON = CarJSON.parse(#"{"period":{"latitude":0,"longitude":0,"eventTime":1798000000}}"#) ?? .null
+        check(CarSnapshotMapper.snapshot(fromEntireCarInfo: zeroJSON, now: now).location == nil, "(0,0) rejected")
+        let latOutJSON = CarJSON.parse(#"{"period":{"latitude":91,"longitude":121,"eventTime":1798000000}}"#) ?? .null
+        check(CarSnapshotMapper.snapshot(fromEntireCarInfo: latOutJSON, now: now).location == nil, "lat out of range rejected")
+        let lngOutJSON = CarJSON.parse(#"{"period":{"latitude":31,"longitude":181,"eventTime":1798000000}}"#) ?? .null
+        check(CarSnapshotMapper.snapshot(fromEntireCarInfo: lngOutJSON, now: now).location == nil, "lng out of range rejected")
+
+        // MARK: M08 充电功率/上限显示
+
+        let dischargingJSON = CarJSON.parse(#"{"hvBattery":{"bmsChargeStatus":13},"period":{"bmsPackVol":350,"bmsPackCrnt":-80}}"#) ?? .null
+        let discharging = CarSnapshotMapper.snapshot(fromEntireCarInfo: dischargingJSON).battery
+        check(discharging?.charging == false, "status 13 = not charging")
+        check(discharging?.chargePowerKw == nil, "discharge power must not be shown")
+
+        let unpluggedJSON = CarJSON.parse(#"{"hvBattery":{"bmsChargeStatus":0},"period":{"bmsPackVol":350,"bmsPackCrnt":-2}}"#) ?? .null
+        let unplugged = CarSnapshotMapper.snapshot(fromEntireCarInfo: unpluggedJSON).battery
+        check(unplugged?.charging == false, "status 0 = not charging")
+        check(unplugged?.chargePowerKw == nil, "unplugged power must not be shown")
+
+        let fastChargeJSON = CarJSON.parse(#"{"hvBattery":{"bmsChargeStatus":10},"period":{"bmsPackVol":350,"bmsPackCrnt":-80}}"#) ?? .null
+        let fastCharge = CarSnapshotMapper.snapshot(fromEntireCarInfo: fastChargeJSON).battery
+        check(fastCharge?.charging == true, "status 10 = charging")
+        check(fastCharge?.chargePowerKw == nil, "charging power hidden until direction/unit confirmed")
+
+        let missingLimitJSON = CarJSON.parse(#"{"hvBattery":{"bmsChargeStatus":10}}"#) ?? .null
+        let missingLimit = CarSnapshotMapper.snapshot(fromEntireCarInfo: missingLimitJSON).battery
+        check(missingLimit?.chargeLimitPct == nil, "missing limit stays nil")
+        check(missingLimit?.chargeLimitText == "上限未知", "missing limit text")
+
+        let knownLimitJSON = CarJSON.parse(#"{"imcuCharge":{"imcuChrgTrgtSocDspCmd":90}}"#) ?? .null
+        let knownLimit = CarSnapshotMapper.snapshot(fromEntireCarInfo: knownLimitJSON).battery
+        check(knownLimit?.chargeLimitPct == 90, "mapped charge limit")
+        check(knownLimit?.chargeLimitText == "上限 90%", "known limit text")
+
+        var dischargingBattery = CarSnapshot.Battery()
+        dischargingBattery.charging = false
+        dischargingBattery.chargePowerKw = 58.4
+        check(dischargingBattery.confirmedChargePowerText == nil, "not charging -> no power text")
+
+        var chargingBattery = CarSnapshot.Battery()
+        chargingBattery.charging = true
+        chargingBattery.chargePowerKw = 58.4
+        check(chargingBattery.confirmedChargePowerText == "58.4 kW", "charging confirmed power text")
+
+        var unknownPowerBattery = CarSnapshot.Battery()
+        unknownPowerBattery.charging = true
+        unknownPowerBattery.chargePowerKw = nil
+        check(unknownPowerBattery.confirmedChargePowerText == nil, "nil power -> nil text")
+
+        var zeroPowerBattery = CarSnapshot.Battery()
+        zeroPowerBattery.charging = true
+        zeroPowerBattery.chargePowerKw = 0
+        check(zeroPowerBattery.confirmedChargePowerText == nil, "zero power -> nil text")
+        // MARK: M05 刷新代次门
+
+        var refreshGate = CarRefreshGate()
+        let rgA = refreshGate.begin(vehicleKey: "vinA", showSpinner: true)
+        check(refreshGate.isCurrent(rgA), "gate first current")
+        check(refreshGate.isLoading == true, "gate first loading")
+
+        let rgB = refreshGate.begin(vehicleKey: "vinA", showSpinner: true)
+        check(refreshGate.isCurrent(rgB), "gate second current")
+        check(!refreshGate.isCurrent(rgA), "gate first stale")
+        check(refreshGate.isLoading == true, "gate loading stays true for new spinner")
+
+        check(refreshGate.finish(rgA) == false, "gate stale finish ignored")
+        check(refreshGate.isLoading == true, "gate loading untouched by stale finish")
+        check(refreshGate.finish(rgB) == true, "gate current finish")
+        check(refreshGate.isLoading == false, "gate loading cleared")
+        check(refreshGate.finish(rgB) == false, "gate duplicate finish ignored")
+
+        var refreshGate2 = CarRefreshGate()
+        let rgA1 = refreshGate2.begin(vehicleKey: "vinA", showSpinner: true)
+        let rgB1 = refreshGate2.begin(vehicleKey: "vinA", showSpinner: false)
+        check(!refreshGate2.isCurrent(rgA1), "gate showSpinner false supersedes")
+        check(refreshGate2.isCurrent(rgB1), "gate latest current")
+        check(refreshGate2.isLoading == false, "gate showSpinner false clears loading")
+        check(refreshGate2.finish(rgA1) == false, "gate stale finish false after supersede")
+        check(refreshGate2.finish(rgB1) == true, "gate latest finish")
+
+        var refreshGate3 = CarRefreshGate()
+        let rgA2 = refreshGate3.begin(vehicleKey: "vinA", showSpinner: true)
+        let rgB2 = refreshGate3.begin(vehicleKey: "vinB", showSpinner: false)
+        check(rgA2.vehicleKey == "vinA" && rgB2.vehicleKey == "vinB", "gate vehicle key")
+        check(!refreshGate3.isCurrent(rgA2), "gate old vehicle token stale")
+        check(refreshGate3.isCurrent(rgB2), "gate new vehicle token current")
+        check(refreshGate3.isLoading == false, "gate new vehicle no-spinner")
+        check(refreshGate3.finish(rgA2) == false, "gate old vehicle finish ignored")
+        check(refreshGate3.finish(rgB2) == true, "gate new vehicle finish")
+        check(refreshGate3.isLoading == false, "gate loading false after new vehicle finish")
         print("车控云端与场景检查通过 \(count) 项检查")
     }
 }

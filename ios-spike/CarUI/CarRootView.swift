@@ -44,9 +44,11 @@ struct CarRootView: View {
     @State private var smartSceneId: Int64?
     @State private var vehicleSegment: VehicleSegment = .status
     @StateObject private var probeRunner: ProbeRunner
+    private let onExit: (() -> Void)?
 
-    init(probeRunner: ProbeRunner? = nil) {
+    init(probeRunner: ProbeRunner? = nil, onExit: (() -> Void)? = nil) {
         _probeRunner = StateObject(wrappedValue: probeRunner ?? ProbeRunner())
+        self.onExit = onExit
     }
 
     var body: some View {
@@ -88,16 +90,19 @@ struct CarRootView: View {
             }
 
             VStack(spacing: 8) {
+                CarReviewBanner()
                 CarReceiptOverlay()
-                Spacer()
-                if let toast = store.toast {
-                    CarToastView(text: toast)
-                        .padding(.bottom, 86)
-                        .onTapGesture { store.toast = nil }
-                }
             }
-            .animation(.easeOut(duration: 0.2), value: store.toast)
             .animation(.easeOut(duration: 0.2), value: store.activeReceipt)
+        }
+        .overlay(alignment: .bottom) {
+            CarToastLayer(bottomPadding: 86)
+                .animation(.easeOut(duration: 0.2), value: store.toast)
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if onExit != nil || store.service.isMock {
+                CarPreviewStrip(onExit: onExit, isMock: store.service.isMock)
+            }
         }
         .environment(\.carPalette, palette)
         .preferredColorScheme(scheme)
@@ -134,28 +139,49 @@ struct CarRootView: View {
 /// 统一的二级弹层内容；根视图与账号弹层各自用本地 sheet 承载，避免弹层上再叠弹层时互相抢占。
 struct CarSheetContent: View {
     @EnvironmentObject private var store: CarStore
+    @Environment(\.carPalette) private var p
     let item: CarSheet
 
     var body: some View {
-        switch item {
-        case .windows:
-            WindowsSheet()
-        case .tiresDoors:
-            TiresDoorsSheet()
-        case .parking:
-            ParkingSheet()
-        case .key:
-            DigitalKeySheet()
-        case .operationLog:
-            OperationLogSheet()
-        case .execLog:
-            ExecLogSheet()
-        case .probe:
-            ProbeSheet(snapshotProvider: { CarSnapshotMapper.summaryLine(store.snapshot) })
-        case .account:
-            AccountPageView(presence: store.service.isMock ? nil : PresenceModel.shared)
-        case .charging:
-            ChargingSheet()
+        ZStack(alignment: .top) {
+            Group {
+                switch item {
+                case .windows:
+                    WindowsSheet()
+                case .tiresDoors:
+                    TiresDoorsSheet()
+                case .parking:
+                    ParkingSheet()
+                case .key:
+                    DigitalKeySheet()
+                case .operationLog:
+                    OperationLogSheet()
+                case .execLog:
+                    ExecLogSheet()
+                case .probe:
+                    ProbeSheet(snapshotProvider: { CarSnapshotMapper.summaryLine(store.snapshot) })
+                case .account:
+                    AccountPageView(presence: store.service.isMock ? nil : PresenceModel.shared)
+                case .charging:
+                    ChargingSheet()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            VStack(spacing: 8) {
+                CarReviewBanner()
+                CarReceiptOverlay()
+            }
+            .animation(.easeOut(duration: 0.2), value: store.activeReceipt)
+        }
+        .overlay(alignment: .bottom) {
+            CarToastLayer(bottomPadding: 18)
+                .animation(.easeOut(duration: 0.2), value: store.toast)
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if store.service.isMock {
+                CarPreviewStrip(isMock: true)
+            }
         }
     }
 }

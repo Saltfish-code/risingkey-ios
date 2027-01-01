@@ -11,9 +11,17 @@ struct ChargingSheet: View {
     @State private var scheduleTime: Date = Calendar.current.date(bySettingHour: 23, minute: 0, second: 0, of: Date()) ?? Date()
     @State private var chargeLimit: Double = 90
     @State private var didLoadLimit = false
+    @State private var didEditLimit = false
 
     private var snapshot: CarSnapshot { store.snapshot }
     private var charging: Bool { snapshot.charging }
+
+    private var limitDraftBinding: Binding<Double> {
+        Binding(
+            get: { chargeLimit },
+            set: { chargeLimit = $0; didEditLimit = true }
+        )
+    }
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -32,10 +40,13 @@ struct ChargingSheet: View {
         .onAppear {
             guard !didLoadLimit else { return }
             didLoadLimit = true
-            if let limit = snapshot.battery?.chargeLimitPct { chargeLimit = min(100, max(50, limit)) }
+            if let limit = snapshot.battery?.chargeLimitPct {
+                chargeLimit = min(100, max(50, limit))
+            }
         }
         .onChange(of: snapshot.battery?.chargeLimitPct) { _, limit in
-            if let limit { chargeLimit = min(100, max(50, limit)) }
+            guard !didEditLimit, let limit else { return }
+            chargeLimit = min(100, max(50, limit))
         }
     }
 
@@ -84,11 +95,6 @@ struct ChargingSheet: View {
         return String(format: "电池健康 %.0f%%", soh)
     }
 
-    private var limitText: String {
-        if let limit = snapshot.battery?.chargeLimitPct { return String(format: "%.0f%%", limit) }
-        return String(format: "%.0f%%", chargeLimit)
-    }
-
     private var chargingLine: String {
         if let remain = snapshot.battery?.remainMin, remain > 0 { return "\(chargeStatusLabel) · 约 \(remain) 分钟" }
         return chargeStatusLabel
@@ -114,12 +120,14 @@ struct ChargingSheet: View {
                 Text(charging ? chargingLine : "未在充电")
                     .font(.car(13, weight: .semibold))
                 Spacer()
-                if let power = snapshot.battery?.chargePowerKw, power > 0.05 {
-                    Text(String(format: "%.1f kW · ", power))
+                if charging, let powerText = snapshot.battery?.confirmedChargePowerText {
+                    Text(powerText + " · ")
                         .font(.carNumber(12, weight: .medium))
                         .foregroundStyle(p.text2)
                 }
-                Text("上限 \(limitText)").font(.car(12, weight: .medium)).foregroundStyle(p.text2)
+                Text(snapshot.battery?.chargeLimitText ?? "上限未知")
+                    .font(.car(12, weight: .medium))
+                    .foregroundStyle(p.text2)
             }
             .foregroundStyle(charging ? p.mint : p.text2)
         }
@@ -149,14 +157,17 @@ struct ChargingSheet: View {
     private var controlCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("充电控制").font(.car(14, weight: .bold)).foregroundStyle(p.text)
-            HStack {
+            HStack(spacing: 6) {
                 Text("充电上限").font(.car(13, weight: .medium)).foregroundStyle(p.text2)
+                Text("演示草稿")
+                    .font(.car(10, weight: .semibold))
+                    .foregroundStyle(p.text3)
                 Spacer()
                 Text(String(format: "%.0f%%", chargeLimit))
                     .font(.carNumber(15, weight: .bold))
                     .foregroundStyle(p.text)
             }
-            Slider(value: $chargeLimit, in: 50...100, step: 5)
+            Slider(value: limitDraftBinding, in: 50...100, step: 5)
                 .tint(p.accent)
                 .accessibilityLabel("充电上限")
             Button {
