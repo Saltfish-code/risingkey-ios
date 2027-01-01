@@ -18,6 +18,8 @@ struct AccountProfile: Equatable {
 /// 那之前预览与演示使用 `MockAccountService`。
 @MainActor
 protocol AccountServicing: AnyObject {
+    /// 当前已恢复的登录资料；未登录或没有会话时为 nil。
+    var currentProfile: AccountProfile? { get }
     func sendCode(phone: String) async throws
     func login(phone: String, code: String) async throws -> AccountProfile
     func logout() async
@@ -45,6 +47,8 @@ final class MockAccountService: AccountServicing {
                                                           devices: [AccountDevice(id: "dev_1", name: "iPhone 17", current: true, lastActiveText: "刚刚")])) {
         loggedInProfile = initialProfile
     }
+
+    var currentProfile: AccountProfile? { loggedInProfile }
 
     func sendCode(phone: String) async throws {
         guard phone.count == 11, phone.hasPrefix("1") else { throw AccountError.invalidPhone }
@@ -88,8 +92,17 @@ final class AccountStore: ObservableObject {
     init(service: AccountServicing, defaults: UserDefaults = .standard) {
         self.service = service
         self.defaults = defaults
-        self.profile = (service as? MockAccountService)?.loggedInProfile
+        self.profile = service.currentProfile
         self.avatarPreset = defaults.integer(forKey: "car.avatarPreset")
+    }
+
+    /// 会话可能由旧界面稍后才恢复（例如首次解锁后读取 Keychain），回到账号页时刷新一次登录资料。
+    func refreshProfile() {
+        if let current = service.currentProfile {
+            profile = current
+        } else if profile != nil, !(service is MockAccountService) {
+            profile = nil
+        }
     }
 
     var isLoggedIn: Bool { profile != nil }

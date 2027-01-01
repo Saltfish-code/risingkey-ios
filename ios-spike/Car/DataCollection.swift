@@ -1,6 +1,41 @@
 import Foundation
 import Combine
 
+/// 从 Keychain 里已保存的短信登录会话（SessionVault）恢复一个独立的云端客户端。
+/// 旧界面登录过之后，新界面和调试页都直接复用该会话，不需要重新登录。
+enum CarSession {
+    struct RestoredCloud {
+        let client: CarCloudClient
+        let vin: String
+        let clientId: String
+        let saved: [String: String]
+    }
+
+    @MainActor
+    static func restoreCloud(preferredVin: String) -> RestoredCloud? {
+        guard let saved = SessionVault.load(),
+              let deviceId = saved["deviceId"], !deviceId.isEmpty,
+              let tsp = saved["tspToken"], !tsp.isEmpty else { return nil }
+        let api = RisingKeyAPI(deviceId: deviceId)
+        if let udid = saved["udid"], !udid.isEmpty { api.session.udid = udid }
+        api.session.capiToken = saved["capiToken"] ?? ""
+        api.session.tspToken = tsp
+        let modelVin = preferredVin.trimmingCharacters(in: .whitespacesAndNewlines)
+        let savedVin = (saved["vin"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let useVin = modelVin.count == 17 ? modelVin : savedVin
+        api.session.vin = useVin
+        api.session.keyId = saved["keyId"] ?? ""
+        if let uid = saved["userId"], !uid.isEmpty { api.session.userId = uid }
+        if let tenant = saved["tenantCode"], !tenant.isEmpty { api.session.tenantCode = tenant }
+        return RestoredCloud(client: CarCloudClient(api: api), vin: useVin,
+                             clientId: api.session.deviceHex, saved: saved)
+    }
+
+    static func maskedVinTail(_ vin: String) -> String {
+        vin.count == 17 ? "VIN 尾号 \(vin.suffix(4))" : "未选择车辆"
+    }
+}
+
 /// 一次采集里的单个数据段。文本只在本机生成和展示，不上传。
 struct CollectedSection: Identifiable, Equatable {
     let id: String
@@ -39,21 +74,8 @@ final class CarDebugCenter: ObservableObject {
 
     /// 从 Keychain 会话（SessionVault）构造独立的云端客户端，不读取也不修改 PresenceModel 的私有会话。
     private func makeCloudClient() -> (client: CarCloudClient, vin: String, clientId: String)? {
-        guard let saved = SessionVault.load(),
-              let deviceId = saved["deviceId"], !deviceId.isEmpty,
-              let tsp = saved["tspToken"], !tsp.isEmpty else { return nil }
-        let api = RisingKeyAPI(deviceId: deviceId)
-        if let udid = saved["udid"], !udid.isEmpty { api.session.udid = udid }
-        api.session.capiToken = saved["capiToken"] ?? ""
-        api.session.tspToken = tsp
-        let modelVin = model.normalizedVIN.trimmingCharacters(in: .whitespacesAndNewlines)
-        let savedVin = (saved["vin"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let useVin = modelVin.count == 17 ? modelVin : savedVin
-        api.session.vin = useVin
-        api.session.keyId = saved["keyId"] ?? ""
-        if let uid = saved["userId"], !uid.isEmpty { api.session.userId = uid }
-        if let tenant = saved["tenantCode"], !tenant.isEmpty { api.session.tenantCode = tenant }
-        return (CarCloudClient(api: api), useVin, api.session.deviceHex)
+        guard let restored = CarSession.restoreCloud(preferredVin: model.normalizedVIN) else { return nil }
+        return (restored.client, restored.vin, restored.clientId)
     }
 
     func refreshSession() {

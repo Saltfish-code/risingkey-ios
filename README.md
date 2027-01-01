@@ -1,6 +1,6 @@
 # RisingKey iOS · 0.98（Build 107）
 
-> 2027-01-01：`main` 集成为「车控接口层 + 新版 SwiftUI 界面（预览）+ 无感解锁 0.98」。后续两条独立开发分支：`feat/passive-unlock`（无感解锁优化）与 `feat/frontend`（前端修改优化），由 main 合入它们的最新版。车上数据采集入口：旧界面「我的 → 车上调试 · 数据采集」（只读采集无感日志 + 云端车况/场景 + 探测记录）。车控/前端实施与交接见 [docs/25-车控与前端实施计划.md](docs/25-车控与前端实施计划.md)、`docs/research/`、`docs/handoff/`；无感历史与现状见 [docs/24-当前总结与车控新会话交接.md](docs/24-当前总结与车控新会话交接.md)；参考 APK 见 [reverse/APK-SOURCES.md](reverse/APK-SOURCES.md)。
+> 2027-01-01：`main` 集成为「车控接口层 + 新版 SwiftUI 界面（预览）+ 无感解锁 0.98」。后续两条独立开发分支：`feat/passive-unlock`（无感解锁优化）与 `feat/frontend`（前端修改优化），由 main 合入它们的最新版。车上数据采集入口：旧界面「我的 → 车上调试 · 数据采集」（只读采集无感日志 + 云端车况/场景 + 探测记录）；新版车控界面（真实数据）从「我的 → 新版车控界面（真实数据）」进入，复用旧界面已登录的短信会话。车控/前端实施与交接见 [docs/25-车控与前端实施计划.md](docs/25-车控与前端实施计划.md)、`docs/research/`、`docs/handoff/`；无感历史与现状见 [docs/24-当前总结与车控新会话交接.md](docs/24-当前总结与车控新会话交接.md)；参考 APK 见 [reverse/APK-SOURCES.md](reverse/APK-SOURCES.md)。
 
 ## 当前状态
 
