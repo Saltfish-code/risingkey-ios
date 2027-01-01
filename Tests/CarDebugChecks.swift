@@ -883,7 +883,7 @@ struct CarDebugChecks {
         check(chargeText.contains("12V 电压：12.56 V"), "12v voltage")
         check(chargeText.contains("电池包电压：444 V"), "pack voltage")
         check(chargeText.contains("BMSChargeStatus"), "raw snippet contains BMSChargeStatus")
-        check(chargeText.contains("充电相关原始字段（脱敏前原样，不含 PII）："), "raw snippet header")
+        check(chargeText.contains("充电相关原始字段（不含 PII）："), "raw snippet header")
 
         let unpluggedJSON = CarJSON.parse(#"{"HVBattery":{"BMSChargeStatus":0},"Period":{"BattSOC":50}}"#) ?? .null
         let unpluggedSnapshot = CarSnapshotMapper.snapshot(fromEntireCarInfo: unpluggedJSON)
