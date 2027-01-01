@@ -177,6 +177,37 @@ struct CarBatteryBar: View {
     }
 }
 
+// MARK: - 加粗钥匙图形（与原型 i-key-bold 一致，不依赖系统 key 图标字重）
+
+struct CarKeyShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let s = min(rect.width, rect.height) / 24
+        let ox = (rect.width - 24 * s) / 2
+        let oy = (rect.height - 24 * s) / 2
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: ox + x * s, y: oy + y * s) }
+        var path = Path()
+        path.addEllipse(in: CGRect(x: ox + 3.8 * s, y: oy + 8 * s, width: 8 * s, height: 8 * s))
+        path.move(to: pt(11.8, 12))
+        path.addLine(to: pt(21.2, 12))
+        path.move(to: pt(17.2, 12))
+        path.addLine(to: pt(17.2, 15.8))
+        path.move(to: pt(20.6, 12))
+        path.addLine(to: pt(20.6, 15))
+        return path
+    }
+}
+
+struct CarKeyGlyph: View {
+    var size: CGFloat = 22
+
+    var body: some View {
+        CarKeyShape()
+            .stroke(style: StrokeStyle(lineWidth: max(2.0, 2.6 * size / 24), lineCap: .round, lineJoin: .round))
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
+    }
+}
+
 // MARK: - 状态点
 
 struct CarOnlineDot: View {

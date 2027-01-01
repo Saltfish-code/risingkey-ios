@@ -25,11 +25,13 @@ struct VehiclePageView: View {
                     tripsPage
                 }
             }
+            .scrollBounceBehavior(.basedOnSize)
             .padding(.horizontal, 18)
         }
         .sheet(item: $selectedTrip) { trip in
             TripDetailSheet(trip: trip)
                 .environment(\.carPalette, p)
+                .preferredColorScheme(p.isDark ? .dark : .light)
                 .presentationDetents([.medium, .large])
                 .presentationBackground(p.sheet)
         }
@@ -93,7 +95,7 @@ struct VehiclePageView: View {
     private var syncTimeText: String {
         guard let date = snapshot.vehicle.lastSyncAt else { return "--" }
         let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm"
+        formatter.dateFormat = "M/d HH:mm"
         return formatter.string(from: date)
     }
 

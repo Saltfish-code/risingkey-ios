@@ -5,21 +5,36 @@ struct AccountPageView: View {
     @EnvironmentObject private var store: CarStore
     @EnvironmentObject private var appearance: AppearanceStore
     @EnvironmentObject private var account: AccountStore
-    @Environment(\.carPalette) private var p
-
-    let openSheet: (CarSheet) -> Void
+    @Environment(\.dismiss) private var dismiss
 
     @State private var showLogoutConfirm = false
-    @State private var showProbe = false
+    @State private var localSheet: CarSheet?
     @State private var showAvatarPicker = false
     @State private var photoItem: PhotosPickerItem?
+
+    /// 在账号弹层内直接切主题时也立即刷新色板，不依赖外层根视图重新传值。
+    private var p: CarPalette { CarPalette.of(appearance.preferredScheme()) }
 
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
-                Text(account.isLoggedIn ? "我的" : "登录")
-                    .font(.system(size: 23, weight: .heavy))
-                    .foregroundStyle(p.text)
+                HStack(alignment: .center) {
+                    Text(account.isLoggedIn ? "我的" : "登录")
+                        .font(.system(size: 23, weight: .heavy))
+                        .foregroundStyle(p.text)
+                    Spacer()
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(p.text2)
+                            .frame(width: 34, height: 34)
+                            .background(Circle().fill(p.surface2))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("关闭")
+                }
 
                 if account.isLoggedIn {
                     profileCard
@@ -34,9 +49,10 @@ struct AccountPageView: View {
                     loginForm
                 }
 
-                Text("车控界面预览 · 基于 0.97 接口层，未替换原 App 正式入口")
+                Text("新版车控界面预览 · 仅保存在本机的偏好与演示账号，不替换原 App 正式入口")
                     .font(.system(size: 11))
                     .foregroundStyle(p.text3)
+                    .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
                     .padding(.top, 6)
             }
@@ -44,6 +60,8 @@ struct AccountPageView: View {
             .padding(.top, 8)
             .padding(.bottom, 24)
         }
+        .preferredColorScheme(appearance.preferredScheme())
+        .presentationBackground(p.sheet)
         .alert("退出登录？", isPresented: $showLogoutConfirm) {
             Button("取消", role: .cancel) {}
             Button("退出登录", role: .destructive) {
@@ -52,10 +70,15 @@ struct AccountPageView: View {
         } message: {
             Text("退出不会改变车辆的车主授权，只清除本机的登录状态。")
         }
-        .sheet(isPresented: $showProbe) {
-            ProbeSheet(snapshotProvider: { CarSnapshotMapper.summaryLine(store.snapshot) })
+        .sheet(item: $localSheet) { item in
+            CarSheetContent(item: item)
+                .environmentObject(store)
+                .environmentObject(appearance)
+                .environmentObject(account)
                 .environment(\.carPalette, p)
-                .presentationDetents([.large])
+                .preferredColorScheme(appearance.preferredScheme())
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
                 .presentationBackground(p.sheet)
         }
         .onChange(of: photoItem) { _, item in
@@ -231,14 +254,14 @@ struct AccountPageView: View {
 
     private var menuCard: some View {
         VStack(spacing: 0) {
-            menuRow(icon: "key.fill", title: "数字钥匙", value: keySummary) { openSheet(.key) }
+            menuRow(icon: "key.fill", title: "数字钥匙", value: keySummary) { localSheet = .key }
             Divider().overlay(p.hairline)
             menuRow(icon: "clock.arrow.circlepath", title: "操作记录", value: store.operationLog.isEmpty ? "暂无" : "\(store.operationLog.count) 条") {
-                openSheet(.operationLog)
+                localSheet = .operationLog
             }
             Divider().overlay(p.hairline)
             menuRow(icon: "wrench.and.screwdriver", title: "车控联调（真机字段探测）", value: "高级与调试") {
-                showProbe = true
+                localSheet = .probe
             }
         }
         .carCard(padding: 4, radius: 22)

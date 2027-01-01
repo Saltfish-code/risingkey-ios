@@ -309,8 +309,7 @@ struct DigitalKeySheet: View {
 
     private var headerCard: some View {
         HStack(spacing: 12) {
-            Image(systemName: key.canSendRKE ? "key.fill" : "key")
-                .font(.system(size: 20, weight: .bold))
+            CarKeyGlyph(size: 24)
                 .foregroundStyle(key.canSendRKE ? p.accent : p.text3)
                 .frame(width: 48, height: 48)
                 .background(Circle().fill(key.canSendRKE ? p.accentSoft : p.surface2))
