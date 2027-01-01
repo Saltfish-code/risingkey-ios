@@ -67,6 +67,8 @@ targets:
           "$TEMP_DIR/CarCloudChecks"
           xcrun --sdk macosx swiftc -parse-as-library ios-spike/Car/CarJSON.swift ios-spike/Car/CarModels.swift ios-spike/Car/CarRefreshGate.swift ios-spike/Car/CarCommand.swift ios-spike/Car/CloudCommandTable.swift ios-spike/Car/CloudCommandRequest.swift ios-spike/Car/CommandRunPolicy.swift ios-spike/Car/CommandResultParsing.swift ios-spike/Car/CarSnapshotMapper.swift ios-spike/Car/TravelScene.swift ios-spike/Car/ProbeHarness.swift ios-spike/Car/CarTrips.swift ios-spike/Car/VehicleKeyBridge.swift ios-spike/Car/CarCloudError.swift ios-spike/Car/CarService.swift ios-spike/Car/MockCarService.swift ios-spike/Car/CarStore.swift ios-spike/Car/CarSceneCoordinator.swift Tests/CarStoreChecks.swift -o "$TEMP_DIR/CarStoreChecks"
           "$TEMP_DIR/CarStoreChecks"
+          xcrun --sdk macosx swiftc -parse-as-library ios-spike/Car/CarModels.swift ios-spike/Car/DebugCollectionModel.swift Tests/CarDebugChecks.swift -o "$TEMP_DIR/CarDebugChecks"
+          "$TEMP_DIR/CarDebugChecks"
         basedOnDependencyAnalysis: false
     dependencies:
       - target: PresenceWidget

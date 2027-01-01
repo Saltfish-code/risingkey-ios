@@ -16,7 +16,7 @@ struct CarDebugHost: View {
     }
 }
 
-/// 车上调试与数据采集页。按步骤引导采集；只做只读请求，车控探测仅在用户主动操作时发送。
+/// 车上调试与数据采集页。按现场优先引导采集；只做只读请求，车控探测仅在用户主动操作时发送。
 struct DebugDataView: View {
     @ObservedObject var center: CarDebugCenter
     let onClose: () -> Void
@@ -28,17 +28,26 @@ struct DebugDataView: View {
     @State private var copiedLabel: String?
     @State private var copiedTask: Task<Void, Never>?
     @State private var showClearConfirm = false
+    @State private var sharePayload: PreparedSharePayload?
+    @State private var sharedLabel: String?
+    @State private var showNewRoundConfirm = false
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 12) {
                     topBar
+                    goalCard
                     statusCard
+                    storageWarningCard
                     progressCard
+                    resultsCard
                     wizardList(proxy: proxy)
                     exportBar
                     sectionsList
+                    errorsCard
+                    snapshotHistoryCard
+                    markersCard
                     dangerZone
                     privacyNote
                 }
@@ -58,13 +67,21 @@ struct DebugDataView: View {
                 .presentationDetents([.large])
                 .presentationBackground(p.sheet)
         }
+        .sheet(item: $sharePayload) { payload in
+            PreparedShareSheet(text: payload.text) { completed in
+                if completed {
+                    sharedLabel = "已分享 · \(payload.complete ? "完整" : "部分包") · \(CarDebugCenter.timestamp(Date()))"
+                }
+            }
+            .presentationDetents([.medium, .large])
+        }
         .confirmationDialog("清空本地采集记录？", isPresented: $showClearConfirm, titleVisibility: .visible) {
             Button("清空本地采集记录", role: .destructive) {
                 center.clearDebugData()
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("会清空向导记录和已采集的数据段，不会退出登录，也不会删除车控联调里已保存的探测记录。")
+            Text("会新建空白轮次并清空当前本地采集记录，不会退出登录，也不会删除已另存的导出文件与车控联调探测记录；采集中清空后旧请求返回的结果会被丢弃。")
         }
     }
 
@@ -92,14 +109,113 @@ struct DebugDataView: View {
         }
     }
 
+    // MARK: - 首屏目标入口与轮次
+
+    private var goalCard: some View {
+        let cloudBusy = center.isCollecting || center.runningStepID != nil
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("本次采集目标").font(.car(14, weight: .bold)).foregroundStyle(p.text)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text("\(center.vehicleContextLabel) · 本轮 \(center.roundID.prefix(8)) · 开始 \(CarDebugCenter.timestamp(center.roundStartedAt))")
+                    .font(.car(12, weight: .semibold))
+                    .foregroundStyle(p.text2)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let ended = center.roundEndedAt {
+                    Text("已固化结束：\(CarDebugCenter.timestamp(ended))")
+                        .font(.car(11, weight: .medium))
+                        .foregroundStyle(p.text3)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            Button {
+                center.collectLocalOnly()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "internaldrive").font(.system(size: 12, weight: .bold))
+                    Text("仅采无感日志").font(.car(14, weight: .semibold))
+                }
+                .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(CarPrimaryButtonStyle())
+
+            Button {
+                Task { await center.collectCloudOnly() }
+            } label: {
+                HStack(spacing: 8) {
+                    if cloudBusy {
+                        ProgressView().controlSize(.small).tint(p.accent)
+                    } else {
+                        Image(systemName: "cloud").font(.system(size: 12, weight: .bold))
+                    }
+                    Text(cloudBusy ? "云端车况采集中…" : "补采云端车况").font(.car(14, weight: .semibold))
+                }
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .opacity(cloudBusy ? 0.55 : 1)
+            }
+            .buttonStyle(CarSecondaryButtonStyle())
+            .disabled(cloudBusy)
+
+            Text("必须现场：第 7 步本机无感日志（后台事件/停车周期/现场摘要）；可联网补采：云端车辆列表/整车/驾驶/场景，每段记录实际采集时间并标注补采；第 8 步车控联调可选，可跳过，不计入只读采集完成条件。")
+                .font(.car(11))
+                .foregroundStyle(p.text3)
+                .fixedSize(horizontal: false, vertical: true)
+
+            VStack(alignment: .leading, spacing: 8) {
+                Button {
+                    showNewRoundConfirm = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "plus.circle").font(.system(size: 12, weight: .semibold))
+                        Text("新建本次采集").font(.car(13, weight: .semibold))
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 40)
+                }
+                .buttonStyle(CarSecondaryButtonStyle())
+
+                if let resume = center.resumableRound {
+                    Button {
+                        center.resumeLastRound()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "arrow.uturn.backward").font(.system(size: 12, weight: .semibold))
+                            Text("继续上次（\(CarDebugCenter.timestamp(resume.startedAt)) · \(resume.vehicleLabel)）")
+                                .font(.car(13, weight: .semibold))
+                                .lineLimit(2)
+                                .minimumScaleFactor(0.8)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 40)
+                    }
+                    .buttonStyle(CarSecondaryButtonStyle())
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .carCard(padding: 14, radius: 20)
+        .confirmationDialog("新建本次采集？", isPresented: $showNewRoundConfirm, titleVisibility: .visible) {
+            Button("新建空白轮次") {
+                center.startNewRound()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("会新开空白轮次，不继承旧轮完成度；历史轮次保留在归档中。")
+        }
+    }
+
     private var statusCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let rawColor: Color = center.localRawStatus == .ok ? p.mint : p.amber
+        return VStack(alignment: .leading, spacing: 10) {
             Text("当前状态").font(.car(14, weight: .bold)).foregroundStyle(p.text)
             statusRow(icon: "person.crop.circle", text: center.sessionLine, tint: p.text2)
             statusRow(icon: "cloud", text: center.cloudLine, tint: p.text2)
             statusRow(icon: "car", text: center.snapshotLine, tint: p.text2)
+            statusRow(icon: "internaldrive", text: "本机原始日志：\(center.localRawStatus.label)", tint: rawColor)
+            statusRow(icon: "list.bullet", text: "有效场景列表：\(center.hasUsableSceneList ? "可用" : "不可用")", tint: center.hasUsableSceneList ? p.text2 : p.amber)
             if let date = center.lastCollectedAt {
                 statusRow(icon: "clock", text: "最近采集：\(CarDebugCenter.timestamp(date)) · \(center.sections.count) 个数据段", tint: p.text3)
+            } else {
+                statusRow(icon: "clock", text: "最近采集：尚未采集 · \(center.sections.count) 个数据段", tint: p.text3)
             }
             Button {
                 center.refreshSession()
@@ -133,6 +249,43 @@ struct DebugDataView: View {
         }
     }
 
+    @ViewBuilder
+    private var storageWarningCard: some View {
+        if let warning = center.storageWarning {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(p.red)
+                    Text("存储告警")
+                        .font(.car(14, weight: .bold))
+                        .foregroundStyle(p.red)
+                }
+                Text(warning)
+                    .font(.car(12, weight: .medium))
+                    .foregroundStyle(p.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button {
+                    let prepared = center.prepareExport()
+                    copy(prepared.text, label: "全部数据 · 已准备 \(CarDebugCenter.timestamp(prepared.preparedAt))")
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "doc.on.doc").font(.system(size: 12, weight: .semibold))
+                        Text("立即准备导出").font(.car(13, weight: .semibold))
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 40)
+                }
+                .buttonStyle(CarSecondaryButtonStyle())
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .carCard(padding: 14, radius: 20)
+            .overlay(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .stroke(p.red.opacity(0.45), lineWidth: 1)
+            )
+        }
+    }
+
     private var progressCard: some View {
         let done = center.completedCount
         let total = center.totalActionableCount
@@ -147,13 +300,85 @@ struct DebugDataView: View {
             }
             ProgressView(value: progress)
                 .tint(p.accent)
-            Text(center.currentStepID == nil ? "主要步骤已完成，可以导出数据包。" : "按顺序执行当前步骤；失败可重试，已采集到的数据会保留。")
+            Text(currentStepHint)
                 .font(.car(11))
                 .foregroundStyle(p.text3)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("第 8 步车控联调可选跳过，不计入只读采集完成条件；云端各只读步骤相互独立（仅第 6 步场景详情依赖有效场景列表）；失败可重试，已成功的快照与错误历史都会保留。")
+                .font(.car(11))
+                .foregroundStyle(p.text3)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .carCard(padding: 14, radius: 20)
     }
+
+    private var currentStepHint: String {
+        guard let id = center.currentStepID else {
+            return "主要只读步骤已完成；可随时导出，缺项会在清单中标明。"
+        }
+        let title = center.steps.first(where: { $0.id == id })?.title ?? id
+        return "当前步骤：\(title) · 失败可重试，已采集到的数据会保留。"
+    }
+
+    // MARK: - 本轮结果卡
+
+    @ViewBuilder
+    private var resultsCard: some View {
+        if !center.resultItems.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("本轮采集结果").font(.car(14, weight: .bold)).foregroundStyle(p.text)
+                ForEach(center.resultItems) { item in
+                    resultRow(item)
+                }
+                Text("HTTP 成功不等于数据齐全；缺失、过期、读取失败、未核实、可选跳过会按实际情况标出。")
+                    .font(.car(11))
+                    .foregroundStyle(p.text3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .carCard(padding: 14, radius: 20)
+        }
+    }
+
+    private func resultRow(_ item: DebugResultItem) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            resultStatePill(item.state)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title)
+                    .font(.car(12, weight: .semibold))
+                    .foregroundStyle(p.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(item.detail)
+                    .font(.car(11))
+                    .foregroundStyle(p.text2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func resultStateColor(_ state: DebugResultState) -> Color {
+        switch state {
+        case .collected: return p.mint
+        case .missing, .stale: return p.amber
+        case .failed: return p.red
+        case .unverified: return p.amber
+        case .optionalSkipped: return p.text3
+        }
+    }
+
+    private func resultStatePill(_ state: DebugResultState) -> some View {
+        let color = resultStateColor(state)
+        return Text(state.label)
+            .font(.car(10, weight: .bold))
+            .foregroundStyle(color)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(Capsule().fill(color.opacity(0.12)))
+    }
+
+    // MARK: - 步骤向导
 
     private func wizardList(proxy: ScrollViewProxy) -> some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -183,6 +408,11 @@ struct DebugDataView: View {
                                 .foregroundStyle(unlocked ? p.text : p.text3)
                             statusPill(step.status)
                         }
+                        if step.id == DebugStepID.localLogs {
+                            Text("本机优先 · 不等待云端")
+                                .font(.car(10, weight: .bold))
+                                .foregroundStyle(p.mint)
+                        }
                         Text(step.summary)
                             .font(.car(12, weight: .medium))
                             .foregroundStyle(unlocked ? p.text2 : p.text3)
@@ -205,9 +435,10 @@ struct DebugDataView: View {
             .disabled(!unlocked)
 
             if !unlocked {
-                Text("先完成上一步，再执行这里。")
+                Text(step.id == DebugStepID.sceneDetails ? "仅第 6 步依赖有效场景列表：请先成功读取场景列表（第 5 步）。" : "先完成上一步，再执行这里。")
                     .font(.car(11))
                     .foregroundStyle(p.text3)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             if expanded && unlocked {
@@ -326,8 +557,16 @@ struct DebugDataView: View {
     }
 
     private func normalStepActions(step: DebugStepRecord, index: Int, proxy: ScrollViewProxy) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            let isRunning = center.runningStepID == step.id
+        let isRunning = center.runningStepID == step.id
+        let isLocalLogs = step.id == DebugStepID.localLogs
+        let blockedByOtherStep = !isLocalLogs && center.runningStepID != nil
+        return VStack(alignment: .leading, spacing: 8) {
+            if isLocalLogs {
+                Text("不访问网络，可随时单独执行；建议实测离车后再点，以覆盖最新后台事件。")
+                    .font(.car(11))
+                    .foregroundStyle(p.text3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Button {
                 Task { @MainActor in
                     await center.runStep(step.id)
@@ -348,11 +587,12 @@ struct DebugDataView: View {
                         .font(.car(14, weight: .semibold))
                 }
                 .frame(maxWidth: .infinity, minHeight: 44)
+                .opacity(blockedByOtherStep ? 0.55 : 1)
             }
             .buttonStyle(CarPrimaryButtonStyle())
-            .disabled(isRunning || center.runningStepID != nil)
+            .disabled(isRunning || blockedByOtherStep)
 
-            if (step.status == .success || step.status == .warning || step.status == .skipped), let next = nextStep(after: step.id) {
+            if (step.status == .success || step.status == .warning || step.status == .skipped), let next = nextStep(after: step.id), center.isStepUnlocked(next.id) {
                 Button {
                     jumpTo(stepID: next.id, proxy: proxy)
                 } label: {
@@ -374,6 +614,10 @@ struct DebugDataView: View {
     private func probeActions(step: DebugStepRecord) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             let confirmed = ProbeCatalog.plans.filter { center.probeRunner.confirmedProfile(for: $0.command.contractType) != nil }.count
+            Text("可选步骤，默认可跳过，不计入只读采集完成条件；只在你主动操作时发送。")
+                .font(.car(12, weight: .semibold))
+                .foregroundStyle(p.text2)
+                .fixedSize(horizontal: false, vertical: true)
             Text("已记录 \(center.probeRunner.records.count) 条探测，已确认档位 \(confirmed)/\(ProbeCatalog.plans.count)。")
                 .font(.car(12, weight: .medium))
                 .foregroundStyle(p.text2)
@@ -405,15 +649,23 @@ struct DebugDataView: View {
         }
     }
 
+    // MARK: - 导出准备 / 复制 / 分享
+
     private func exportActions(step: DebugStepRecord) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             if let guidance = step.guidance, !guidance.isEmpty {
-                Text(guidance).font(.car(12)).foregroundStyle(p.text2).fixedSize(horizontal: false, vertical: true)
+                Text(guidance)
+                    .font(.car(12))
+                    .foregroundStyle(p.text2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let prepared = center.preparedExport {
+                preparedExportCard(prepared)
             }
             HStack(spacing: 8) {
                 Button {
-                    center.markExportReady()
-                    copy(center.bundleText(), label: "全部数据")
+                    let prepared = center.prepareExport()
+                    copy(prepared.text, label: "全部数据 · \(prepared.complete ? "完整" : "部分包") · 已准备 \(CarDebugCenter.timestamp(prepared.preparedAt))")
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "doc.on.doc").font(.system(size: 12, weight: .semibold))
@@ -423,7 +675,10 @@ struct DebugDataView: View {
                 }
                 .buttonStyle(CarSecondaryButtonStyle())
 
-                ShareLink(item: center.bundleText()) {
+                Button {
+                    let prepared = center.prepareExport()
+                    sharePayload = PreparedSharePayload(text: prepared.text, roundID: prepared.roundID, complete: prepared.complete)
+                } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "square.and.arrow.up").font(.system(size: 12, weight: .semibold))
                         Text("分享全部").font(.car(13, weight: .semibold))
@@ -431,9 +686,61 @@ struct DebugDataView: View {
                     .frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .buttonStyle(CarSecondaryButtonStyle())
-                .simultaneousGesture(TapGesture().onEnded { center.markExportReady() })
+            }
+            if center.preparedExport != nil {
+                Button {
+                    center.resetPreparedExport()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.counterclockwise").font(.system(size: 10, weight: .bold))
+                        Text("重新准备").font(.car(11, weight: .semibold))
+                    }
+                    .foregroundStyle(p.accent)
+                    .frame(minHeight: 30)
+                    .padding(.horizontal, 10)
+                    .background(Capsule().fill(p.accentSoft))
+                }
+                .buttonStyle(.plain)
             }
         }
+    }
+
+    private func preparedExportCard(_ prepared: DebugPreparedExport) -> some View {
+        let completeColor: Color = prepared.complete ? p.mint : p.amber
+        return VStack(alignment: .leading, spacing: 6) {
+            Text("已准备数据包：\(CarDebugCenter.timestamp(prepared.preparedAt)) · 固化结束 \(CarDebugCenter.timestamp(prepared.endedAt)) · 轮次 \(prepared.roundID.prefix(8))")
+                .font(.car(12, weight: .semibold))
+                .foregroundStyle(p.text)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(prepared.complete ? "完整（所有所需数据已成功采集且无错误）" : "部分包 · 缺项 \(prepared.missingNotes.count) 项（不显示为完整）")
+                .font(.car(12, weight: .bold))
+                .foregroundStyle(completeColor)
+                .fixedSize(horizontal: false, vertical: true)
+            if !prepared.missingNotes.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(prepared.missingNotes.enumerated()), id: \.offset) { _, note in
+                        Text("- \(note)")
+                            .font(.car(11))
+                            .foregroundStyle(p.amber)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            if prepared.fileSaved {
+                Text("已另存不可变文件：\(prepared.fileURL?.lastPathComponent ?? "")")
+                    .font(.car(11, weight: .semibold))
+                    .foregroundStyle(p.mint)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("未写入本地文件：\(prepared.fileError ?? "未保存")；仍可复制或分享当前内容")
+                    .font(.car(11, weight: .semibold))
+                    .foregroundStyle(p.amber)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(p.surface2))
     }
 
     private var exportBar: some View {
@@ -442,13 +749,26 @@ struct DebugDataView: View {
                 Text("已复制：\(copiedLabel)")
                     .font(.car(12, weight: .semibold))
                     .foregroundStyle(p.mint)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Text("导出会包含：采集向导记录（每次尝试的时间/结果/怎么办）+ 所有原始数据段。数据只在本机生成，不会上传。")
+            if let sharedLabel {
+                Text(sharedLabel)
+                    .font(.car(12, weight: .semibold))
+                    .foregroundStyle(p.mint)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Text("复制/分享都会先执行同一次显式准备：固化本轮结束时间 → 刷新第 7 步本机日志 → 生成缺项清单与不可变文件（同一状态复用同一份结果）。准备完成不等于已复制/已分享/已写入文件。")
+                .font(.car(11))
+                .foregroundStyle(p.text3)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("导出包含：导出核实清单 + 向导记录 + 当前数据段（含采集时间）+ 历史成功快照全文 + 最近错误 + 手动标记 + 有记录时的探测；数据只在本机生成。")
                 .font(.car(11))
                 .foregroundStyle(p.text3)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
+
+    // MARK: - 数据段 / 错误 / 历史 / 手动标记
 
     private var sectionsList: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -460,10 +780,11 @@ struct DebugDataView: View {
                 VStack(spacing: 8) {
                     Image(systemName: "tray").font(.system(size: 24)).foregroundStyle(p.text3)
                     Text("还没有数据段").font(.car(14, weight: .semibold)).foregroundStyle(p.text)
-                    Text("从上面的第 1 步开始，成功后会自动生成对应数据段。")
+                    Text("点上面的「仅采无感日志」即可立即采集第 7 步本机日志；云端步骤成功后也会生成对应数据段。")
                         .font(.car(12))
                         .foregroundStyle(p.text2)
                         .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, minHeight: 120)
                 .carCard(padding: 16, radius: 20)
@@ -477,6 +798,7 @@ struct DebugDataView: View {
 
     private func sectionCard(_ section: CollectedSection) -> some View {
         let isOpen = expandedSectionIDs.contains(section.id)
+        let isPlaceholder = DebugSectionQuality.isPlaceholder(sectionID: section.id, text: section.text)
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Button {
@@ -492,9 +814,28 @@ struct DebugDataView: View {
                                 .font(.car(13, weight: .semibold))
                                 .foregroundStyle(p.text)
                                 .multilineTextAlignment(.leading)
-                            Text("\(section.charCount) 字")
-                                .font(.car(11, weight: .medium))
-                                .foregroundStyle(p.text3)
+                            HStack(spacing: 6) {
+                                Text("\(section.charCount) 字")
+                                    .font(.car(11, weight: .medium))
+                                    .foregroundStyle(p.text3)
+                                if isPlaceholder {
+                                    Text("仅占位（未采集）")
+                                        .font(.car(10, weight: .bold))
+                                        .foregroundStyle(p.amber)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Capsule().fill(p.amberSoft))
+                                }
+                            }
+                            if let at = center.sectionCollectedAt(section) {
+                                Text("采集于 \(CarDebugCenter.timestamp(at))")
+                                    .font(.car(11, weight: .medium))
+                                    .foregroundStyle(p.text3)
+                            } else {
+                                Text("未记录采集时间")
+                                    .font(.car(11, weight: .medium))
+                                    .foregroundStyle(p.amber)
+                            }
                         }
                         Spacer(minLength: 0)
                     }
@@ -541,6 +882,141 @@ struct DebugDataView: View {
         .carCard(padding: 12, radius: 18)
     }
 
+    @ViewBuilder
+    private var errorsCard: some View {
+        if !center.latestErrors.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("最近采集错误（\(center.latestErrors.count)）").font(.car(14, weight: .bold)).foregroundStyle(p.text)
+                ForEach(center.latestErrors) { error in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(CarDebugCenter.timestamp(error.at)) · \(error.title)")
+                            .font(.car(12, weight: .semibold))
+                            .foregroundStyle(p.text)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(error.message)
+                            .font(.car(11))
+                            .foregroundStyle(p.red)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(center.lastSuccessLabel(for: error.sectionID))
+                            .font(.car(11))
+                            .foregroundStyle(p.amber)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(8)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(p.redSoft))
+                }
+                Text("成功快照不会被失败覆盖；当前显示的仍是上次成功内容。")
+                    .font(.car(11))
+                    .foregroundStyle(p.text3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .carCard(padding: 14, radius: 20)
+        }
+    }
+
+    private var snapshotGroups: [SnapshotGroup] {
+        let grouped = Dictionary(grouping: center.snapshots, by: { $0.sectionID })
+        return grouped.keys.sorted().compactMap { key -> SnapshotGroup? in
+            guard let list = grouped[key], !list.isEmpty else { return nil }
+            let sorted = list.sorted { $0.collectedAt > $1.collectedAt }
+            return SnapshotGroup(id: key, title: sorted.first?.title ?? key, items: sorted)
+        }
+    }
+
+    @ViewBuilder
+    private var snapshotHistoryCard: some View {
+        if !center.snapshots.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                DisclosureGroup("成功快照历史（\(center.snapshots.count)）") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(snapshotGroups) { group in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("\(group.title)（\(group.items.count)）")
+                                    .font(.car(12, weight: .semibold))
+                                    .foregroundStyle(p.text)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                ForEach(group.items) { snapshot in
+                                    snapshotRow(snapshot)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    .padding(.top, 6)
+                }
+                .font(.car(13, weight: .bold))
+                .foregroundStyle(p.text)
+                Text("同段保留最近多次成功（含最近两次 A/B），按采集时间倒序；失败不会覆盖已成功快照。")
+                    .font(.car(11))
+                    .foregroundStyle(p.text3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .carCard(padding: 14, radius: 20)
+        }
+    }
+
+    private func snapshotRow(_ snapshot: DebugSectionSnapshot) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            Text("\(CarDebugCenter.timestamp(snapshot.collectedAt)) · \(snapshot.title) · 轮次 \(snapshot.roundID.prefix(8)) · \(snapshot.text.count) 字")
+                .font(.car(11))
+                .foregroundStyle(p.text2)
+                .fixedSize(horizontal: false, vertical: true)
+            if snapshot.isPlaceholder {
+                Text("仅占位")
+                    .font(.car(10, weight: .bold))
+                    .foregroundStyle(p.amber)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var markersCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("现场手动标记（相对本轮开始）").font(.car(14, weight: .bold)).foregroundStyle(p.text)
+            Text("可事后补点，按点击时刻记录相对本轮开始的偏移；不要求在接近/到门前先把 App 切到前台，实际事件仍以第 7 步后台事件明细为准。")
+                .font(.car(11))
+                .foregroundStyle(p.text3)
+                .fixedSize(horizontal: false, vertical: true)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 8)], spacing: 8) {
+                ForEach(DebugEventMarker.Kind.allCases, id: \.self) { kind in
+                    Button {
+                        center.addMarker(kind)
+                    } label: {
+                        Text(kind.label)
+                            .font(.car(12, weight: .semibold))
+                            .foregroundStyle(p.text)
+                            .frame(maxWidth: .infinity, minHeight: 36)
+                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(p.surface2))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .stroke(p.line2, lineWidth: 1)
+                            )
+                    }
+                    .buttonStyle(PressableButtonStyle())
+                }
+            }
+            if center.markers.isEmpty {
+                Text("尚未添加手动标记（可选）")
+                    .font(.car(11))
+                    .foregroundStyle(p.text3)
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(center.markers.reversed()) { marker in
+                        Text("\(DebugExportBuilder.formatOffset(marker.offsetSeconds)) · \(CarDebugCenter.timestamp(marker.at)) · \(marker.kind.label)")
+                            .font(.car(11, weight: .medium))
+                            .foregroundStyle(p.text2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .carCard(padding: 14, radius: 20)
+    }
+
     private var dangerZone: some View {
         Button {
             showClearConfirm = true
@@ -557,7 +1033,7 @@ struct DebugDataView: View {
     }
 
     private var privacyNote: some View {
-        Text("隐私提醒：采集包只在本机生成，不上传。里面可能包含车辆位置坐标、场景配置、蓝牙原始诊断与车架号尾号；只保存给自己或发给可信的人，不要贴到公开仓库、公开群聊或 Issue。")
+        Text("隐私提醒：采集包只在本机生成，不上传。里面可能包含车辆位置坐标、场景配置、蓝牙原始诊断与车架号尾号；只保存给自己或发给可信的人，不要贴到公开仓库、公开群聊或 Issue。导出文件会另存到本机 Documents/RisingKeyExports，只保存在本机，请勿公开发布。")
             .font(.car(11))
             .foregroundStyle(p.text3)
             .fixedSize(horizontal: false, vertical: true)
@@ -603,4 +1079,36 @@ struct DebugDataView: View {
             if !Task.isCancelled { copiedLabel = nil }
         }
     }
+}
+
+// MARK: - 导出分享载荷与系统分享面板
+
+private struct PreparedSharePayload: Identifiable {
+    let id = UUID()
+    let text: String
+    let roundID: String
+    let complete: Bool
+}
+
+private struct PreparedShareSheet: UIViewControllerRepresentable {
+    let text: String
+    let onComplete: (Bool) -> Void
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        let vc = UIActivityViewController(activityItems: [text], applicationActivities: nil)
+        vc.completionWithItemsHandler = { _, completed, _, _ in
+            DispatchQueue.main.async { onComplete(completed) }
+        }
+        return vc
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}
+
+// MARK: - 快照历史分组
+
+private struct SnapshotGroup: Identifiable {
+    let id: String
+    let title: String
+    let items: [DebugSectionSnapshot]
 }

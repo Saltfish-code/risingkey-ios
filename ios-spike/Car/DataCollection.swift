@@ -36,86 +36,18 @@ enum CarSession {
     }
 }
 
-/// 一次采集里的单个数据段。文本只在本机生成和展示，不上传。
-struct CollectedSection: Identifiable, Equatable, Codable {
-    let id: String
-    let title: String
-    var text: String
-
-    var charCount: Int { text.count }
-}
-
-enum DebugStepStatus: String, Codable, Equatable {
-    case pending
-    case running
-    case success
-    case warning
-    case failed
-    case skipped
-
-    var label: String {
-        switch self {
-        case .pending: return "未开始"
-        case .running: return "进行中"
-        case .success: return "成功"
-        case .warning: return "有提示"
-        case .failed: return "失败"
-        case .skipped: return "已跳过"
-        }
-    }
-}
-
-struct DebugStepAttempt: Identifiable, Equatable, Codable {
-    let id: UUID
-    let at: Date
-    let status: DebugStepStatus
-    let summary: String
-    let guidance: String?
-
-    init(id: UUID = UUID(), at: Date, status: DebugStepStatus, summary: String, guidance: String?) {
-        self.id = id
-        self.at = at
-        self.status = status
-        self.summary = summary
-        self.guidance = guidance
-    }
-}
-
-struct DebugStepRecord: Identifiable, Equatable, Codable {
-    let id: String
-    let title: String
-    let purpose: String
-    let nextHint: String?
-    var status: DebugStepStatus
-    var summary: String
-    var guidance: String?
-    var attempts: [DebugStepAttempt]
-    var updatedAt: Date?
-}
-
-private struct DebugJournalSnapshot: Codable {
-    var steps: [DebugStepRecord]
-    var sections: [CollectedSection]
-    var snapshotLine: String
-    var lastCollectedAt: Date?
-}
-
-enum DebugStepID {
-    static let session = "session"
-    static let vehicles = "vehicles"
-    static let entire = "entire"
-    static let driver = "driver"
-    static let sceneList = "sceneList"
-    static let sceneDetails = "sceneDetails"
-    static let localLogs = "localLogs"
-    static let probe = "probe"
-    static let export = "export"
-    static let ordered: [String] = [session, vehicles, entire, driver, sceneList, sceneDetails, localLogs, probe, export]
-}
+/// 采集步骤/数据段的返回三元组：状态、摘要、下一步提示。
+private typealias DebugStepResult = (status: DebugStepStatus, summary: String, guidance: String?)
 
 /// 车上调试 / 数据采集中心：把无感解锁日志（来自 PresenceModel 的只读导出）
 /// 和车控需要的云端只读数据（车辆列表、整车信息、驾驶状态、场景列表/详情）与探测记录汇到一个数据包。
 /// 只做只读请求；不发送任何车控指令（探测记录只在用户主动使用「车控联调」时产生）。
+///
+/// 现场采集复审 D01–D04：
+/// - 每次采集按「轮次」（DebugRound）隔离，按车辆 key（完整 VIN / unselected）持久化到 RisingKeyDebugState.json；
+/// - 成功数据段进入快照历史（A/B），失败只记错误不改写成功文本与车况摘要；
+/// - 步骤解锁与完成度交给 DebugWizardPolicy，不再顺序锁云端步骤；
+/// - 所有云请求在 await 后校验轮次上下文（roundID + epoch），清空/新轮/切车后的晚到响应一律丢弃。
 @MainActor
 final class CarDebugCenter: ObservableObject {
     @Published private(set) var sections: [CollectedSection] = []
@@ -128,6 +60,18 @@ final class CarDebugCenter: ObservableObject {
     @Published private(set) var steps: [DebugStepRecord] = CarDebugCenter.makeDefaultSteps()
     @Published private(set) var runningStepID: String?
 
+    // MARK: 轮次 / 历史 / 标记 / 导出状态（D02/D04）
+    @Published private(set) var roundID: String = UUID().uuidString
+    @Published private(set) var roundStartedAt: Date = Date()
+    @Published private(set) var roundEndedAt: Date?
+    @Published private(set) var vehicleContextLabel: String = "未选择车辆"
+    @Published private(set) var resumableRound: DebugRound?
+    @Published private(set) var snapshots: [DebugSectionSnapshot] = []
+    @Published private(set) var latestErrors: [DebugSectionError] = []
+    @Published private(set) var markers: [DebugEventMarker] = []
+    @Published private(set) var storageWarning: String?
+    @Published private(set) var preparedExport: DebugPreparedExport?
+
     let probeRunner = ProbeRunner()
     private let model: PresenceModel
     private var cloud: CarCloudClient?
@@ -136,25 +80,39 @@ final class CarDebugCenter: ObservableObject {
     private var noticeTask: Task<Void, Never>?
     private let persistenceURL: URL
 
+    /// 已归档轮次（不含当前 live 轮次）。
+    private var archivedRounds: [DebugRound] = []
+    /// 任何数据段/步骤/标记/轮次/错误变更时 +1；persist 不加。导出准备用来判断不可变结果是否可复用。
+    private var stateRevision = 0
+    /// 每次新轮/切换/清空/恢复时更换；用于判定晚到的异步结果是否失效。
+    private var roundEpoch = UUID()
+    /// 本轮最近一次本机日志采集解析到的最新事件时间。
+    private var latestLocalEventAt: Date?
+    /// init 阶段避免 refreshSession 触发轮次切换。
+    private var didLoadState = false
+    /// 当前 live 轮次归属的车辆隔离键（完整 VIN / "unselected" / "legacy"）。
+    private var vehicleKey = "unselected"
+
     init(model: PresenceModel? = nil, persistenceURL: URL? = nil) {
         self.model = model ?? PresenceModel.shared
         self.persistenceURL = persistenceURL ?? CarDebugCenter.defaultPersistenceURL()
         refreshSession()
-        loadPersistedJournal()
+        loadState()
+        didLoadState = true
         syncProbeStepSummary()
     }
 
     static func makeDefaultSteps() -> [DebugStepRecord] {
         [
-            DebugStepRecord(id: DebugStepID.session, title: "检查登录会话与车辆", purpose: "确认本机已有可用的短信登录会话，并且已经选定一辆车（VIN）。这一步不访问网络。", nextHint: "会话正常后，进入第 2 步拉取车辆列表。", status: .pending, summary: "尚未检查。", guidance: nil, attempts: [], updatedAt: nil),
-            DebugStepRecord(id: DebugStepID.vehicles, title: "车辆列表 currentVehicle", purpose: "调用云端 currentVehicle，确认当前账号能看到车辆，并核对 VIN/车型/车牌脱敏信息。", nextHint: "车辆列表正常后，进入第 3 步采集整车信息。", status: .pending, summary: "尚未采集。", guidance: nil, attempts: [], updatedAt: nil),
-            DebugStepRecord(id: DebugStepID.entire, title: "整车信息 getEntireCarInfo", purpose: "拉取整车状态原始 JSON，并生成车况字段摘要（SOC/续航/充电/门锁/车窗/空调/座椅/胎压/里程/电压/位置/在线/同步时间）。", nextHint: "整车信息可用后，进入第 4 步采集驾驶状态。", status: .pending, summary: "尚未采集。", guidance: nil, attempts: [], updatedAt: nil),
-            DebugStepRecord(id: DebugStepID.driver, title: "驾驶状态 getCarStatus", purpose: "拉取 getCarStatus 原始 JSON，补充驾驶/运行状态字段。", nextHint: "驾驶状态完成后，进入第 5 步采集场景列表。", status: .pending, summary: "尚未采集。", guidance: nil, attempts: [], updatedAt: nil),
-            DebugStepRecord(id: DebugStepID.sceneList, title: "场景列表 list/v2", purpose: "拉取出行场景列表，确认接口是否开通、返回结构和场景数量。", nextHint: "如果有场景，进入第 6 步逐个拉取场景详情。", status: .pending, summary: "尚未采集。", guidance: nil, attempts: [], updatedAt: nil),
-            DebugStepRecord(id: DebugStepID.sceneDetails, title: "场景详情 detail/v2", purpose: "按场景列表逐个拉取 detail/v2，核对 functionArray/periodList 等字段。", nextHint: "详情完成后，进入第 7 步刷新本机无感日志。", status: .pending, summary: "尚未采集。", guidance: nil, attempts: [], updatedAt: nil),
-            DebugStepRecord(id: DebugStepID.localLogs, title: "无感与本机日志", purpose: "收集本机环境、无感健康摘要、停车周期、后台报告、现场摘要/系统日志、登录诊断、原始诊断文件。不访问网络。", nextHint: "本机日志就绪后，如需要可进入第 8 步做车控联调。", status: .pending, summary: "尚未采集。", guidance: nil, attempts: [], updatedAt: nil),
-            DebugStepRecord(id: DebugStepID.probe, title: "车控字段探测（需人在车旁）", purpose: "按安全顺序逐条试发车控候选字段，并人工判定是否真的生效。只在你主动操作时发送。", nextHint: "确认完需要的档位后，进入最后一步导出数据包。", status: .pending, summary: "可选步骤：需要确认云端车控字段时再做。", guidance: "只在车辆停稳、周围安全、实体钥匙在手时操作。先做低风险动作（寻车/空调/除雾/座椅），再做车窗/后备箱/锁车。", attempts: [], updatedAt: nil),
-            DebugStepRecord(id: DebugStepID.export, title: "导出数据包", purpose: "把向导记录和所有数据段整理成一个文本包，复制或分享给自己/开发会话。", nextHint: nil, status: .pending, summary: "完成前面步骤后，可随时复制或分享。", guidance: nil, attempts: [], updatedAt: nil)
+            DebugStepRecord(id: DebugStepID.session, title: "检查登录会话与车辆", purpose: "确认本机已有可用的短信登录会话，并且已经选定一辆车（VIN）。这一步不访问网络。", nextHint: "会话正常后，可直接采集车辆列表。", status: .pending, summary: "尚未检查。", guidance: nil, attempts: [], updatedAt: nil),
+            DebugStepRecord(id: DebugStepID.vehicles, title: "车辆列表 currentVehicle", purpose: "调用云端 currentVehicle，确认当前账号能看到车辆，并核对 VIN/车型/车牌脱敏信息。", nextHint: "车辆列表正常后，可采集整车信息。", status: .pending, summary: "尚未采集。", guidance: nil, attempts: [], updatedAt: nil),
+            DebugStepRecord(id: DebugStepID.entire, title: "整车信息 getEntireCarInfo", purpose: "拉取整车状态原始 JSON，并生成车况字段摘要（SOC/续航/充电/门锁/车窗/空调/座椅/胎压/里程/电压/位置/在线/同步时间）。", nextHint: "整车信息可用后，可采集驾驶状态。", status: .pending, summary: "尚未采集。", guidance: nil, attempts: [], updatedAt: nil),
+            DebugStepRecord(id: DebugStepID.driver, title: "驾驶状态 getCarStatus", purpose: "拉取 getCarStatus 原始 JSON，补充驾驶/运行状态字段。", nextHint: "驾驶状态完成后，可采集场景列表。", status: .pending, summary: "尚未采集。", guidance: nil, attempts: [], updatedAt: nil),
+            DebugStepRecord(id: DebugStepID.sceneList, title: "场景列表 list/v2", purpose: "拉取出行场景列表，确认接口是否开通、返回结构和场景数量。", nextHint: "有可用场景时，可采集场景详情。", status: .pending, summary: "尚未采集。", guidance: nil, attempts: [], updatedAt: nil),
+            DebugStepRecord(id: DebugStepID.sceneDetails, title: "场景详情 detail/v2", purpose: "按场景列表逐个拉取 detail/v2，核对 functionArray/periodList 等字段。", nextHint: "详情完成后，可刷新第 7 步本机日志。", status: .pending, summary: "尚未采集。", guidance: nil, attempts: [], updatedAt: nil),
+            DebugStepRecord(id: DebugStepID.localLogs, title: "无感与本机日志", purpose: "收集本机环境、无感健康摘要、停车周期、后台报告、现场摘要/系统日志、登录诊断、原始诊断文件。不访问网络。", nextHint: "本机日志始终可单独执行；如需要可做第 8 步车控联调。", status: .pending, summary: "始终可单独执行，不等待云端；建议实测离车后再执行以覆盖最新后台事件。", guidance: nil, attempts: [], updatedAt: nil),
+            DebugStepRecord(id: DebugStepID.probe, title: "车控字段探测（需人在车旁）", purpose: "按安全顺序逐条试发车控候选字段，并人工判定是否真的生效。只在你主动操作时发送。", nextHint: "可选步骤，可跳过；确认完需要的档位后，准备导出。", status: .pending, summary: "可选步骤：只读采集可不做，默认可跳过，不计入只读采集完成条件。", guidance: "只在车辆停稳、周围安全、实体钥匙在手时操作。先做低风险动作（寻车/空调/除雾/座椅），再做车窗/后备箱/锁车。", attempts: [], updatedAt: nil),
+            DebugStepRecord(id: DebugStepID.export, title: "导出数据包", purpose: "把向导记录和所有数据段整理成一个文本包，复制或分享给自己/开发会话。", nextHint: nil, status: .pending, summary: "尚未准备导出；复制/分享前会固化本轮结束时间并刷新第 7 步本机日志，再生成清单与不可变文件。", guidance: nil, attempts: [], updatedAt: nil)
         ]
     }
 
@@ -193,58 +151,320 @@ final class CarDebugCenter: ObservableObject {
         let vinText = model.normalizedVIN.count == 17 ? "已选择" : "未选择"
         let keyText = model.currentKeyReady ? "本机钥匙已就绪" : "本机钥匙未就绪"
         sessionLine = "登录：\(stageText) · 车辆：\(vinText) · \(keyText)"
+
+        // 车辆上下文切换：只有在已加载、空闲、非采集时才切，避免打断正在进行的步骤/采集。
+        if didLoadState && runningStepID == nil && !isCollecting && currentVehicleKey != vehicleKey {
+            switchVehicleContext()
+        }
     }
 
     func currentSnapshotLine() -> String { snapshotLine }
 
-    // MARK: - 向导
+    // MARK: - 车辆上下文 / 轮次（D04）
+
+    /// 当前车辆隔离键：云端会话 VIN（17 位）优先，其次本机模型 VIN，否则 "unselected"。
+    private var currentVehicleKey: String {
+        if cloudVin.count == 17 { return cloudVin }
+        if model.normalizedVIN.count == 17 { return model.normalizedVIN }
+        return "unselected"
+    }
+
+    private func updateVehicleContextLabel() {
+        if vehicleKey.count == 17 {
+            vehicleContextLabel = "VIN 尾号 \(vehicleKey.suffix(4))"
+        } else if vehicleKey == "legacy" {
+            vehicleContextLabel = "旧版记录"
+        } else {
+            vehicleContextLabel = "未选择车辆"
+        }
+    }
+
+    private func currentRoundSnapshot() -> DebugRound {
+        DebugRound(
+            id: roundID,
+            vehicleKey: vehicleKey,
+            startedAt: roundStartedAt,
+            endedAt: roundEndedAt,
+            steps: steps,
+            sections: sections,
+            snapshots: snapshots,
+            errors: latestErrors,
+            markers: markers,
+            snapshotLine: snapshotLine,
+            lastCollectedAt: lastCollectedAt
+        )
+    }
+
+    private static func mergedSteps(_ saved: [DebugStepRecord]) -> [DebugStepRecord] {
+        // 保留默认步骤定义（防止未来新增步骤缺失），已有状态按 id 覆盖。
+        var merged = makeDefaultSteps()
+        for index in merged.indices {
+            if let existing = saved.first(where: { $0.id == merged[index].id }) {
+                merged[index] = existing
+            }
+        }
+        return merged
+    }
+
+    /// 把一份轮次载入 live：running 步骤恢复为 pending，其余字段原样恢复。
+    private func applyRound(_ round: DebugRound) {
+        let restored = DebugWizardPolicy.restoreInterruptedSteps(round.steps, preservedSections: round.sections.count)
+        steps = Self.mergedSteps(restored)
+        roundID = round.id
+        vehicleKey = round.vehicleKey
+        roundStartedAt = round.startedAt
+        roundEndedAt = round.endedAt
+        sections = round.sections
+        snapshots = round.snapshots
+        latestErrors = round.errors
+        markers = round.markers
+        snapshotLine = round.snapshotLine.isEmpty ? "车况摘要：尚未采集" : round.snapshotLine
+        lastCollectedAt = round.lastCollectedAt
+        runningStepID = nil
+        isCollecting = false
+        preparedExport = nil
+        latestLocalEventAt = nil
+    }
+
+    /// 当前车辆新建空白轮次（全 pending、不继承任何完成度）。
+    private func startFreshRoundState() {
+        roundID = UUID().uuidString
+        vehicleKey = currentVehicleKey
+        roundStartedAt = Date()
+        roundEndedAt = nil
+        steps = Self.makeDefaultSteps()
+        sections = []
+        snapshots = []
+        latestErrors = []
+        markers = []
+        snapshotLine = "车况摘要：尚未采集"
+        lastCollectedAt = nil
+        latestLocalEventAt = nil
+        runningStepID = nil
+        isCollecting = false
+        preparedExport = nil
+    }
+
+    private func newestArchivedRound(for key: String) -> DebugRound? {
+        archivedRounds
+            .filter { $0.vehicleKey == key && !$0.isLegacy }
+            .max { lhs, rhs in
+                if lhs.startedAt != rhs.startedAt { return lhs.startedAt < rhs.startedAt }
+                return lhs.id < rhs.id
+            }
+    }
+
+    private func refreshResumableRound() {
+        let key = currentVehicleKey
+        resumableRound = archivedRounds
+            .filter { $0.vehicleKey == key && !$0.isLegacy && $0.id != roundID }
+            .max { lhs, rhs in
+                if lhs.startedAt != rhs.startedAt { return lhs.startedAt < rhs.startedAt }
+                return lhs.id < rhs.id
+            }
+    }
+
+    /// 当前轮有实际内容时才归档，避免空白轮把有内容的旧轮挤出「最近」。
+    private func archiveCurrentRoundIfNeeded() {
+        guard currentRoundHasContent() else { return }
+        archivedRounds = DebugWizardPolicy.archiveRound(currentRoundSnapshot(), into: archivedRounds)
+    }
+
+    /// 车辆上下文变化：归档当前轮 -> 按新 key 从归档找最近轮次载入，找不到则新建。
+    private func switchVehicleContext() {
+        let key = currentVehicleKey
+        archiveCurrentRoundIfNeeded()
+        if let candidate = newestArchivedRound(for: key) {
+            archivedRounds.removeAll { $0.id == candidate.id }
+            applyRound(candidate)
+        } else {
+            startFreshRoundState()
+        }
+        roundEpoch = UUID()
+        runningStepID = nil
+        isCollecting = false
+        preparedExport = nil
+        stateRevision += 1
+        updateVehicleContextLabel()
+        refreshResumableRound()
+        persistJournal()
+    }
+
+    private func currentRoundHasContent() -> Bool {
+        if !sections.isEmpty || !snapshots.isEmpty || !latestErrors.isEmpty || !markers.isEmpty { return true }
+        if lastCollectedAt != nil { return true }
+        return steps.contains { step in
+            !step.attempts.isEmpty || step.status != .pending
+        }
+    }
+
+    func startNewRound() {
+        archiveCurrentRoundIfNeeded()
+        startFreshRoundState()
+        roundEpoch = UUID()
+        stateRevision += 1
+        updateVehicleContextLabel()
+        refreshResumableRound()
+        persistJournal()
+        notice = "已新建本次采集轮次，不继承旧轮完成度。"
+    }
+
+    func resumeLastRound() {
+        guard let target = resumableRound else { return }
+        archiveCurrentRoundIfNeeded()
+        archivedRounds.removeAll { $0.id == target.id }
+        applyRound(target)
+        roundEpoch = UUID()
+        runningStepID = nil
+        isCollecting = false
+        preparedExport = nil
+        stateRevision += 1
+        updateVehicleContextLabel()
+        refreshResumableRound()
+        persistJournal()
+        notice = "已继续上次采集轮次（开始于 \(Self.timestamp(target.startedAt))）。"
+    }
+
+    func addMarker(_ kind: DebugEventMarker.Kind) {
+        let now = Date()
+        markers.append(DebugEventMarker(kind: kind, at: now, roundStartedAt: roundStartedAt))
+        stateRevision += 1
+        persistJournal()
+    }
+
+    func sectionCollectedAt(_ section: CollectedSection) -> Date? {
+        snapshots
+            .filter { $0.sectionID == section.id }
+            .map { $0.collectedAt }
+            .max()
+    }
+
+    func lastSuccessLabel(for sectionID: String) -> String {
+        var latest = DebugHistoryPolicy.latestSnapshot(for: sectionID, in: snapshots)?.collectedAt
+        if latest == nil && sectionID == "cloud-scene-" {
+            latest = snapshots
+                .filter { !$0.isPlaceholder && $0.sectionID.hasPrefix("cloud-scene-") }
+                .map { $0.collectedAt }
+                .max()
+        }
+        guard let latest else { return "尚无成功记录" }
+        return "上次成功：\(Self.timestamp(latest))"
+    }
+
+    // MARK: - 向导（D03：解锁/完成度委托 DebugWizardPolicy）
 
     var orderedSteps: [DebugStepRecord] { steps }
 
     func step(_ id: String) -> DebugStepRecord? { steps.first(where: { $0.id == id }) }
 
+    /// 当前 sections 的 cloud-scenes 文本能被 TravelSceneMapper.list 解析出非空场景。
+    var hasUsableSceneList: Bool {
+        guard let text = sections.first(where: { $0.id == "cloud-scenes" })?.text else { return false }
+        let data = CarJSON.parse(text) ?? .null
+        return !TravelSceneMapper.list(from: data).isEmpty
+    }
+
     var currentStepID: String? {
-        steps.first(where: { $0.id != DebugStepID.export && ($0.status == .pending || $0.status == .running || $0.status == .failed) })?.id
+        DebugWizardPolicy.currentStepID(round: currentRoundSnapshot(), hasUsableSceneList: hasUsableSceneList)
     }
 
     var completedCount: Int {
-        steps.filter { $0.id != DebugStepID.export && ($0.status == .success || $0.status == .warning || $0.status == .skipped) }.count
+        DebugWizardPolicy.completedCount(round: currentRoundSnapshot(), hasUsableSceneList: hasUsableSceneList)
     }
 
-    var totalActionableCount: Int { steps.filter { $0.id != DebugStepID.export }.count }
+    var totalActionableCount: Int {
+        DebugWizardPolicy.totalActionableCount(hasUsableSceneList: hasUsableSceneList)
+    }
 
     func isStepUnlocked(_ id: String) -> Bool {
-        guard let index = steps.firstIndex(where: { $0.id == id }) else { return false }
-        if id == DebugStepID.probe || id == DebugStepID.export || id == DebugStepID.localLogs { return true }
-        if index == 0 { return true }
-        // allow current/past, and allow next if all previous required steps are done/warned/skipped
-        let previous = steps[..<index]
-        return previous.allSatisfy { step in
-            step.id == DebugStepID.probe || step.id == DebugStepID.export || step.status == .success || step.status == .warning || step.status == .skipped
-        }
+        DebugWizardPolicy.isStepUnlocked(id, steps: steps, hasUsableSceneList: hasUsableSceneList)
     }
 
+    var localRawStatus: DebugLocalRawStatus {
+        guard let text = sections.first(where: { $0.id == "rawdiag" })?.text else { return .missing }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let failurePrefix = "原始诊断文件读取失败："
+        if trimmed.hasPrefix("原始诊断文件读取失败") {
+            let rest = trimmed.hasPrefix(failurePrefix) ? String(trimmed.dropFirst(failurePrefix.count)) : ""
+            let message = rest.trimmingCharacters(in: .whitespacesAndNewlines)
+            return .readFailed(message.isEmpty ? "读取失败" : message)
+        }
+        if trimmed.isEmpty || DebugSectionQuality.isPlaceholder(sectionID: "rawdiag", text: trimmed) {
+            return .missing
+        }
+        return .ok
+    }
+
+    var resultItems: [DebugResultItem] {
+        DebugExportBuilder.resultItems(
+            round: currentRoundSnapshot(),
+            runningStepID: runningStepID,
+            hasUsableSceneList: hasUsableSceneList,
+            localRawStatus: localRawStatus,
+            probeCount: probeRunner.records.count
+        )
+    }
+
+    // MARK: - 异步轮次守卫（D04）
+
+    private struct AsyncContext {
+        let roundID: String
+        let epoch: UUID
+    }
+
+    private func captureContext() -> AsyncContext {
+        AsyncContext(roundID: roundID, epoch: roundEpoch)
+    }
+
+    private func isStale(_ ctx: AsyncContext) -> Bool {
+        ctx.roundID != roundID || ctx.epoch != roundEpoch
+    }
+
+    private static func discardedResult() -> DebugStepResult {
+        let result: DebugStepResult = (.warning, "采集结果已丢弃（轮次已切换或清空）。", nil)
+        return result
+    }
+
+    // MARK: - 单步执行
+
     func runStep(_ id: String) async {
-        guard runningStepID == nil else { return }
         switch id {
         case DebugStepID.session:
-            runSessionStep()
+            guard runningStepID == nil else { return }
+            refreshSession()
+            let ctx = captureContext()
+            await runCloudStep(id: DebugStepID.session, ctx: ctx) { [self] in
+                self.runSessionStepInternal(recordAsStep: false)
+            }
         case DebugStepID.vehicles:
+            guard runningStepID == nil else { return }
+            refreshSession()
             await runVehiclesStep()
         case DebugStepID.entire:
+            guard runningStepID == nil else { return }
+            refreshSession()
             await runEntireStep()
         case DebugStepID.driver:
+            guard runningStepID == nil else { return }
+            refreshSession()
             await runDriverStep()
         case DebugStepID.sceneList:
+            guard runningStepID == nil else { return }
+            refreshSession()
             await runSceneListStep()
         case DebugStepID.sceneDetails:
+            guard runningStepID == nil else { return }
+            refreshSession()
             await runSceneDetailsStep()
         case DebugStepID.localLogs:
-            runLocalLogsStep()
+            // 第 7 步不被 runningStepID 阻塞：同步执行，始终可单独运行。
+            refreshSession()
+            runLocalLogsNow(recordStep: true)
         case DebugStepID.probe:
             markProbeOpened()
         case DebugStepID.export:
-            markExportReady()
+            refreshSession()
+            _ = prepareExport()
         default:
             break
         }
@@ -262,57 +482,84 @@ final class CarDebugCenter: ObservableObject {
         persistJournal()
     }
 
-    func markExportReady() {
-        let ready = !sections.isEmpty || steps.contains(where: { !$0.attempts.isEmpty })
-        updateStep(DebugStepID.export,
-                   status: ready ? .success : .warning,
-                   summary: ready ? "数据包已就绪，可复制或分享。" : "还没有采集数据，但你仍可复制当前记录。",
-                   guidance: ready ? "点“复制全部”或“分享全部”，把整包发给开发/集成会话。数据只在本机生成，不上传。" : "建议先至少完成第 1 步和需要的云端步骤。")
-        persistJournal()
-    }
-
     func refreshSnapshotSummaryForProbe() async -> String? {
         refreshSession()
         guard let cloud, cloudVin.count == 17 else { return nil }
+        let ctx = captureContext()
+        let title = "云端 · 整车信息 getEntireCarInfo"
         do {
             let data = try await cloud.entireCarInfo(vin: cloudVin)
+            guard !isStale(ctx) else { return nil }
+            let oldLine = snapshotLine
+            guard DebugSnapshotQuality.hasMeaningfulContent(jsonObject: jsonObject(data)) else {
+                recordFailure(sectionID: "cloud-entire", title: title, message: "车况摘要刷新返回空对象")
+                return oldLine == "车况摘要：尚未采集" ? nil : oldLine
+            }
+            let now = Date()
             let snapshot = CarSnapshotMapper.snapshot(fromEntireCarInfo: data)
             snapshotLine = "车况摘要：" + CarSnapshotMapper.summaryLine(snapshot)
-            upsertSection(CollectedSection(id: "cloud-entire", title: "云端 · 整车信息 getEntireCarInfo", text: Self.prettyJSON(data)))
-            persistJournal()
+            upsertSuccessSection(id: "cloud-entire", title: title, text: Self.prettyJSON(data), collectedAt: now)
             return snapshotLine
         } catch {
+            guard !isStale(ctx) else { return nil }
+            let message = (error as? CarCloudError)?.userMessage ?? "未知错误"
+            recordFailure(sectionID: "cloud-entire", title: title, message: "云车况摘要刷新失败：\(message)")
             return snapshotLine == "车况摘要：尚未采集" ? nil : snapshotLine
         }
     }
 
     func clearDebugData() {
-        sections = []
+        // 采集中也允许清空：换 epoch/roundID，让所有在途云请求的晚到结果失效且不回写。
+        roundEpoch = UUID()
+        roundID = UUID().uuidString
+        runningStepID = nil
+        isCollecting = false
+        archivedRounds = []
         steps = Self.makeDefaultSteps()
-        lastCollectedAt = nil
+        sections = []
+        snapshots = []
+        latestErrors = []
+        markers = []
         snapshotLine = "车况摘要：尚未采集"
-        notice = "已清空本地采集记录（不影响已保存的探测记录和登录会话）。"
-        try? FileManager.default.removeItem(at: persistenceURL)
+        lastCollectedAt = nil
+        latestLocalEventAt = nil
+        roundStartedAt = Date()
+        roundEndedAt = nil
+        vehicleKey = currentVehicleKey
+        preparedExport = nil
+        stateRevision += 1
+        updateVehicleContextLabel()
+        refreshResumableRound()
         persistJournal()
+        notice = "已新建空白采集轮次并清空本地采集记录（已另存的导出文件、探测记录和登录会话不受影响）。"
     }
+
     // MARK: - 采集（兼容旧调用）
 
     func collectAll() async {
-        guard !isCollecting else { return }
-        isCollecting = true
+        guard !isCollecting && runningStepID == nil else { return }
         notice = nil
         refreshSession()
-        _ = runSessionStepInternal(recordAsStep: false)
-        _ = await collectVehicles(updateStepRecord: false)
-        _ = await collectEntire(updateStepRecord: false)
-        _ = await collectDriver(updateStepRecord: false)
-        _ = await collectSceneList(updateStepRecord: false)
-        _ = await collectSceneDetails(updateStepRecord: false)
-        _ = collectLocalLogs(updateStepRecord: false)
-        syncProbeStepSummary()
-        markExportReady()
-        lastCollectedAt = Date()
+        guard !isCollecting && runningStepID == nil else { return }
+        isCollecting = true
+        let ctx = captureContext()
+        await runCloudStep(id: DebugStepID.session, ctx: ctx) { [self] in self.runSessionStepInternal(recordAsStep: false) }
+        guard !isStale(ctx) else { return }
+        await runCloudStep(id: DebugStepID.vehicles, ctx: ctx) { [self] in await self.collectVehicles(updateStepRecord: false) }
+        guard !isStale(ctx) else { return }
+        await runCloudStep(id: DebugStepID.entire, ctx: ctx) { [self] in await self.collectEntire(updateStepRecord: false) }
+        guard !isStale(ctx) else { return }
+        await runCloudStep(id: DebugStepID.driver, ctx: ctx) { [self] in await self.collectDriver(updateStepRecord: false) }
+        guard !isStale(ctx) else { return }
+        await runCloudStep(id: DebugStepID.sceneList, ctx: ctx) { [self] in await self.collectSceneList(updateStepRecord: false) }
+        guard !isStale(ctx) else { return }
+        await runCloudStep(id: DebugStepID.sceneDetails, ctx: ctx) { [self] in await self.collectSceneDetails(updateStepRecord: false) }
+        guard !isStale(ctx) else { return }
+        runLocalLogsNow(recordStep: true)
+        guard !isStale(ctx) else { return }
         isCollecting = false
+        lastCollectedAt = Date()
+        stateRevision += 1
         persistJournal()
         flash("采集完成：\(sections.count) 个数据段")
     }
@@ -320,45 +567,41 @@ final class CarDebugCenter: ObservableObject {
     func collectLocalOnly() {
         notice = nil
         refreshSession()
-        _ = runSessionStepInternal(recordAsStep: false)
-        _ = collectLocalLogs(updateStepRecord: false)
-        syncProbeStepSummary()
-        markExportReady()
-        lastCollectedAt = Date()
-        persistJournal()
-        flash("已刷新本机日志")
+        _ = runSessionStepInternal(recordAsStep: true)
+        runLocalLogsNow(recordStep: true)
+        flash("已采集本机无感日志（不访问网络）")
     }
 
     func collectCloudOnly() async {
-        guard !isCollecting else { return }
-        isCollecting = true
+        guard !isCollecting && runningStepID == nil else { return }
         notice = nil
         refreshSession()
-        _ = runSessionStepInternal(recordAsStep: false)
-        _ = await collectVehicles(updateStepRecord: false)
-        _ = await collectEntire(updateStepRecord: false)
-        _ = await collectDriver(updateStepRecord: false)
-        _ = await collectSceneList(updateStepRecord: false)
-        _ = await collectSceneDetails(updateStepRecord: false)
-        syncProbeStepSummary()
-        markExportReady()
-        lastCollectedAt = Date()
+        guard !isCollecting && runningStepID == nil else { return }
+        isCollecting = true
+        let ctx = captureContext()
+        await runCloudStep(id: DebugStepID.session, ctx: ctx) { [self] in self.runSessionStepInternal(recordAsStep: false) }
+        guard !isStale(ctx) else { return }
+        await runCloudStep(id: DebugStepID.vehicles, ctx: ctx) { [self] in await self.collectVehicles(updateStepRecord: false) }
+        guard !isStale(ctx) else { return }
+        await runCloudStep(id: DebugStepID.entire, ctx: ctx) { [self] in await self.collectEntire(updateStepRecord: false) }
+        guard !isStale(ctx) else { return }
+        await runCloudStep(id: DebugStepID.driver, ctx: ctx) { [self] in await self.collectDriver(updateStepRecord: false) }
+        guard !isStale(ctx) else { return }
+        await runCloudStep(id: DebugStepID.sceneList, ctx: ctx) { [self] in await self.collectSceneList(updateStepRecord: false) }
+        guard !isStale(ctx) else { return }
+        await runCloudStep(id: DebugStepID.sceneDetails, ctx: ctx) { [self] in await self.collectSceneDetails(updateStepRecord: false) }
+        guard !isStale(ctx) else { return }
         isCollecting = false
+        lastCollectedAt = Date()
+        stateRevision += 1
         persistJournal()
-        flash("云端只读数据已刷新")
+        flash("云端只读数据已补采（实际采集时间见各数据段）")
     }
 
-    // MARK: - 单步执行
-
-    private func runSessionStep() {
-        runningStepID = DebugStepID.session
-        runSessionStepInternal(recordAsStep: true)
-        runningStepID = nil
-        persistJournal()
-    }
+    // MARK: - 单步执行（内部）
 
     @discardableResult
-    private func runSessionStepInternal(recordAsStep: Bool) -> (status: DebugStepStatus, summary: String, guidance: String?) {
+    private func runSessionStepInternal(recordAsStep: Bool) -> DebugStepResult {
         refreshSession()
         let hasCloud = cloud != nil
         let hasVin = cloudVin.count == 17
@@ -414,41 +657,50 @@ final class CarDebugCenter: ObservableObject {
         }
     }
 
-    private func runLocalLogsStep() {
-        runningStepID = DebugStepID.localLogs
-        let result = collectLocalLogs(updateStepRecord: true)
-        _ = result
-        runningStepID = nil
+    private func runCloudStep(id: String, ctx: AsyncContext? = nil, operation: @escaping () async -> DebugStepResult) async {
+        guard runningStepID == nil else { return }
+        let context = ctx ?? captureContext()
+        runningStepID = id
+        markStepRunning(id)
+        persistJournal()
+        let result = await operation()
+        // 清空 / 新轮 / 切车后，晚到的结果必须丢弃，且不能清掉新轮的状态。
+        guard !isStale(context) else { return }
+        updateStep(id, status: result.status, summary: result.summary, guidance: result.guidance)
+        if runningStepID == id { runningStepID = nil }
         lastCollectedAt = Date()
-        markExportReady()
+        stateRevision += 1
         persistJournal()
     }
 
-    private func runCloudStep(id: String, operation: @escaping () async -> (status: DebugStepStatus, summary: String, guidance: String?)) async {
-        guard runningStepID == nil else { return }
-        runningStepID = id
-        markStepRunning(id)
-        let result = await operation()
-        updateStep(id, status: result.status, summary: result.summary, guidance: result.guidance)
-        runningStepID = nil
+    /// 第 7 步：同步采集本机日志并更新步骤/时间戳，不被 runningStepID 阻塞。
+    private func runLocalLogsNow(recordStep: Bool) {
+        let reference = Date()
+        let result = collectLocalSectionsDetailed(reference: reference)
+        for section in result.sections {
+            let placeholder = DebugSectionQuality.isPlaceholder(sectionID: section.id, text: section.text)
+            upsertSuccessSection(id: section.id, title: section.title, text: section.text, collectedAt: reference, isPlaceholder: placeholder, persist: false)
+        }
+        latestLocalEventAt = result.latestEventAt
+        if recordStep {
+            let outcome = localLogsStepOutcome(result)
+            updateStep(DebugStepID.localLogs, status: outcome.status, summary: outcome.summary, guidance: outcome.guidance)
+        }
         lastCollectedAt = Date()
-        markExportReady()
+        stateRevision += 1
         persistJournal()
     }
 
     private func requireCloudSession(stepName: String) -> (client: CarCloudClient, vin: String)? {
         refreshSession()
-        guard let cloud else {
-            let message = "未读取到登录会话，无法执行“\(stepName)”。"
-            upsertSection(CollectedSection(id: "cloud-missing", title: "云端只读采集", text: cloudLine))
-            _ = message
-            return nil
-        }
-        guard cloudVin.count == 17 else {
-            upsertSection(CollectedSection(id: "cloud-missing", title: "云端只读采集", text: cloudLine))
-            return nil
-        }
+        guard let cloud, cloudVin.count == 17 else { return nil }
         return (cloud, cloudVin)
+    }
+
+    private func cloudSessionFailure(stepName: String, sectionID: String) -> DebugStepResult {
+        let base = "未登录或未选择车辆，无法采集\(stepName)"
+        let result: DebugStepResult = (.failed, failureSummary(base, sectionID: sectionID), "请先完成第 1 步：登录并选择车辆后重试。")
+        return result
     }
 
     private func cloudFailureGuidance(_ error: Error) -> String {
@@ -471,134 +723,253 @@ final class CarDebugCenter: ObservableObject {
         return "发生未知错误：原始错误已记录，请重试或把数据包发回。"
     }
 
-    private func collectVehicles(updateStepRecord: Bool) async -> (status: DebugStepStatus, summary: String, guidance: String?) {
+    /// 失败/缺失摘要统一附带上次成功信息，便于现场判断旧数据是否还在。
+    private func failureSummary(_ base: String, sectionID: String) -> String {
+        let label = lastSuccessLabel(for: sectionID)
+        if label == "尚无成功记录" { return "\(base)（尚无成功记录）" }
+        return "\(base)（当前显示\(label)）"
+    }
+
+    private func jsonObject(_ value: CarJSON) -> Any? {
+        guard let compact = value.encodedString(), let data = compact.data(using: .utf8) else { return nil }
+        return try? JSONSerialization.jsonObject(with: data)
+    }
+
+    private func collectVehicles(updateStepRecord: Bool) async -> DebugStepResult {
+        let title = "云端 · 车辆列表 currentVehicle"
+        let sectionID = "cloud-vehicles"
         guard let session = requireCloudSession(stepName: "车辆列表") else {
-            let result: (DebugStepStatus, String, String?) = (.failed, "未登录或未选择车辆，无法采集车辆列表。", "请先完成第 1 步：登录并选择车辆后重试。")
-            if updateStepRecord { updateStep(DebugStepID.vehicles, status: result.0, summary: result.1, guidance: result.2) }
+            let result = cloudSessionFailure(stepName: "车辆列表", sectionID: sectionID)
+            if updateStepRecord { updateStep(DebugStepID.vehicles, status: result.status, summary: result.summary, guidance: result.guidance) }
             return result
         }
+        let ctx = captureContext()
         do {
             let data = try await session.client.currentVehicles()
-            upsertSection(CollectedSection(id: "cloud-vehicles", title: "云端 · 车辆列表 currentVehicle", text: Self.prettyJSON(data)))
+            guard !isStale(ctx) else { return Self.discardedResult() }
+            let meaningful = DebugSnapshotQuality.hasMeaningfulContent(jsonObject: jsonObject(data))
             let vehicles = CarVehicleListMapper.vehicles(from: data)
-            if vehicles.isEmpty {
-                let result: (DebugStepStatus, String, String?) = (.warning, "请求成功，但没有解析出车辆（原始 JSON 已保留）。", "可能字段名不同或账号下暂无车辆。可继续后续步骤；请把数据包发回核对。")
-                if updateStepRecord { updateStep(DebugStepID.vehicles, status: result.0, summary: result.1, guidance: result.2) }
+            if !meaningful || vehicles.isEmpty {
+                recordFailure(sectionID: sectionID, title: title, message: "返回空对象或未解析出车辆（原始：\(Self.prettyJSON(data))）")
+                let guidance: String
+                if meaningful {
+                    guidance = "请求成功但没有解析出车辆，可能字段名不同或账号下暂无车辆；旧的成功车辆数据保持显示，可继续后续步骤并核对接口字段。"
+                } else {
+                    guidance = "云端返回空对象，可能车辆离线/休眠或接口异常；旧的成功车辆数据保持显示，可稍后重试。"
+                }
+                let result: DebugStepResult = (.warning, failureSummary("车辆列表未取得有效数据", sectionID: sectionID), guidance)
+                if updateStepRecord { updateStep(DebugStepID.vehicles, status: result.status, summary: result.summary, guidance: result.guidance) }
                 return result
             }
-            let names = vehicles.prefix(3).map { "\($0.modelName ?? "车辆")/\($0.plateMasked ?? "无车牌")/尾号\((($0.vin ?? "").suffix(4)))" }.joined(separator: "；")
-            let result: (DebugStepStatus, String, String?) = (.success, "已获取 \(vehicles.count) 辆车：\(names)", nil)
-            if updateStepRecord { updateStep(DebugStepID.vehicles, status: result.0, summary: result.1, guidance: result.2) }
+            let now = Date()
+            upsertSuccessSection(id: sectionID, title: title, text: Self.prettyJSON(data), collectedAt: now)
+            let names = vehicles.prefix(3).map { vehicle -> String in
+                let tail = String((vehicle.vin ?? "").suffix(4))
+                return "\(vehicle.modelName ?? "车辆")/\(vehicle.plateMasked ?? "无车牌")/尾号\(tail)"
+            }.joined(separator: "；")
+            let result: DebugStepResult = (.success, "已获取 \(vehicles.count) 辆车：\(names)", nil)
+            if updateStepRecord { updateStep(DebugStepID.vehicles, status: result.status, summary: result.summary, guidance: result.guidance) }
             return result
         } catch {
+            guard !isStale(ctx) else { return Self.discardedResult() }
             let message = (error as? CarCloudError)?.userMessage ?? "未知错误"
-            upsertSection(CollectedSection(id: "cloud-vehicles", title: "云端 · 车辆列表 currentVehicle", text: "采集失败：\(message)"))
-            let result: (DebugStepStatus, String, String?) = (.failed, "车辆列表采集失败：\(message)", cloudFailureGuidance(error) + " 若仍失败，请重新登录后重试。")
-            if updateStepRecord { updateStep(DebugStepID.vehicles, status: result.0, summary: result.1, guidance: result.2) }
+            recordFailure(sectionID: sectionID, title: title, message: "车辆列表采集失败：\(message)")
+            let result: DebugStepResult = (.failed,
+                                           failureSummary("车辆列表采集失败：\(message)", sectionID: sectionID),
+                                           cloudFailureGuidance(error) + " 若仍失败，请重新登录后重试；旧的成功车辆数据保持显示。")
+            if updateStepRecord { updateStep(DebugStepID.vehicles, status: result.status, summary: result.summary, guidance: result.guidance) }
             return result
         }
     }
 
-    private func collectEntire(updateStepRecord: Bool) async -> (status: DebugStepStatus, summary: String, guidance: String?) {
+    private func collectEntire(updateStepRecord: Bool) async -> DebugStepResult {
+        let title = "云端 · 整车信息 getEntireCarInfo"
+        let sectionID = "cloud-entire"
         guard let session = requireCloudSession(stepName: "整车信息") else {
-            let result: (DebugStepStatus, String, String?) = (.failed, "未登录或未选择车辆，无法采集整车信息。", "请先完成第 1 步：登录并选择车辆后重试。")
-            if updateStepRecord { updateStep(DebugStepID.entire, status: result.0, summary: result.1, guidance: result.2) }
+            let result = cloudSessionFailure(stepName: "整车信息", sectionID: sectionID)
+            if updateStepRecord { updateStep(DebugStepID.entire, status: result.status, summary: result.summary, guidance: result.guidance) }
             return result
         }
+        let ctx = captureContext()
         do {
             let data = try await session.client.entireCarInfo(vin: session.vin)
-            upsertSection(CollectedSection(id: "cloud-entire", title: "云端 · 整车信息 getEntireCarInfo", text: Self.prettyJSON(data)))
-            let snapshot = CarSnapshotMapper.snapshot(fromEntireCarInfo: data)
-            snapshotLine = "车况摘要：" + CarSnapshotMapper.summaryLine(snapshot)
-            let missing = Self.missingSnapshotFields(snapshot)
-            if missing.isEmpty {
-                let result: (DebugStepStatus, String, String?) = (.success, "整车信息已采集。\(snapshotLine)", nil)
-                if updateStepRecord { updateStep(DebugStepID.entire, status: result.0, summary: result.1, guidance: result.2) }
-                return result
-            } else {
-                let result: (DebugStepStatus, String, String?) = (.warning, "整车信息已采集，但部分关键字段缺失：\(missing.joined(separator: "、"))。原始 JSON 已保留。", "车辆可能离线/休眠，或字段名与预期不同。可先上车通电/唤醒车辆后重试；如果仍缺失，请把数据包发回核对字段。")
-                if updateStepRecord { updateStep(DebugStepID.entire, status: result.0, summary: result.1, guidance: result.2) }
+            guard !isStale(ctx) else { return Self.discardedResult() }
+            let now = Date()
+            guard DebugSnapshotQuality.hasMeaningfulContent(jsonObject: jsonObject(data)) else {
+                recordFailure(sectionID: sectionID, title: title, message: "返回空对象或无有效字段，未覆盖上次成功")
+                let result: DebugStepResult = (.warning,
+                                               failureSummary("整车信息未取得有效数据", sectionID: sectionID),
+                                               "云端返回空对象或无有效字段，旧的成功车况保持显示；可先唤醒车辆后重试。")
+                if updateStepRecord { updateStep(DebugStepID.entire, status: result.status, summary: result.summary, guidance: result.guidance) }
                 return result
             }
+            let snapshot = CarSnapshotMapper.snapshot(fromEntireCarInfo: data)
+            let newLine = "车况摘要：" + CarSnapshotMapper.summaryLine(snapshot)
+            snapshotLine = newLine
+            upsertSuccessSection(id: sectionID, title: title, text: Self.prettyJSON(data), collectedAt: now)
+            let missing = DebugSnapshotQuality.missingFields(snapshot)
+            let staleInfo = DebugSnapshotQuality.staleness(lastSyncAt: snapshot.vehicle.lastSyncAt, now: now)
+            var issues: [String] = []
+            if !missing.isEmpty {
+                issues.append("缺失：\(missing.joined(separator: "、"))")
+            }
+            if staleInfo.isStale {
+                let minutes = Int(((staleInfo.ageSeconds ?? 0) / 60).rounded())
+                let lastText = snapshot.vehicle.lastSyncAt.map { Self.timestamp($0) } ?? "未记录"
+                issues.append("车辆上报时间过期（距本次请求约 \(minutes) 分钟，最后上报 \(lastText)）")
+            }
+            if issues.isEmpty {
+                let result: DebugStepResult = (.success, "整车信息已采集。\(newLine)", nil)
+                if updateStepRecord { updateStep(DebugStepID.entire, status: result.status, summary: result.summary, guidance: result.guidance) }
+                return result
+            }
+            var hints: [String] = []
+            if !missing.isEmpty {
+                hints.append("缺失字段可能是车辆离线/休眠或字段名与预期不同，可联网补采或唤醒车辆后重试")
+            }
+            if staleInfo.isStale {
+                hints.append("车辆上报时间过期，可联网补采或唤醒车辆后重试")
+            }
+            let summary = "整车信息已采集，但有提示：\(issues.joined(separator: "；"))。原始 JSON 已保留。\(newLine)"
+            let guidance = hints.joined(separator: "；") + "；旧的成功车况已保留，不会被这次提示覆盖。"
+            let result: DebugStepResult = (.warning, summary, guidance)
+            if updateStepRecord { updateStep(DebugStepID.entire, status: result.status, summary: result.summary, guidance: result.guidance) }
+            return result
         } catch {
+            guard !isStale(ctx) else { return Self.discardedResult() }
             let message = (error as? CarCloudError)?.userMessage ?? "未知错误"
-            upsertSection(CollectedSection(id: "cloud-entire", title: "云端 · 整车信息 getEntireCarInfo", text: "采集失败：\(message)"))
-            let result: (DebugStepStatus, String, String?) = (.failed, "整车信息采集失败：\(message)", cloudFailureGuidance(error) + " 若车辆休眠，请上车通电后重试。")
-            if updateStepRecord { updateStep(DebugStepID.entire, status: result.0, summary: result.1, guidance: result.2) }
+            recordFailure(sectionID: sectionID, title: title, message: "整车信息采集失败：\(message)")
+            let result: DebugStepResult = (.failed,
+                                           failureSummary("整车信息采集失败：\(message)", sectionID: sectionID),
+                                           cloudFailureGuidance(error) + " 若车辆休眠，请上车通电后重试；旧的成功车况保持显示。")
+            if updateStepRecord { updateStep(DebugStepID.entire, status: result.status, summary: result.summary, guidance: result.guidance) }
             return result
         }
     }
 
-    private func collectDriver(updateStepRecord: Bool) async -> (status: DebugStepStatus, summary: String, guidance: String?) {
+    private func collectDriver(updateStepRecord: Bool) async -> DebugStepResult {
+        let title = "云端 · 驾驶状态 getCarStatus"
+        let sectionID = "cloud-driver"
         guard let session = requireCloudSession(stepName: "驾驶状态") else {
-            let result: (DebugStepStatus, String, String?) = (.failed, "未登录或未选择车辆，无法采集驾驶状态。", "请先完成第 1 步：登录并选择车辆后重试。")
-            if updateStepRecord { updateStep(DebugStepID.driver, status: result.0, summary: result.1, guidance: result.2) }
+            let result = cloudSessionFailure(stepName: "驾驶状态", sectionID: sectionID)
+            if updateStepRecord { updateStep(DebugStepID.driver, status: result.status, summary: result.summary, guidance: result.guidance) }
             return result
         }
+        let ctx = captureContext()
         do {
             let data = try await session.client.carStatus(vin: session.vin)
-            upsertSection(CollectedSection(id: "cloud-driver", title: "云端 · 驾驶状态 getCarStatus", text: Self.prettyJSON(data)))
-            let result: (DebugStepStatus, String, String?) = (.success, "驾驶状态已采集（原始 JSON 已保留）。", nil)
-            if updateStepRecord { updateStep(DebugStepID.driver, status: result.0, summary: result.1, guidance: result.2) }
+            guard !isStale(ctx) else { return Self.discardedResult() }
+            guard DebugSnapshotQuality.hasMeaningfulContent(jsonObject: jsonObject(data)) else {
+                recordFailure(sectionID: sectionID, title: title, message: "返回空对象或无有效字段")
+                let result: DebugStepResult = (.warning,
+                                               failureSummary("驾驶状态未取得有效数据", sectionID: sectionID),
+                                               "云端返回空对象或无有效字段，旧的成功数据保持显示；可稍后重试。")
+                if updateStepRecord { updateStep(DebugStepID.driver, status: result.status, summary: result.summary, guidance: result.guidance) }
+                return result
+            }
+            let now = Date()
+            upsertSuccessSection(id: sectionID, title: title, text: Self.prettyJSON(data), collectedAt: now)
+            let topLevelCount = data.objectValue?.count ?? data.arrayValue?.count ?? 0
+            let result: DebugStepResult = (.success, "驾驶状态已采集（顶层字段 \(topLevelCount) 个，原始 JSON 已保留）。", nil)
+            if updateStepRecord { updateStep(DebugStepID.driver, status: result.status, summary: result.summary, guidance: result.guidance) }
             return result
         } catch {
+            guard !isStale(ctx) else { return Self.discardedResult() }
             let message = (error as? CarCloudError)?.userMessage ?? "未知错误"
-            upsertSection(CollectedSection(id: "cloud-driver", title: "云端 · 驾驶状态 getCarStatus", text: "采集失败：\(message)"))
-            let result: (DebugStepStatus, String, String?) = (.failed, "驾驶状态采集失败：\(message)", cloudFailureGuidance(error))
-            if updateStepRecord { updateStep(DebugStepID.driver, status: result.0, summary: result.1, guidance: result.2) }
+            recordFailure(sectionID: sectionID, title: title, message: "驾驶状态采集失败：\(message)")
+            let result: DebugStepResult = (.failed,
+                                           failureSummary("驾驶状态采集失败：\(message)", sectionID: sectionID),
+                                           cloudFailureGuidance(error) + " 旧的成功驾驶状态数据保持显示。")
+            if updateStepRecord { updateStep(DebugStepID.driver, status: result.status, summary: result.summary, guidance: result.guidance) }
             return result
         }
     }
 
-    private func collectSceneList(updateStepRecord: Bool) async -> (status: DebugStepStatus, summary: String, guidance: String?) {
+    private func collectSceneList(updateStepRecord: Bool) async -> DebugStepResult {
+        let title = "云端 · 场景列表 cti/api/travel/scene/list/v2"
+        let sectionID = "cloud-scenes"
         guard let session = requireCloudSession(stepName: "场景列表") else {
-            let result: (DebugStepStatus, String, String?) = (.failed, "未登录或未选择车辆，无法采集场景列表。", "请先完成第 1 步：登录并选择车辆后重试。")
-            if updateStepRecord { updateStep(DebugStepID.sceneList, status: result.0, summary: result.1, guidance: result.2) }
+            let result = cloudSessionFailure(stepName: "场景列表", sectionID: sectionID)
+            if updateStepRecord { updateStep(DebugStepID.sceneList, status: result.status, summary: result.summary, guidance: result.guidance) }
             return result
         }
+        let ctx = captureContext()
         do {
             let data = try await session.client.sceneList(vin: session.vin)
-            upsertSection(CollectedSection(id: "cloud-scenes", title: "云端 · 场景列表 cti/api/travel/scene/list/v2", text: Self.prettyJSON(data)))
+            guard !isStale(ctx) else { return Self.discardedResult() }
+            let meaningful = DebugSnapshotQuality.hasMeaningfulContent(jsonObject: jsonObject(data))
             let scenes = TravelSceneMapper.list(from: data)
-            if scenes.isEmpty {
-                let result: (DebugStepStatus, String, String?) = (.warning, "请求成功，但没有解析出场景（原始 JSON 已保留）。", "可能账号未开通场景、返回结构不同或暂无场景。可继续下一步；如确认有场景请把数据包发回。")
-                if updateStepRecord { updateStep(DebugStepID.sceneList, status: result.0, summary: result.1, guidance: result.2) }
+            if !meaningful || scenes.isEmpty {
+                recordFailure(sectionID: sectionID, title: title, message: "返回空对象或未解析出场景")
+                let result: DebugStepResult = (.warning,
+                                               failureSummary("场景列表未取得有效数据", sectionID: sectionID),
+                                               "可能账号未开通场景、返回结构不同或暂无场景；旧的成功场景列表保持显示，可继续后续步骤。如确认有场景请把数据包发回核对。")
+                if updateStepRecord { updateStep(DebugStepID.sceneList, status: result.status, summary: result.summary, guidance: result.guidance) }
                 return result
             }
+            let now = Date()
+            upsertSuccessSection(id: sectionID, title: title, text: Self.prettyJSON(data), collectedAt: now)
             let names = scenes.prefix(5).map(\.name).joined(separator: "、")
-            let result: (DebugStepStatus, String, String?) = (.success, "已获取 \(scenes.count) 个场景：\(names)", nil)
-            if updateStepRecord { updateStep(DebugStepID.sceneList, status: result.0, summary: result.1, guidance: result.2) }
+            let result: DebugStepResult = (.success, "已获取 \(scenes.count) 个场景：\(names)", nil)
+            if updateStepRecord { updateStep(DebugStepID.sceneList, status: result.status, summary: result.summary, guidance: result.guidance) }
             return result
         } catch {
+            guard !isStale(ctx) else { return Self.discardedResult() }
             let message = (error as? CarCloudError)?.userMessage ?? "未知错误"
-            upsertSection(CollectedSection(id: "cloud-scenes", title: "云端 · 场景列表 cti/api/travel/scene/list/v2", text: "采集失败：\(message)"))
-            let result: (DebugStepStatus, String, String?) = (.failed, "场景列表采集失败：\(message)", cloudFailureGuidance(error))
-            if updateStepRecord { updateStep(DebugStepID.sceneList, status: result.0, summary: result.1, guidance: result.2) }
+            recordFailure(sectionID: sectionID, title: title, message: "场景列表采集失败：\(message)")
+            let result: DebugStepResult = (.failed,
+                                           failureSummary("场景列表采集失败：\(message)", sectionID: sectionID),
+                                           cloudFailureGuidance(error) + " 旧的成功场景列表保持显示。")
+            if updateStepRecord { updateStep(DebugStepID.sceneList, status: result.status, summary: result.summary, guidance: result.guidance) }
             return result
         }
     }
-    private func collectSceneDetails(updateStepRecord: Bool) async -> (status: DebugStepStatus, summary: String, guidance: String?) {
+
+    /// 仅更新 sceneDetails 步骤的进度摘要，不追加 attempt、不改状态。
+    private func setSceneDetailsProgress(current: Int, total: Int) {
+        guard let index = steps.firstIndex(where: { $0.id == DebugStepID.sceneDetails }) else { return }
+        let text = "正在采集场景详情 \(current)/\(total)…"
+        if steps[index].summary != text {
+            steps[index].summary = text
+        }
+    }
+
+    private func collectSceneDetails(updateStepRecord: Bool) async -> DebugStepResult {
         guard let session = requireCloudSession(stepName: "场景详情") else {
-            let result: (DebugStepStatus, String, String?) = (.failed, "未登录或未选择车辆，无法采集场景详情。", "请先完成第 1 步：登录并选择车辆后重试。")
-            if updateStepRecord { updateStep(DebugStepID.sceneDetails, status: result.0, summary: result.1, guidance: result.2) }
+            let result = cloudSessionFailure(stepName: "场景详情", sectionID: "cloud-scene-")
+            if updateStepRecord { updateStep(DebugStepID.sceneDetails, status: result.status, summary: result.summary, guidance: result.guidance) }
             return result
         }
         let sceneSource = sections.first(where: { $0.id == "cloud-scenes" })?.text ?? ""
         let sceneData = CarJSON.parse(sceneSource) ?? .null
         let scenes = TravelSceneMapper.list(from: sceneData)
-        if scenes.isEmpty {
-            let result: (DebugStepStatus, String, String?) = (.warning, "没有可用的场景列表，暂时无法拉取详情。", "请先完成第 5 步并确认账号下有场景；如果第 5 步原始 JSON 里其实有场景，请把数据包发回。")
-            if updateStepRecord { updateStep(DebugStepID.sceneDetails, status: result.0, summary: result.1, guidance: result.2) }
+        guard !scenes.isEmpty else {
+            let result: DebugStepResult = (.warning,
+                                           "没有可用的场景列表，暂时无法拉取详情。",
+                                           "请先完成第 5 步并确认账号下有场景；如果第 5 步原始 JSON 里其实有场景，请把数据包发回核对。")
+            if updateStepRecord { updateStep(DebugStepID.sceneDetails, status: result.status, summary: result.summary, guidance: result.guidance) }
             return result
         }
+        let ctx = captureContext()
+        let total = scenes.count
         var successCount = 0
         var failed: [String] = []
         var warningNotes: [String] = []
-        for scene in scenes {
+        for (offset, scene) in scenes.enumerated() {
+            guard !isStale(ctx) else { return Self.discardedResult() }
             let title = "云端 · 场景详情 \(scene.name)（sceneId=\(scene.sceneId)）"
+            let sectionID = "cloud-scene-\(scene.sceneId)"
+            setSceneDetailsProgress(current: offset + 1, total: total)
             do {
                 let detailData = try await session.client.sceneDetail(sceneId: scene.sceneId)
-                upsertSection(CollectedSection(id: "cloud-scene-\(scene.sceneId)", title: title, text: Self.prettyJSON(detailData)))
+                guard !isStale(ctx) else { return Self.discardedResult() }
+                guard DebugSnapshotQuality.hasMeaningfulContent(jsonObject: jsonObject(detailData)) else {
+                    recordFailure(sectionID: sectionID, title: title, message: "返回空对象或无有效字段")
+                    failed.append("\(scene.name)（返回空对象或无有效字段；\(lastSuccessLabel(for: sectionID))）")
+                    continue
+                }
+                let now = Date()
+                upsertSuccessSection(id: sectionID, title: title, text: Self.prettyJSON(detailData), collectedAt: now, isPlaceholder: false)
                 if let detail = TravelSceneMapper.detail(from: detailData, merging: scene) {
                     successCount += 1
                     if !detail.detailLoaded || (detail.functions.isEmpty && detail.periods.isEmpty) {
@@ -609,42 +980,38 @@ final class CarDebugCenter: ObservableObject {
                     warningNotes.append("\(scene.name)：原始 JSON 已保留，但详情字段解析不完整")
                 }
             } catch {
+                guard !isStale(ctx) else { return Self.discardedResult() }
                 let message = (error as? CarCloudError)?.userMessage ?? "未知错误"
-                upsertSection(CollectedSection(id: "cloud-scene-\(scene.sceneId)", title: title, text: "采集失败：\(message)"))
-                failed.append("\(scene.name)（\(message)）")
+                recordFailure(sectionID: sectionID, title: title, message: "场景详情采集失败：\(message)")
+                failed.append("\(scene.name)（\(message)；\(lastSuccessLabel(for: sectionID))）")
             }
         }
         if failed.isEmpty && warningNotes.isEmpty {
-            let result: (DebugStepStatus, String, String?) = (.success, "已采集 \(successCount)/\(scenes.count) 个场景详情。", nil)
-            if updateStepRecord { updateStep(DebugStepID.sceneDetails, status: result.0, summary: result.1, guidance: result.2) }
+            let result: DebugStepResult = (.success, "已采集 \(successCount)/\(total) 个场景详情。", nil)
+            if updateStepRecord { updateStep(DebugStepID.sceneDetails, status: result.status, summary: result.summary, guidance: result.guidance) }
             return result
         }
         if failed.isEmpty {
-            let result: (DebugStepStatus, String, String?) = (.warning, "已采集 \(successCount)/\(scenes.count) 个场景详情，但有提示：\(warningNotes.joined(separator: "；"))", "原始 JSON 已保留。若字段缺失，请把数据包发回核对。")
-            if updateStepRecord { updateStep(DebugStepID.sceneDetails, status: result.0, summary: result.1, guidance: result.2) }
+            let result: DebugStepResult = (.warning,
+                                           "已采集 \(successCount)/\(total) 个场景详情，但有提示：\(warningNotes.joined(separator: "；"))",
+                                           "原始 JSON 已保留。若字段缺失，请把数据包发回核对。")
+            if updateStepRecord { updateStep(DebugStepID.sceneDetails, status: result.status, summary: result.summary, guidance: result.guidance) }
             return result
         }
         let status: DebugStepStatus = successCount > 0 ? .warning : .failed
-        let result = (status, "场景详情完成 \(successCount)/\(scenes.count)，失败 \(failed.count) 个：\(failed.joined(separator: "；"))", "可重试本步；已成功的详情已保留。若失败持续，检查登录/网络或接口变更。")
-        if updateStepRecord { updateStep(DebugStepID.sceneDetails, status: result.0, summary: result.1, guidance: result.2) }
-        return result
-    }
-
-    private func collectLocalLogs(updateStepRecord: Bool) -> (status: DebugStepStatus, summary: String, guidance: String?) {
-        let local = localSections()
-        for section in local { upsertSection(section) }
-        let raw = local.first(where: { $0.id == "rawdiag" })?.text ?? ""
-        let hasRaw = !raw.contains("暂无原始诊断文件")
-        let result: (DebugStepStatus, String, String?) = hasRaw
-            ? (.success, "本机日志已刷新（\(local.count) 段）。", nil)
-            : (.success, "本机日志已刷新（\(local.count) 段）。未发现原始诊断文件。", "如果你要排查无感问题，可先运行一轮无感后再回来刷新本机日志。")
-        if updateStepRecord { updateStep(DebugStepID.localLogs, status: result.0, summary: result.1, guidance: result.2) }
+        let keptNote = successCount > 0 ? "已成功的 \(successCount) 个详情已保留" : "尚无成功的详情记录"
+        let guidance = "可重试本步；\(keptNote)，旧的成功详情不会被覆盖（\(lastSuccessLabel(for: "cloud-scene-"))）。若失败持续，检查登录/网络或接口变更。"
+        let result: DebugStepResult = (status,
+                                       "场景详情完成 \(successCount)/\(total)，失败 \(failed.count) 个：\(failed.joined(separator: "；"))",
+                                       guidance)
+        if updateStepRecord { updateStep(DebugStepID.sceneDetails, status: result.status, summary: result.summary, guidance: result.guidance) }
         return result
     }
 
     // MARK: - 本机日志/云端辅助
 
-    private func localSections() -> [CollectedSection] {
+    /// 采集本机日志文本（不写状态）。rawdiag 读不到时区分「缺失」与「读取失败」。
+    private func collectLocalSectionsDetailed(reference: Date) -> (sections: [CollectedSection], rawStatus: DebugLocalRawStatus, latestEventAt: Date?) {
         let stageText: String
         switch model.stage {
         case .ready: stageText = "已登录"
@@ -654,7 +1021,7 @@ final class CarDebugCenter: ObservableObject {
         }
         let env = [
             model.diagnosticHeaderText,
-            "采集时间：\(Self.timestamp(Date()))",
+            "采集时间：\(Self.timestamp(reference))",
             "登录：\(stageText)；\(cloudLine)",
             "无感常驻：\(model.passiveEnabled ? "开" : "关") · \(model.passiveStatus) · 健康：\(model.passiveHealthLabel)",
             "连接：linkUp=\(model.linkUp ? 1 : 0) authDone=\(model.authDone ? 1 : 0) connecting=\(model.connecting ? 1 : 0) 目标广播新鲜=\(model.targetFresh ? 1 : 0) 钥匙就绪=\(model.currentKeyReady ? 1 : 0)",
@@ -671,19 +1038,47 @@ final class CarDebugCenter: ObservableObject {
                              text: "---- 现场摘要 ----\n" + Self.nonEmpty(model.fieldSummaryText, "暂无现场摘要") + "\n\n---- 系统日志（脱敏）----\n" + Self.nonEmpty(model.fullLog, "暂无系统日志")),
             CollectedSection(id: "login", title: "登录诊断", text: Self.nonEmpty(model.smsSummary, "暂无登录诊断"))
         ]
-        let raw = (try? String(contentsOf: model.rawDiagFileURLForExport, encoding: .utf8)) ?? ""
-        out.append(CollectedSection(id: "rawdiag", title: "原始诊断 RisingKeyRawDiag.log",
-                                    text: Self.nonEmpty(raw, "暂无原始诊断文件（先在无感里运行一轮后回来采集）")))
-        return out
+
+        let rawURL = model.rawDiagFileURLForExport
+        let missingRawText = "暂无原始诊断文件（先在无感里运行一轮后回来采集）"
+        let rawOutcome: (rawStatus: DebugLocalRawStatus, rawText: String) = {
+            if !FileManager.default.fileExists(atPath: rawURL.path) {
+                return (DebugLocalRawStatus.missing, missingRawText)
+            }
+            do {
+                let raw = try String(contentsOf: rawURL, encoding: .utf8)
+                if raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    return (DebugLocalRawStatus.missing, missingRawText)
+                }
+                return (DebugLocalRawStatus.ok, raw)
+            } catch {
+                return (DebugLocalRawStatus.readFailed(error.localizedDescription), "原始诊断文件读取失败：\(error.localizedDescription)")
+            }
+        }()
+        let rawStatus = rawOutcome.rawStatus
+        out.append(CollectedSection(id: "rawdiag", title: "原始诊断 RisingKeyRawDiag.log", text: rawOutcome.rawText))
+
+        let latestEventAt = DebugExportBuilder.latestEventDate(in: [model.backgroundRuntimeEventsText], reference: reference)
+        return (out, rawStatus, latestEventAt)
     }
 
-    private func cloudSections() async -> [CollectedSection] {
-        _ = await collectVehicles(updateStepRecord: false)
-        _ = await collectEntire(updateStepRecord: false)
-        _ = await collectDriver(updateStepRecord: false)
-        _ = await collectSceneList(updateStepRecord: false)
-        _ = await collectSceneDetails(updateStepRecord: false)
-        return sections.filter { $0.id.hasPrefix("cloud-") }
+    private func localLogsStepOutcome(_ result: (sections: [CollectedSection], rawStatus: DebugLocalRawStatus, latestEventAt: Date?)) -> DebugStepResult {
+        let count = result.sections.count
+        switch result.rawStatus {
+        case .ok:
+            let outcome: DebugStepResult = (.success, "本机日志已刷新（\(count) 段），原始诊断文件正常。", nil)
+            return outcome
+        case .missing:
+            let outcome: DebugStepResult = (.warning,
+                                           "本机日志已刷新（\(count) 段）。未发现原始诊断文件，已保留可用摘要。",
+                                           "先运行一轮无感后再执行第 7 步，可补齐原始诊断文件；缺失时仍可导出部分包。")
+            return outcome
+        case .readFailed(let message):
+            let outcome: DebugStepResult = (.warning,
+                                           "本机日志已刷新（\(count) 段）。原始诊断文件读取失败：\(message)；已保留可用摘要。",
+                                           "可稍后重试第 7 步重新读取原始诊断文件；导出会标记该缺项，不影响导出其余本机摘要。")
+            return outcome
+        }
     }
 
     private func probeSection() -> CollectedSection {
@@ -710,10 +1105,6 @@ final class CarDebugCenter: ObservableObject {
         return CollectedSection(id: "probe", title: "车控联调探测记录（\(records.count) 条）", text: text)
     }
 
-    private func probeSections() -> [CollectedSection] {
-        [probeSection()]
-    }
-
     func syncProbeStepSummary(opened: Bool = false) {
         let records = probeRunner.records
         let confirmedCount = ProbeCatalog.plans.filter { probeRunner.confirmedProfile(for: $0.command.contractType) != nil }.count
@@ -721,88 +1112,149 @@ final class CarDebugCenter: ObservableObject {
         let status: DebugStepStatus
         if records.isEmpty {
             status = opened ? .warning : (step(DebugStepID.probe)?.status == .skipped ? .skipped : .pending)
-            summary = opened ? "已打开车控联调，尚未产生探测记录。" : "尚未进行车控联调。已确认档位 \(confirmedCount)/\(ProbeCatalog.plans.count)。"
+            summary = opened
+                ? "可选步骤：已打开车控联调，尚未产生探测记录。"
+                : "可选步骤：尚未进行车控联调。已确认档位 \(confirmedCount)/\(ProbeCatalog.plans.count)。"
         } else {
             let pending = records.filter { $0.verdict == .pending }.count
             status = pending == 0 ? .success : .warning
-            summary = "已记录 \(records.count) 条，待判定 \(pending) 条，已确认档位 \(confirmedCount)/\(ProbeCatalog.plans.count)。"
+            summary = "可选步骤：已记录 \(records.count) 条，待判定 \(pending) 条，已确认档位 \(confirmedCount)/\(ProbeCatalog.plans.count)。"
         }
         if step(DebugStepID.probe)?.status != .skipped || opened {
             // 探测步骤的同步不追加 attempts（真实每次探测记录由 ProbeRunner.records 保存，避免页面刷新刷屏历史）。
             if let index = steps.firstIndex(where: { $0.id == DebugStepID.probe }) {
-                steps[index].status = status
-                steps[index].summary = summary
-                steps[index].guidance = "只在车辆停稳、周围安全、实体钥匙在手时操作。按顺序先做低风险动作；每条发送后回车旁核实，再点“确认有效/无变化/失败/不确定”。"
-                steps[index].updatedAt = Date()
-            }
-        }
-        upsertSection(probeSection())
-    }
-
-    // MARK: - 数据包
-
-    func bundleText() -> String {
-        // 注意：bundleText 可能在 SwiftUI body 里被求值（ShareLink item），这里不能修改 @Published 状态。
-        var lines: [String] = [
-            "RisingKey 数据采集包",
-            "生成时间：\(Self.timestamp(Date()))",
-            "设备：\(model.diagnosticHeaderText)",
-            "会话：\(sessionLine)",
-            "云端：\(cloudLine)",
-            "车况：\(snapshotLine)",
-            ""
-        ]
-
-        lines.append("==================== 采集向导记录 ====================")
-        for (index, step) in steps.enumerated() {
-            let stepSummary = step.id == DebugStepID.probe ? probeStepLiveSummary() : step.summary
-            lines.append("[\(index + 1)] \(step.title) · 状态=\(step.status.label)")
-            lines.append("说明：\(step.purpose)")
-            lines.append("结果：\(stepSummary)")
-            if let guidance = step.guidance, !guidance.isEmpty {
-                lines.append("怎么办：\(guidance)")
-            }
-            if let updatedAt = step.updatedAt {
-                lines.append("更新时间：\(Self.timestamp(updatedAt))")
-            }
-            if step.attempts.isEmpty {
-                lines.append("尝试记录：无")
-            } else {
-                lines.append("尝试记录：")
-                for attempt in step.attempts {
-                    let guidanceText = attempt.guidance?.isEmpty == false ? "；怎么办：\(attempt.guidance ?? "")" : ""
-                    lines.append("- \(Self.timestamp(attempt.at)) [\(attempt.status.label)] \(attempt.summary)\(guidanceText)")
+                let guidance = "只在车辆停稳、周围安全、实体钥匙在手时操作。按顺序先做低风险动作；每条发送后回车旁核实，再点“确认有效/无变化/失败/不确定”。"
+                if steps[index].status != status || steps[index].summary != summary || steps[index].guidance != guidance {
+                    steps[index].status = status
+                    steps[index].summary = summary
+                    steps[index].guidance = guidance
+                    steps[index].updatedAt = Date()
+                    stateRevision += 1
                 }
             }
-            lines.append("")
         }
-
-        // 探测记录始终按最新 ProbeRunner.records 输出；不改动 sections。
-        let liveProbe = probeSection()
-        let baseSections = sections.filter { $0.id != "probe" }
-        if baseSections.isEmpty {
-            lines.append("尚未采集到数据段。请按向导步骤执行采集。")
-        } else {
-            for section in baseSections {
-                lines.append("==================== \(section.title) ====================")
-                lines.append(section.text)
-                lines.append("")
+        // 探测段直接 upsertSection（不写快照历史，避免刷新历史）；无记录时不保留占位 probe 段。
+        if records.isEmpty {
+            if sections.contains(where: { $0.id == "probe" }) {
+                sections.removeAll { $0.id == "probe" }
+                stateRevision += 1
             }
+        } else {
+            upsertSection(probeSection())
         }
-        lines.append("==================== \(liveProbe.title) ====================")
-        lines.append(liveProbe.text)
-        lines.append("")
-        return lines.joined(separator: "\n")
     }
 
-    private func probeStepLiveSummary() -> String {
-        let records = probeRunner.records
-        let confirmedCount = ProbeCatalog.plans.filter { probeRunner.confirmedProfile(for: $0.command.contractType) != nil }.count
-        if records.isEmpty {
-            return "尚未进行车控联调。已确认档位 \(confirmedCount)/\(ProbeCatalog.plans.count)。"
+    // MARK: - 导出准备（D01/D04）
+
+    @discardableResult
+    func prepareExport() -> DebugPreparedExport {
+        // 1. 复制/分享共用同一份不可变结果。
+        if let existing = preparedExport, existing.roundID == roundID, existing.revision == stateRevision {
+            return existing
         }
-        let pending = records.filter { $0.verdict == .pending }.count
-        return "已记录 \(records.count) 条，待判定 \(pending) 条，已确认档位 \(confirmedCount)/\(ProbeCatalog.plans.count)。"
+        // 2. 先固化本轮结束时间。
+        let endedAt = Date()
+        roundEndedAt = endedAt
+
+        // 3. 同步刷新第 7 步本机日志（不写盘，最后统一 persist）。
+        let local = collectLocalSectionsDetailed(reference: endedAt)
+        for section in local.sections {
+            let placeholder = DebugSectionQuality.isPlaceholder(sectionID: section.id, text: section.text)
+            upsertSuccessSection(id: section.id, title: section.title, text: section.text, collectedAt: endedAt, isPlaceholder: placeholder, persist: false)
+        }
+        latestLocalEventAt = local.latestEventAt
+        let localOutcome = localLogsStepOutcome(local)
+        updateStep(DebugStepID.localLogs, status: localOutcome.status, summary: localOutcome.summary, guidance: localOutcome.guidance)
+
+        // 4. 先做一份 provisional，得到缺项清单与完整性。
+        let provisionalInput = DebugExportInput(
+            round: currentRoundSnapshot(),
+            archivedRounds: archivedRounds,
+            preparedAt: Date(),
+            endedAt: endedAt,
+            runningStepID: runningStepID,
+            hasUsableSceneList: hasUsableSceneList,
+            localRawStatus: localRawStatus,
+            latestEventAt: latestLocalEventAt,
+            storageWarning: storageWarning,
+            liveProbeSection: probeRunner.records.isEmpty ? nil : probeSection(),
+            probeCount: probeRunner.records.count,
+            revision: stateRevision
+        )
+        let provisional = DebugExportBuilder.makePrepared(provisionalInput)
+
+        // 5. 用 provisional 的 complete/missing 更新导出步骤（append attempt）。
+        let exportGuidance: String? = provisional.complete ? nil : (provisional.missingNotes.first ?? "存在缺项；补齐后可重新准备导出。")
+        updateStep(DebugStepID.export,
+                   status: provisional.complete ? .success : .warning,
+                   summary: provisional.complete
+                       ? "数据包已准备且完整；可复制或分享。"
+                       : "已准备部分数据包（缺项 \(provisional.missingNotes.count) 项，不显示为完整）；可复制或分享。",
+                   guidance: exportGuidance)
+
+        // 6. 选定唯一的不可变文件 URL 并写入；写失败时在 prepared 里体现 fileError，不静默。
+        let preparedAt = Date()
+        let exportDir = persistenceURL.deletingLastPathComponent().appendingPathComponent("RisingKeyExports", isDirectory: true)
+        let fileName = "RisingKey-采集包-\(Self.compactTimestamp(preparedAt))-\(roundID.prefix(8))-\(UUID().uuidString.prefix(4)).txt"
+        let url = exportDir.appendingPathComponent(fileName)
+        let finalInput = DebugExportInput(
+            round: currentRoundSnapshot(),
+            archivedRounds: archivedRounds,
+            preparedAt: preparedAt,
+            endedAt: endedAt,
+            runningStepID: runningStepID,
+            hasUsableSceneList: hasUsableSceneList,
+            localRawStatus: localRawStatus,
+            latestEventAt: latestLocalEventAt,
+            storageWarning: storageWarning,
+            liveProbeSection: probeRunner.records.isEmpty ? nil : probeSection(),
+            probeCount: probeRunner.records.count,
+            revision: stateRevision,
+            fileURL: url,
+            fileSaved: true
+        )
+        let finalPrepared = DebugExportBuilder.makePrepared(finalInput)
+        let prepared: DebugPreparedExport
+        do {
+            try FileManager.default.createDirectory(at: exportDir, withIntermediateDirectories: true)
+            try Data(finalPrepared.text.utf8).write(to: url, options: .atomic)
+            prepared = finalPrepared
+        } catch {
+            var failedInput = finalInput
+            failedInput.fileURL = nil
+            failedInput.fileSaved = false
+            failedInput.fileError = error.localizedDescription
+            prepared = DebugExportBuilder.makePrepared(failedInput)
+        }
+
+        // 7. 固化结果并落盘；persist 不改变 stateRevision，保证后续复制/分享复用。
+        preparedExport = prepared
+        persistJournal()
+        return prepared
+    }
+
+    func resetPreparedExport() {
+        preparedExport = nil
+    }
+
+    /// 兼容旧名：不修改状态、不在 SwiftUI body 触发采集。
+    func bundleText() -> String {
+        if let prepared = preparedExport { return prepared.text }
+        let input = DebugExportInput(
+            round: currentRoundSnapshot(),
+            archivedRounds: archivedRounds,
+            preparedAt: Date(),
+            endedAt: roundEndedAt ?? Date(),
+            runningStepID: runningStepID,
+            hasUsableSceneList: hasUsableSceneList,
+            localRawStatus: localRawStatus,
+            latestEventAt: latestLocalEventAt,
+            storageWarning: storageWarning,
+            liveProbeSection: probeRunner.records.isEmpty ? nil : probeSection(),
+            probeCount: probeRunner.records.count,
+            revision: stateRevision
+        )
+        return DebugExportBuilder.makePrepared(input).text
     }
 
     // MARK: - 状态/持久化
@@ -812,6 +1264,7 @@ final class CarDebugCenter: ObservableObject {
         steps[index].status = .running
         steps[index].summary = "正在执行…"
         steps[index].guidance = nil
+        stateRevision += 1
     }
 
     private func updateStep(_ id: String, status: DebugStepStatus, summary: String, guidance: String?) {
@@ -822,69 +1275,107 @@ final class CarDebugCenter: ObservableObject {
         steps[index].guidance = guidance
         steps[index].updatedAt = now
         steps[index].attempts.append(DebugStepAttempt(at: now, status: status, summary: summary, guidance: guidance))
+        stateRevision += 1
     }
 
+    /// 旧方法：只更新 sections，不写快照历史（probe 等非成功数据段用途）。
     private func upsertSection(_ section: CollectedSection) {
         if let index = sections.firstIndex(where: { $0.id == section.id }) {
+            if sections[index] != section {
+                sections[index] = section
+                stateRevision += 1
+            }
+        } else {
+            sections.append(section)
+            stateRevision += 1
+        }
+    }
+
+    /// 成功数据只写这里：更新 sections 并把快照追加到历史（每段保留最近 N 次）。
+    private func upsertSuccessSection(id: String, title: String, text: String, collectedAt: Date, isPlaceholder: Bool = false, persist: Bool = true) {
+        let section = CollectedSection(id: id, title: title, text: text)
+        if let index = sections.firstIndex(where: { $0.id == id }) {
             sections[index] = section
         } else {
             sections.append(section)
         }
+        let snapshot = DebugSectionSnapshot(
+            sectionID: id,
+            title: title,
+            text: text,
+            collectedAt: collectedAt,
+            roundID: roundID,
+            isPlaceholder: isPlaceholder
+        )
+        snapshots = DebugHistoryPolicy.appendSnapshot(snapshot, to: snapshots)
+        stateRevision += 1
+        if persist { persistJournal() }
+    }
+
+    /// 失败只记错误：绝不覆盖 sections 里的成功文本，也不改 snapshotLine。
+    private func recordFailure(sectionID: String, title: String, message: String, persist: Bool = true) {
+        let error = DebugSectionError(sectionID: sectionID, title: title, message: message, at: Date(), roundID: roundID)
+        latestErrors = DebugHistoryPolicy.appendError(error, to: latestErrors)
+        stateRevision += 1
+        if persist { persistJournal() }
     }
 
     private func persistJournal() {
-        let snapshot = DebugJournalSnapshot(steps: steps, sections: sections, snapshotLine: snapshotLine, lastCollectedAt: lastCollectedAt)
+        let current = currentRoundSnapshot()
+        let rounds = DebugWizardPolicy.archiveRound(current, into: archivedRounds)
+        let state = DebugPersistedState(
+            version: DebugPersistedState.currentVersion,
+            rounds: rounds,
+            activeRoundIDByVehicle: [vehicleKey: roundID]
+        )
         do {
-            let data = try JSONEncoder().encode(snapshot)
+            let data = try JSONEncoder().encode(state)
             let url = persistenceURL
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: url, options: .atomic)
+            if storageWarning != nil { storageWarning = nil }
         } catch {
-            // 本地持久化失败不阻塞采集；用户仍可复制当前页面内容。
+            storageWarning = "本地保存失败：\(error.localizedDescription)；请立即准备导出并另存文件，避免记录丢失。"
         }
     }
 
-    private func loadPersistedJournal() {
-        guard let data = try? Data(contentsOf: persistenceURL),
-              let snapshot = try? JSONDecoder().decode(DebugJournalSnapshot.self, from: data) else { return }
-        if !snapshot.sections.isEmpty { sections = snapshot.sections }
-        if !snapshot.steps.isEmpty {
-            // 合并：保留默认步骤定义（防止未来新增步骤），恢复已有状态。
-            var merged = Self.makeDefaultSteps()
-            for index in merged.indices {
-                if let saved = snapshot.steps.first(where: { $0.id == merged[index].id }) {
-                    // 上次执行中途被杀时可能残留 running，恢复成 pending 让用户可重试。
-                    merged[index].status = saved.status == .running ? .pending : saved.status
-                    merged[index].summary = saved.status == .running ? "上次执行中断，请重试本步。" : saved.summary
-                    merged[index].guidance = saved.guidance
-                    merged[index].attempts = saved.attempts
-                    merged[index].updatedAt = saved.updatedAt
-                }
+    private var legacyPersistenceURL: URL {
+        persistenceURL.deletingLastPathComponent().appendingPathComponent("RisingKeyDebugSession.json")
+    }
+
+    private func loadState() {
+        // 1) 新格式状态文件。
+        if let data = try? Data(contentsOf: persistenceURL),
+           let state = try? JSONDecoder().decode(DebugPersistedState.self, from: data) {
+            archivedRounds = state.rounds
+            let key = currentVehicleKey
+            if let activeID = state.activeRoundIDByVehicle[key],
+               let index = archivedRounds.firstIndex(where: { $0.id == activeID }) {
+                let round = archivedRounds.remove(at: index)
+                applyRound(round)
+            } else {
+                startFreshRoundState()
             }
-            steps = merged
+            refreshResumableRound()
+            updateVehicleContextLabel()
+            return
         }
-        if !snapshot.snapshotLine.isEmpty { snapshotLine = snapshot.snapshotLine }
-        lastCollectedAt = snapshot.lastCollectedAt
+        // 2) 兼容旧 RisingKeyDebugSession.json：只读迁移到 legacy 轮次，保留在归档中；旧文件永不删除。
+        if let legacyData = try? Data(contentsOf: legacyPersistenceURL),
+           let legacy = try? JSONDecoder().decode(DebugLegacyJournal.self, from: legacyData) {
+            let migrated = DebugWizardPolicy.migrateLegacy(legacy, stepsIfEmpty: Self.makeDefaultSteps())
+            archivedRounds = DebugWizardPolicy.archiveRound(migrated, into: archivedRounds)
+        }
+        // 3) 当前车辆新建 fresh round。
+        startFreshRoundState()
+        refreshResumableRound()
+        updateVehicleContextLabel()
     }
 
     private static func defaultPersistenceURL() -> URL {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
-        return docs.appendingPathComponent("RisingKeyDebugSession.json")
-    }
-
-    private static func missingSnapshotFields(_ snapshot: CarSnapshot) -> [String] {
-        var missing: [String] = []
-        if snapshot.battery?.soc == nil { missing.append("SOC") }
-        if snapshot.battery?.rangeKm == nil { missing.append("续航") }
-        if snapshot.security?.locked == nil { missing.append("门锁") }
-        if snapshot.climate?.power == nil && snapshot.climate?.targetC == nil { missing.append("空调") }
-        if snapshot.telemetry?.odometerKm == nil { missing.append("里程") }
-        if snapshot.vehicle.online == nil { missing.append("在线状态") }
-        if snapshot.vehicle.lastSyncAt == nil { missing.append("同步时间") }
-        let tireValues = [snapshot.tires?.fl?.bar, snapshot.tires?.fr?.bar, snapshot.tires?.rl?.bar, snapshot.tires?.rr?.bar].compactMap { $0 }
-        if tireValues.isEmpty { missing.append("胎压") }
-        return missing
+        return docs.appendingPathComponent("RisingKeyDebugState.json")
     }
 
     // MARK: - 工具
@@ -903,11 +1394,15 @@ final class CarDebugCenter: ObservableObject {
         return trimmed.isEmpty ? fallback : text
     }
 
-    static func timestamp(_ date: Date) -> String {
+    private static func compactTimestamp(_ date: Date) -> String {
         let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
         return formatter.string(from: date)
+    }
+
+    static func timestamp(_ date: Date) -> String {
+        DebugTimeFormat.timestamp(date)
     }
 
     static func prettyJSON(_ value: CarJSON) -> String {
