@@ -35,7 +35,7 @@ struct CarPill: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 12, weight: .semibold))
+            .font(.car(12, weight: .semibold))
             .foregroundStyle(color ?? p.text2)
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
@@ -134,9 +134,9 @@ struct CarSheetHeader: View {
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 20, weight: .bold)).foregroundStyle(p.text)
+                Text(title).font(.car(20, weight: .bold)).foregroundStyle(p.text)
                 if let subtitle {
-                    Text(subtitle).font(.system(size: 12, weight: .medium)).foregroundStyle(p.text2)
+                    Text(subtitle).font(.car(12, weight: .medium)).foregroundStyle(p.text2)
                 }
             }
             Spacer()
@@ -230,7 +230,7 @@ struct CarToastView: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 13, weight: .semibold))
+            .font(.car(13, weight: .semibold))
             .foregroundStyle(p.text)
             .multilineTextAlignment(.center)
             .padding(.horizontal, 16)
@@ -280,20 +280,20 @@ struct CarReceiptOverlay: View {
                         Image(systemName: receipt.status == .confirmed ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                             .foregroundStyle(statusColor)
                     }
-                    Text(receipt.label).font(.system(size: 15, weight: .semibold)).foregroundStyle(p.text)
+                    Text(receipt.label).font(.car(15, weight: .semibold)).foregroundStyle(p.text)
                     Spacer()
                     Text(receipt.channel == .ble ? "蓝牙" : "云端")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.car(11, weight: .semibold))
                         .foregroundStyle(p.text2)
                         .padding(.horizontal, 8).padding(.vertical, 3)
                         .background(Capsule().fill(p.surface2))
                 }
-                Text(statusText).font(.system(size: 13, weight: .semibold)).foregroundStyle(statusColor)
+                Text(statusText).font(.car(13, weight: .semibold)).foregroundStyle(statusColor)
                 if let detail = receipt.detail, !detail.isEmpty {
-                    Text(detail).font(.system(size: 12)).foregroundStyle(p.text2).lineLimit(3)
+                    Text(detail).font(.car(12)).foregroundStyle(p.text2).lineLimit(3)
                 }
                 if let error = receipt.error, receipt.status != .confirmed, !error.message.isEmpty {
-                    Text(error.message).font(.system(size: 12)).foregroundStyle(p.text2)
+                    Text(error.message).font(.car(12)).foregroundStyle(p.text2)
                 }
                 HStack(spacing: 10) {
                     if receipt.status == .needsReview {

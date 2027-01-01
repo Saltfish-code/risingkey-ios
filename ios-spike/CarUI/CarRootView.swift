@@ -176,7 +176,7 @@ private struct CarTabBar: View {
                 Image(systemName: icon)
                     .font(.system(size: 20, weight: .semibold))
                     .frame(width: 44, height: 26)
-                Text(title).font(.system(size: 11, weight: .semibold))
+                Text(title).font(.car(11, weight: .semibold))
             }
             .foregroundStyle(tab == target ? p.accent : p.dockText)
             .frame(maxWidth: .infinity, minHeight: 48)

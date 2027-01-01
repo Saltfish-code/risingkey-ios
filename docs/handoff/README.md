@@ -19,4 +19,4 @@
 | RK-CAR-003 | [RK-CAR-003-分支编译工作流.md](RK-CAR-003-分支编译工作流.md) | 已处理 | `branch-build.yml` 现对所有 `feat/**` 分支生效，用于离线测试与 macOS 编译检查 |
 | RK-CAR-004 | [RK-CAR-004-车上数据采集与分支协作.md](RK-CAR-004-车上数据采集与分支协作.md) | 生效 | 车上数据采集入口、文本包内容，以及 main / 两条分支的职责与协作规则 |
 | RK-CAR-005 | [RK-CAR-005-无感分支改动记录.md](RK-CAR-005-无感分支改动记录.md) | 生效 | feat/passive-unlock 统一改动记录（每轮追加；含 main 需合入/适配项） |
-| RK-CAR-005 | [RK-CAR-005-前端字体素材与接口配合.md](RK-CAR-005-前端字体素材与接口配合.md) | 生效 | feat/frontend 字体/素材/接口配合事项记录 |
+| RK-CAR-005 | [RK-CAR-005-前端字体素材与接口配合.md](RK-CAR-005-前端字体素材与接口配合.md) | 已完成 | feat/frontend 字体/图片/座舱热区/告警入口已由 main 补齐；仅剩真车/接口依赖项 |

@@ -20,7 +20,7 @@ struct AccountPageView: View {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .center) {
                     Text(account.isLoggedIn ? "我的" : "登录")
-                        .font(.system(size: 23, weight: .heavy))
+                        .font(.car(23, weight: .heavy))
                         .foregroundStyle(p.text)
                     Spacer()
                     Button {
@@ -50,7 +50,7 @@ struct AccountPageView: View {
                 }
 
                 Text("新版车控界面预览 · 仅保存在本机的偏好与演示账号，不替换原 App 正式入口")
-                    .font(.system(size: 11))
+                    .font(.car(11))
                     .foregroundStyle(p.text3)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
@@ -98,9 +98,9 @@ struct AccountPageView: View {
     private var loginForm: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 6) {
-                Text("登录飞凡账号").font(.system(size: 20, weight: .bold)).foregroundStyle(p.text)
+                Text("登录飞凡账号").font(.car(20, weight: .bold)).foregroundStyle(p.text)
                 Text("用短信验证码登录，登录后读取车辆列表、车况与智慧出行场景。")
-                    .font(.system(size: 12, weight: .medium)).foregroundStyle(p.text2)
+                    .font(.car(12, weight: .medium)).foregroundStyle(p.text2)
             }
 
             VStack(spacing: 10) {
@@ -109,7 +109,7 @@ struct AccountPageView: View {
                     TextField("手机号", text: $account.phone)
                         .keyboardType(.phonePad)
                         .textContentType(.telephoneNumber)
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.car(15, weight: .semibold))
                         .foregroundStyle(p.text)
                 }
                 .padding(.horizontal, 12)
@@ -121,13 +121,13 @@ struct AccountPageView: View {
                     TextField("短信验证码", text: $account.code)
                         .keyboardType(.numberPad)
                         .textContentType(.oneTimeCode)
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.car(15, weight: .semibold))
                         .foregroundStyle(p.text)
                     Button {
                         Task { await account.sendCode() }
                     } label: {
                         Text(account.secondsLeft > 0 ? "\(account.secondsLeft) 秒" : (account.codeSent ? "重新获取" : "获取验证码"))
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.car(12, weight: .semibold))
                             .foregroundStyle(account.secondsLeft > 0 ? p.text3 : p.accent)
                             .frame(minWidth: 72, minHeight: 36)
                             .background(Capsule().fill(p.surface2))
@@ -142,10 +142,10 @@ struct AccountPageView: View {
             .carCard(padding: 14, radius: 20)
 
             if let error = account.error {
-                Text(error).font(.system(size: 12, weight: .semibold)).foregroundStyle(p.red)
+                Text(error).font(.car(12, weight: .semibold)).foregroundStyle(p.red)
             }
             if let info = account.info {
-                Text(info).font(.system(size: 12, weight: .semibold)).foregroundStyle(p.mint)
+                Text(info).font(.car(12, weight: .semibold)).foregroundStyle(p.mint)
             }
 
             Button {
@@ -161,7 +161,7 @@ struct AccountPageView: View {
             .disabled(account.busy)
 
             Text(account.demoHint)
-                .font(.system(size: 11, weight: .medium)).foregroundStyle(p.text3)
+                .font(.car(11, weight: .medium)).foregroundStyle(p.text3)
         }
         .carCard(padding: 16, radius: 22)
     }
@@ -172,10 +172,10 @@ struct AccountPageView: View {
         HStack(spacing: 12) {
             AvatarView(preset: account.avatarPreset, photo: account.avatarPhoto, size: 54)
             VStack(alignment: .leading, spacing: 3) {
-                Text(account.profile?.name ?? "R7 车主").font(.system(size: 17, weight: .bold)).foregroundStyle(p.text)
-                Text(account.maskedPhone).font(.system(size: 12, weight: .medium)).foregroundStyle(p.text2)
+                Text(account.profile?.name ?? "R7 车主").font(.car(17, weight: .bold)).foregroundStyle(p.text)
+                Text(account.maskedPhone).font(.car(12, weight: .medium)).foregroundStyle(p.text2)
                 if let device = account.profile?.devices.first(where: { $0.current }) {
-                    Text("\(device.name) · 当前设备").font(.system(size: 11, weight: .medium)).foregroundStyle(p.text3)
+                    Text("\(device.name) · 当前设备").font(.car(11, weight: .medium)).foregroundStyle(p.text3)
                 }
             }
             Spacer()
@@ -183,7 +183,7 @@ struct AccountPageView: View {
                 showAvatarPicker.toggle()
             } label: {
                 Text("更换头像")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.car(12, weight: .semibold))
                     .foregroundStyle(p.accent)
                     .padding(.horizontal, 10)
                     .frame(minHeight: 34)
@@ -196,7 +196,7 @@ struct AccountPageView: View {
 
     private var avatarPicker: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("选择头像").font(.system(size: 13, weight: .bold)).foregroundStyle(p.text)
+            Text("选择头像").font(.car(13, weight: .bold)).foregroundStyle(p.text)
             HStack(spacing: 10) {
                 ForEach(0..<6, id: \.self) { index in
                     Button {
@@ -211,7 +211,7 @@ struct AccountPageView: View {
             PhotosPicker(selection: $photoItem, matching: .images) {
                 HStack(spacing: 6) {
                     Image(systemName: "photo").font(.system(size: 12, weight: .semibold))
-                    Text("上传本地照片").font(.system(size: 12, weight: .semibold))
+                    Text("上传本地照片").font(.car(12, weight: .semibold))
                 }
                 .foregroundStyle(p.text2)
                 .frame(minHeight: 36)
@@ -219,7 +219,7 @@ struct AccountPageView: View {
                 .background(Capsule().fill(p.surface2))
             }
             Text("照片只在本机内存中预览与显示，不上传。")
-                .font(.system(size: 11)).foregroundStyle(p.text3)
+                .font(.car(11)).foregroundStyle(p.text3)
         }
         .carCard(padding: 14, radius: 20)
     }
@@ -232,8 +232,8 @@ struct AccountPageView: View {
                 .frame(width: 46, height: 46)
                 .background(Circle().fill(p.accentSoft))
             VStack(alignment: .leading, spacing: 3) {
-                Text(store.snapshot.vehicle.model ?? "飞凡 R7").font(.system(size: 15, weight: .bold)).foregroundStyle(p.text)
-                Text(vehicleSubtitle).font(.system(size: 12, weight: .medium)).foregroundStyle(p.text2)
+                Text(store.snapshot.vehicle.model ?? "飞凡 R7").font(.car(15, weight: .bold)).foregroundStyle(p.text)
+                Text(vehicleSubtitle).font(.car(12, weight: .medium)).foregroundStyle(p.text2)
             }
             Spacer()
             CarPill(text: store.snapshot.vehicle.online == true ? "在线" : (store.snapshot.vehicle.online == false ? "离线" : "未知"),
@@ -277,9 +277,9 @@ struct AccountPageView: View {
         Button(action: action) {
             HStack(spacing: 10) {
                 Image(systemName: icon).font(.system(size: 14, weight: .semibold)).foregroundStyle(p.text2).frame(width: 24)
-                Text(title).font(.system(size: 14, weight: .semibold)).foregroundStyle(p.text)
+                Text(title).font(.car(14, weight: .semibold)).foregroundStyle(p.text)
                 Spacer()
-                Text(value).font(.system(size: 12, weight: .medium)).foregroundStyle(p.text2).lineLimit(1)
+                Text(value).font(.car(12, weight: .medium)).foregroundStyle(p.text2).lineLimit(1)
                 Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold)).foregroundStyle(p.text3)
             }
             .padding(.horizontal, 12)
@@ -291,7 +291,7 @@ struct AccountPageView: View {
 
     private var appearanceCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("外观").font(.system(size: 13, weight: .bold)).foregroundStyle(p.text)
+            Text("外观").font(.car(13, weight: .bold)).foregroundStyle(p.text)
             HStack(spacing: 8) {
                 ForEach(AppTheme.allCases) { theme in
                     Button {
@@ -300,7 +300,7 @@ struct AccountPageView: View {
                         VStack(spacing: 4) {
                             Image(systemName: theme == .auto ? "circle.lefthalf.filled" : (theme == .light ? "sun.max.fill" : "moon.fill"))
                                 .font(.system(size: 14, weight: .semibold))
-                            Text(theme.label).font(.system(size: 12, weight: .semibold))
+                            Text(theme.label).font(.car(12, weight: .semibold))
                         }
                         .foregroundStyle(appearance.theme == theme ? p.accentInk : p.text2)
                         .frame(maxWidth: .infinity, minHeight: 52)
@@ -311,7 +311,7 @@ struct AccountPageView: View {
                 }
             }
             Text("自动模式 06:00–18:00 使用日间外观，其余时间使用夜间外观。")
-                .font(.system(size: 11)).foregroundStyle(p.text3)
+                .font(.car(11)).foregroundStyle(p.text3)
         }
         .carCard(padding: 14, radius: 22)
     }
@@ -319,13 +319,13 @@ struct AccountPageView: View {
     private var preferenceCard: some View {
         VStack(spacing: 0) {
             Toggle(isOn: $appearance.notificationsEnabled) {
-                Text("状态通知").font(.system(size: 14, weight: .semibold)).foregroundStyle(p.text)
+                Text("状态通知").font(.car(14, weight: .semibold)).foregroundStyle(p.text)
             }
             .tint(p.mint)
             .frame(minHeight: 48)
             Divider().overlay(p.hairline)
             Toggle(isOn: $appearance.hapticsEnabled) {
-                Text("触感反馈").font(.system(size: 14, weight: .semibold)).foregroundStyle(p.text)
+                Text("触感反馈").font(.car(14, weight: .semibold)).foregroundStyle(p.text)
             }
             .tint(p.mint)
             .frame(minHeight: 48)
@@ -335,14 +335,14 @@ struct AccountPageView: View {
 
     private var presetCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("预览预设（仅 Mock 数据）").font(.system(size: 13, weight: .bold)).foregroundStyle(p.text)
+            Text("预览预设（仅 Mock 数据）").font(.car(13, weight: .bold)).foregroundStyle(p.text)
             HStack(spacing: 6) {
                 ForEach(MockPreset.allCases) { preset in
                     Button {
                         Task { await store.applyMockPreset(preset) }
                     } label: {
                         Text(preset.label)
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.car(11, weight: .semibold))
                             .foregroundStyle(p.text2)
                             .frame(maxWidth: .infinity, minHeight: 36)
                             .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(p.surface2))
@@ -359,7 +359,7 @@ struct AccountPageView: View {
             showLogoutConfirm = true
         } label: {
             Text("退出登录")
-                .font(.system(size: 14, weight: .semibold))
+                .font(.car(14, weight: .semibold))
                 .foregroundStyle(p.red)
                 .frame(maxWidth: .infinity, minHeight: 48)
                 .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(p.redSoft))

@@ -45,7 +45,7 @@ struct ProbeSheet: View {
                 candidateCard
                 safetyCard
                 if let message = runner.lastMessage {
-                    Text(message).font(.system(size: 12, weight: .semibold)).foregroundStyle(p.amber)
+                    Text(message).font(.car(12, weight: .semibold)).foregroundStyle(p.amber)
                 }
                 recordsSection
             }
@@ -57,8 +57,8 @@ struct ProbeSheet: View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: icon).font(.system(size: 16, weight: .semibold)).foregroundStyle(p.amber)
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.system(size: 13, weight: .bold)).foregroundStyle(p.text)
-                Text(text).font(.system(size: 11)).foregroundStyle(p.text2).fixedSize(horizontal: false, vertical: true)
+                Text(title).font(.car(13, weight: .bold)).foregroundStyle(p.text)
+                Text(text).font(.car(11)).foregroundStyle(p.text2).fixedSize(horizontal: false, vertical: true)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -67,7 +67,7 @@ struct ProbeSheet: View {
 
     private var planCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("1. 选择要探测的动作").font(.system(size: 13, weight: .bold)).foregroundStyle(p.text)
+            Text("1. 选择要探测的动作").font(.car(13, weight: .bold)).foregroundStyle(p.text)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(ProbeCatalog.plans) { item in
@@ -76,7 +76,7 @@ struct ProbeSheet: View {
                             candidateIndex = 0
                         } label: {
                             Text(item.title)
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(.car(12, weight: .semibold))
                                 .foregroundStyle(planId == item.id ? p.accentInk : p.text2)
                                 .padding(.horizontal, 12)
                                 .frame(minHeight: 34)
@@ -87,12 +87,12 @@ struct ProbeSheet: View {
                 }
             }
             Text("command_type：\(commandType) · 合同类型：\(plan.command.contractType)")
-                .font(.system(size: 11, weight: .medium)).foregroundStyle(p.text3)
+                .font(.car(11, weight: .medium)).foregroundStyle(p.text3)
             if let profile = confirmedProfile {
                 Text("已确认档位：候选 #\(profile.candidateIndex)（\(profile.note)）")
-                    .font(.system(size: 11, weight: .semibold)).foregroundStyle(p.mint)
+                    .font(.car(11, weight: .semibold)).foregroundStyle(p.mint)
             } else {
-                Text("尚未确认档位：正式车控界面不会发送这个动作").font(.system(size: 11, weight: .semibold)).foregroundStyle(p.amber)
+                Text("尚未确认档位：正式车控界面不会发送这个动作").font(.car(11, weight: .semibold)).foregroundStyle(p.amber)
             }
         }
         .carCard(padding: 14, radius: 20)
@@ -100,9 +100,9 @@ struct ProbeSheet: View {
 
     private var candidateCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("2. 选择候选 application 字段").font(.system(size: 13, weight: .bold)).foregroundStyle(p.text)
+            Text("2. 选择候选 application 字段").font(.car(13, weight: .bold)).foregroundStyle(p.text)
             if candidates.isEmpty {
-                Text("这个动作还没有候选字段。").font(.system(size: 12)).foregroundStyle(p.text3)
+                Text("这个动作还没有候选字段。").font(.car(12)).foregroundStyle(p.text3)
             }
             ForEach(Array(candidates.enumerated()), id: \.offset) { index, candidate in
                 Button {
@@ -118,7 +118,7 @@ struct ProbeSheet: View {
                                 .foregroundStyle(p.text)
                                 .fixedSize(horizontal: false, vertical: true)
                             Text("\(candidate.note) · \(candidate.evidence)")
-                                .font(.system(size: 11, weight: .medium)).foregroundStyle(p.text2)
+                                .font(.car(11, weight: .medium)).foregroundStyle(p.text2)
                         }
                         Spacer()
                     }
@@ -135,11 +135,11 @@ struct ProbeSheet: View {
 
     private var safetyCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("3. 安全确认并发送").font(.system(size: 13, weight: .bold)).foregroundStyle(p.text)
-            Text(plan.safetyNote).font(.system(size: 12, weight: .medium)).foregroundStyle(p.amber)
+            Text("3. 安全确认并发送").font(.car(13, weight: .bold)).foregroundStyle(p.text)
+            Text(plan.safetyNote).font(.car(12, weight: .medium)).foregroundStyle(p.amber)
             Toggle(isOn: $safetyConfirmed) {
                 Text("车辆已停稳，周围安全，实体钥匙在手；我确认只发送这一条。")
-                    .font(.system(size: 12, weight: .medium)).foregroundStyle(p.text)
+                    .font(.car(12, weight: .medium)).foregroundStyle(p.text)
             }
             .tint(p.mint)
 
@@ -162,7 +162,7 @@ struct ProbeSheet: View {
             .disabled(!safetyConfirmed || sending || runner.running || candidates.isEmpty)
 
             Text("判定标准：受理成功（eventId）只代表已提交；以 vcResult 的 controlResult 与车况/实物变化一致才算确认有效。")
-                .font(.system(size: 11)).foregroundStyle(p.text3).fixedSize(horizontal: false, vertical: true)
+                .font(.car(11)).foregroundStyle(p.text3).fixedSize(horizontal: false, vertical: true)
         }
         .carCard(padding: 14, radius: 20)
     }
@@ -170,16 +170,16 @@ struct ProbeSheet: View {
     private var recordsSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("探测记录（\(runner.records.count)）").font(.system(size: 13, weight: .bold)).foregroundStyle(p.text)
+                Text("探测记录（\(runner.records.count)）").font(.car(13, weight: .bold)).foregroundStyle(p.text)
                 Spacer()
                 if !runner.records.isEmpty {
                     Button("清空") { runner.clearRecords() }
-                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(p.red)
+                        .font(.car(12, weight: .semibold)).foregroundStyle(p.red)
                 }
             }
             if runner.records.isEmpty {
                 Text("还没有探测记录。每条记录只保存 command_type、application 字段和脱敏回执摘要。")
-                    .font(.system(size: 12)).foregroundStyle(p.text3)
+                    .font(.car(12)).foregroundStyle(p.text3)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .carCard(padding: 14, radius: 18)
             }
@@ -192,10 +192,10 @@ struct ProbeSheet: View {
     private func recordCard(_ record: ProbeRecord) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(record.title).font(.system(size: 13, weight: .bold)).foregroundStyle(p.text)
+                Text(record.title).font(.car(13, weight: .bold)).foregroundStyle(p.text)
                 Spacer()
                 Text(record.verdict.label)
-                    .font(.system(size: 11, weight: .bold))
+                    .font(.car(11, weight: .bold))
                     .foregroundStyle(record.verdict == .confirmed ? p.mint : (record.verdict == .pending ? p.amber : p.text2))
             }
             Text("\(record.commandType) · \(record.applicationText)")
@@ -203,19 +203,19 @@ struct ProbeSheet: View {
                 .foregroundStyle(p.text2)
                 .fixedSize(horizontal: false, vertical: true)
             Text(ProbeEvaluation.summaryLine(record))
-                .font(.system(size: 11, weight: .medium)).foregroundStyle(p.text2)
+                .font(.car(11, weight: .medium)).foregroundStyle(p.text2)
                 .fixedSize(horizontal: false, vertical: true)
             if let business = record.businessMessage, !business.isEmpty {
-                Text("服务消息：\(business)").font(.system(size: 11)).foregroundStyle(p.amber)
+                Text("服务消息：\(business)").font(.car(11)).foregroundStyle(p.amber)
             }
             if !record.note.isEmpty {
-                Text("备注：\(record.note)").font(.system(size: 11)).foregroundStyle(p.text3)
+                Text("备注：\(record.note)").font(.car(11)).foregroundStyle(p.text3)
             }
             if let before = record.stateBefore {
-                Text("发送前：\(before)").font(.system(size: 11)).foregroundStyle(p.text3)
+                Text("发送前：\(before)").font(.car(11)).foregroundStyle(p.text3)
             }
             if let after = record.stateAfter {
-                Text("发送后：\(after)").font(.system(size: 11)).foregroundStyle(p.text3)
+                Text("发送后：\(after)").font(.car(11)).foregroundStyle(p.text3)
             }
             HStack(spacing: 6) {
                 verdictButton("确认有效", .confirmed, record, tint: p.mint)
@@ -225,7 +225,7 @@ struct ProbeSheet: View {
             }
             if record.verdict == .confirmed {
                 Text("已写入「\(record.contractType)」的已确认档位（候选 #\(record.candidateIndex)）。")
-                    .font(.system(size: 11, weight: .semibold)).foregroundStyle(p.mint)
+                    .font(.car(11, weight: .semibold)).foregroundStyle(p.mint)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -238,7 +238,7 @@ struct ProbeSheet: View {
             runner.setVerdict(verdict, for: record.id, stateAfter: verdict == .confirmed ? snapshotSummary() : nil)
         } label: {
             Text(title)
-                .font(.system(size: 11, weight: .semibold))
+                .font(.car(11, weight: .semibold))
                 .foregroundStyle(selected ? p.accentInk : tint)
                 .frame(maxWidth: .infinity, minHeight: 34)
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous)

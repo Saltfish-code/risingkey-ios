@@ -39,7 +39,7 @@ struct VehiclePageView: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            Text("车辆").font(.system(size: 23, weight: .heavy)).foregroundStyle(p.text)
+            Text("车辆").font(.car(23, weight: .heavy)).foregroundStyle(p.text)
             CarOnlineDot(online: snapshot.vehicle.online)
             Button {
                 guard !syncing else { return }
@@ -72,7 +72,7 @@ struct VehiclePageView: View {
                     .foregroundStyle(p.text2)
                 Spacer()
                 Text("上次更新 " + syncTimeText)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.car(12, weight: .medium))
                     .foregroundStyle(p.text3)
             }
 
@@ -146,15 +146,15 @@ struct VehiclePageView: View {
         let pressure = reading?.bar
         let abnormal = pressure.map { $0 < 2.0 || $0 > 2.9 } ?? false
         return VStack(alignment: .leading, spacing: 2) {
-            Text(corner.label).font(.system(size: 10, weight: .semibold)).foregroundStyle(p.text3)
+            Text(corner.label).font(.car(10, weight: .semibold)).foregroundStyle(p.text3)
             HStack(spacing: 2) {
                 Text(pressure.map { String(format: "%.1f", $0) } ?? "--")
-                    .font(.system(size: 16, weight: .bold, design: .rounded))
+                    .font(.carNumber(16, weight: .bold))
                     .foregroundStyle(abnormal ? p.amber : p.text)
-                Text("bar").font(.system(size: 10, weight: .medium)).foregroundStyle(p.text3)
+                Text("bar").font(.car(10, weight: .medium)).foregroundStyle(p.text3)
             }
             if let temp = reading?.tempC {
-                Text(String(format: "%.0f°C", temp)).font(.system(size: 10, weight: .medium)).foregroundStyle(p.text3)
+                Text(String(format: "%.0f°C", temp)).font(.car(10, weight: .medium)).foregroundStyle(p.text3)
             }
         }
         .frame(width: 64, alignment: .leading)
@@ -164,17 +164,17 @@ struct VehiclePageView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
                 Text(batteryStatusText)
-                    .font(.system(size: 14, weight: .bold))
+                    .font(.car(14, weight: .bold))
                     .foregroundStyle(batteryStatusColor)
                 Spacer()
-                Text(rangeText).font(.system(size: 14, weight: .bold)).foregroundStyle(p.text)
+                Text(rangeText).font(.car(14, weight: .bold)).foregroundStyle(p.text)
             }
             CarBatteryBar(soc: snapshot.battery?.soc, charging: snapshot.charging, height: 9)
             HStack {
-                Text(socLineText).font(.system(size: 12, weight: .medium)).foregroundStyle(p.text2)
+                Text(socLineText).font(.car(12, weight: .medium)).foregroundStyle(p.text2)
                 Spacer()
                 if let limit = snapshot.battery?.chargeLimitPct, snapshot.charging {
-                    Text(String(format: "上限 %.0f%%", limit)).font(.system(size: 12, weight: .medium)).foregroundStyle(p.text2)
+                    Text(String(format: "上限 %.0f%%", limit)).font(.car(12, weight: .medium)).foregroundStyle(p.text2)
                 }
             }
         }
@@ -271,10 +271,10 @@ struct VehiclePageView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Image(systemName: icon).font(.system(size: 12, weight: .semibold)).foregroundStyle(warn ? p.amber : p.text3)
-                Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(p.text2)
+                Text(title).font(.car(11, weight: .semibold)).foregroundStyle(p.text2)
             }
-            Text(value).font(.system(size: 17, weight: .bold)).foregroundStyle(warn ? p.amber : p.text).lineLimit(1).minimumScaleFactor(0.75)
-            Text(detail).font(.system(size: 11, weight: .medium)).foregroundStyle(p.text3)
+            Text(value).font(.car(17, weight: .bold)).foregroundStyle(warn ? p.amber : p.text).lineLimit(1).minimumScaleFactor(0.75)
+            Text(detail).font(.car(11, weight: .medium)).foregroundStyle(p.text3)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .carCard(padding: 12, radius: 18)
@@ -310,9 +310,9 @@ struct VehiclePageView: View {
         Button(action: action) {
             HStack(spacing: 10) {
                 Image(systemName: icon).font(.system(size: 15, weight: .semibold)).foregroundStyle(p.text2).frame(width: 24)
-                Text(title).font(.system(size: 14, weight: .semibold)).foregroundStyle(p.text)
+                Text(title).font(.car(14, weight: .semibold)).foregroundStyle(p.text)
                 Spacer()
-                Text(value).font(.system(size: 12, weight: .medium)).foregroundStyle(p.text2).lineLimit(1)
+                Text(value).font(.car(12, weight: .medium)).foregroundStyle(p.text2).lineLimit(1)
                 Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold)).foregroundStyle(p.text3)
             }
             .padding(.horizontal, 12)
@@ -331,7 +331,7 @@ struct VehiclePageView: View {
                 periodChip(.week)
                 Spacer()
                 Text(store.snapshot.vehicle.online == false ? "车辆离线，显示缓存" : "本地统计")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.car(11, weight: .medium))
                     .foregroundStyle(p.text3)
             }
 
@@ -347,7 +347,7 @@ struct VehiclePageView: View {
             Task { await store.selectTripPeriod(period) }
         } label: {
             Text(period.label)
-                .font(.system(size: 13, weight: .semibold))
+                .font(.car(13, weight: .semibold))
                 .foregroundStyle(store.tripPeriod == period ? p.accentInk : p.text2)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 7)
@@ -369,9 +369,9 @@ struct VehiclePageView: View {
 
     private func summaryCell(title: String, value: String, unit: String) -> some View {
         VStack(spacing: 4) {
-            Text(value).font(.system(size: 19, weight: .bold, design: .rounded)).foregroundStyle(p.text).lineLimit(1).minimumScaleFactor(0.7)
-            Text(unit).font(.system(size: 10, weight: .medium)).foregroundStyle(p.text3)
-            Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(p.text2)
+            Text(value).font(.carNumber(19, weight: .bold)).foregroundStyle(p.text).lineLimit(1).minimumScaleFactor(0.7)
+            Text(unit).font(.car(10, weight: .medium)).foregroundStyle(p.text3)
+            Text(title).font(.car(11, weight: .semibold)).foregroundStyle(p.text2)
         }
         .frame(maxWidth: .infinity)
     }
@@ -380,20 +380,20 @@ struct VehiclePageView: View {
         let buckets = store.trips.weekBuckets
         let maxValue = max(buckets.map { $0.distanceKm }.max() ?? 1, 1)
         return VStack(alignment: .leading, spacing: 12) {
-            Text("近 7 天").font(.system(size: 14, weight: .bold)).foregroundStyle(p.text)
+            Text("近 7 天").font(.car(14, weight: .bold)).foregroundStyle(p.text)
             if buckets.isEmpty {
-                Text("暂无行程数据").font(.system(size: 13)).foregroundStyle(p.text3).frame(maxWidth: .infinity, minHeight: 90)
+                Text("暂无行程数据").font(.car(13)).foregroundStyle(p.text3).frame(maxWidth: .infinity, minHeight: 90)
             } else {
                 HStack(alignment: .bottom, spacing: 10) {
                     ForEach(buckets) { bucket in
                         VStack(spacing: 6) {
                             Text(bucket.distanceKm > 0 ? String(format: "%.0f", bucket.distanceKm) : "")
-                                .font(.system(size: 9, weight: .semibold))
+                                .font(.car(9, weight: .semibold))
                                 .foregroundStyle(p.text3)
                             RoundedRectangle(cornerRadius: 5, style: .continuous)
                                 .fill(bucket.distanceKm > 0 ? p.accent.opacity(bucket.label == "今" ? 1 : 0.55) : p.surface2)
                                 .frame(height: max(6, 82 * CGFloat(bucket.distanceKm / maxValue)))
-                            Text(bucket.label).font(.system(size: 11, weight: .semibold)).foregroundStyle(bucket.label == "今" ? p.accent : p.text2)
+                            Text(bucket.label).font(.car(11, weight: .semibold)).foregroundStyle(bucket.label == "今" ? p.accent : p.text2)
                         }
                         .frame(maxWidth: .infinity)
                     }
@@ -405,13 +405,13 @@ struct VehiclePageView: View {
 
     private var recentTripsCard: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("最近行程").font(.system(size: 14, weight: .bold)).foregroundStyle(p.text).padding(.bottom, 4)
+            Text("最近行程").font(.car(14, weight: .bold)).foregroundStyle(p.text).padding(.bottom, 4)
             if store.trips.trips.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "car").font(.system(size: 24)).foregroundStyle(p.text3)
-                    Text("暂无行程记录").font(.system(size: 13, weight: .semibold)).foregroundStyle(p.text2)
+                    Text("暂无行程记录").font(.car(13, weight: .semibold)).foregroundStyle(p.text2)
                     Text("行程数据需要本地采样或后续接入官方行程接口。")
-                        .font(.system(size: 11)).foregroundStyle(p.text3).multilineTextAlignment(.center)
+                        .font(.car(11)).foregroundStyle(p.text3).multilineTextAlignment(.center)
                 }
                 .frame(maxWidth: .infinity, minHeight: 100)
             } else {
@@ -422,16 +422,16 @@ struct VehiclePageView: View {
                         HStack(spacing: 10) {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text("\(trip.dateLabel) · \(trip.timeRangeText)")
-                                    .font(.system(size: 11, weight: .medium)).foregroundStyle(p.text3)
+                                    .font(.car(11, weight: .medium)).foregroundStyle(p.text3)
                                 Text("\(trip.fromLabel) → \(trip.toLabel)")
-                                    .font(.system(size: 14, weight: .semibold)).foregroundStyle(p.text)
+                                    .font(.car(14, weight: .semibold)).foregroundStyle(p.text)
                             }
                             Spacer()
                             VStack(alignment: .trailing, spacing: 3) {
                                 Text(String(format: "%.1f km", trip.distanceKm))
-                                    .font(.system(size: 15, weight: .bold, design: .rounded)).foregroundStyle(p.text)
+                                    .font(.carNumber(15, weight: .bold)).foregroundStyle(p.text)
                                 Text("\(trip.durationMin) 分钟" + (trip.consumptionKwhPer100Km.map { String(format: " · %.1f kWh/100km", $0) } ?? ""))
-                                    .font(.system(size: 10, weight: .medium)).foregroundStyle(p.text3)
+                                    .font(.car(10, weight: .medium)).foregroundStyle(p.text3)
                             }
                         }
                         .padding(.vertical, 8)
@@ -462,7 +462,7 @@ struct CarSegmented<Value: Hashable>: View {
                     selection = item.1
                 } label: {
                     Text(item.0)
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.car(12, weight: .semibold))
                         .foregroundStyle(selection == item.1 ? p.text : p.text2)
                         .frame(maxWidth: .infinity, minHeight: 30)
                         .background(
@@ -492,7 +492,7 @@ struct TripDetailSheet: View {
 
                 HStack(spacing: 8) {
                     Image(systemName: "mappin.circle.fill").foregroundStyle(p.accent)
-                    Text("\(trip.fromLabel) → \(trip.toLabel)").font(.system(size: 16, weight: .bold)).foregroundStyle(p.text)
+                    Text("\(trip.fromLabel) → \(trip.toLabel)").font(.car(16, weight: .bold)).foregroundStyle(p.text)
                 }
 
                 HStack(spacing: 10) {
@@ -516,7 +516,7 @@ struct TripDetailSheet: View {
 
                 if let samples = trip.speedSamplesKmh, !samples.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("车速采样").font(.system(size: 13, weight: .bold)).foregroundStyle(p.text)
+                        Text("车速采样").font(.car(13, weight: .bold)).foregroundStyle(p.text)
                         speedChart(samples)
                     }
                     .carCard(padding: 14, radius: 18)
@@ -528,8 +528,8 @@ struct TripDetailSheet: View {
 
     private func metric(_ title: String, _ value: String) -> some View {
         VStack(spacing: 4) {
-            Text(value).font(.system(size: 15, weight: .bold, design: .rounded)).foregroundStyle(p.text).lineLimit(1).minimumScaleFactor(0.7)
-            Text(title).font(.system(size: 11, weight: .medium)).foregroundStyle(p.text3)
+            Text(value).font(.carNumber(15, weight: .bold)).foregroundStyle(p.text).lineLimit(1).minimumScaleFactor(0.7)
+            Text(title).font(.car(11, weight: .medium)).foregroundStyle(p.text3)
         }
         .frame(maxWidth: .infinity)
         .carCard(padding: 10, radius: 16)
@@ -537,9 +537,9 @@ struct TripDetailSheet: View {
 
     private func row(_ title: String, _ value: String) -> some View {
         HStack {
-            Text(title).font(.system(size: 13, weight: .medium)).foregroundStyle(p.text2)
+            Text(title).font(.car(13, weight: .medium)).foregroundStyle(p.text2)
             Spacer()
-            Text(value).font(.system(size: 13, weight: .semibold)).foregroundStyle(p.text)
+            Text(value).font(.car(13, weight: .semibold)).foregroundStyle(p.text)
         }
         .padding(.horizontal, 12)
         .frame(minHeight: 42)

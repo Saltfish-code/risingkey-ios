@@ -35,7 +35,7 @@ struct DebugDataView: View {
                 actionCard
                 if let notice = center.notice {
                     Text(notice)
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.car(12, weight: .semibold))
                         .foregroundStyle(p.mint)
                 }
                 exportBar
@@ -60,10 +60,10 @@ struct DebugDataView: View {
         HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("车上调试 · 数据采集")
-                    .font(.system(size: 22, weight: .heavy))
+                    .font(.car(22, weight: .heavy))
                     .foregroundStyle(p.text)
                 Text("只读采集无感日志 + 云端车况/场景 + 探测记录，生成的文本只在本机")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.car(12, weight: .medium))
                     .foregroundStyle(p.text2)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -82,7 +82,7 @@ struct DebugDataView: View {
 
     private var statusCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("当前状态").font(.system(size: 14, weight: .bold)).foregroundStyle(p.text)
+            Text("当前状态").font(.car(14, weight: .bold)).foregroundStyle(p.text)
             statusRow(icon: "person.crop.circle", text: center.sessionLine, tint: p.text2)
             statusRow(icon: "cloud", text: center.cloudLine, tint: p.text2)
             statusRow(icon: "car", text: center.snapshotLine, tint: p.text2)
@@ -94,7 +94,7 @@ struct DebugDataView: View {
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "arrow.clockwise").font(.system(size: 11, weight: .bold))
-                    Text("重新读取登录会话").font(.system(size: 12, weight: .semibold))
+                    Text("重新读取登录会话").font(.car(12, weight: .semibold))
                 }
                 .foregroundStyle(p.accent)
                 .frame(minHeight: 34)
@@ -114,7 +114,7 @@ struct DebugDataView: View {
                 .foregroundStyle(p.text3)
                 .frame(width: 18)
             Text(text)
-                .font(.system(size: 12, weight: .medium))
+                .font(.car(12, weight: .medium))
                 .foregroundStyle(tint)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
@@ -123,7 +123,7 @@ struct DebugDataView: View {
 
     private var actionCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("采集").font(.system(size: 14, weight: .bold)).foregroundStyle(p.text)
+            Text("采集").font(.car(14, weight: .bold)).foregroundStyle(p.text)
 
             Button {
                 Task { await center.collectAll() }
@@ -135,7 +135,7 @@ struct DebugDataView: View {
                         Image(systemName: "tray.and.arrow.down.fill").font(.system(size: 14, weight: .bold))
                     }
                     Text(center.isCollecting ? "正在采集…" : "一键采集（无感 + 云端只读）")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.car(15, weight: .semibold))
                 }
                 .frame(maxWidth: .infinity, minHeight: 48)
             }
@@ -165,7 +165,7 @@ struct DebugDataView: View {
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "wrench.and.screwdriver").font(.system(size: 13, weight: .semibold))
-                    Text("车控联调（真机字段探测）").font(.system(size: 14, weight: .semibold))
+                    Text("车控联调（真机字段探测）").font(.car(14, weight: .semibold))
                     Spacer()
                     Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold))
                 }
@@ -188,7 +188,7 @@ struct DebugDataView: View {
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "doc.on.doc").font(.system(size: 12, weight: .semibold))
-                        Text("复制全部").font(.system(size: 13, weight: .semibold))
+                        Text("复制全部").font(.car(13, weight: .semibold))
                     }
                     .frame(maxWidth: .infinity, minHeight: 44)
                 }
@@ -197,7 +197,7 @@ struct DebugDataView: View {
                 ShareLink(item: center.bundleText()) {
                     HStack(spacing: 6) {
                         Image(systemName: "square.and.arrow.up").font(.system(size: 12, weight: .semibold))
-                        Text("分享全部").font(.system(size: 13, weight: .semibold))
+                        Text("分享全部").font(.car(13, weight: .semibold))
                     }
                     .frame(maxWidth: .infinity, minHeight: 44)
                 }
@@ -205,11 +205,11 @@ struct DebugDataView: View {
             }
             if let copiedLabel {
                 Text("已复制：\(copiedLabel)")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.car(12, weight: .semibold))
                     .foregroundStyle(p.mint)
             }
             Text("先点「一键采集」，再点「复制全部」或「分享全部」；分享对象选自己的文件传输助手 / 备忘录即可。")
-                .font(.system(size: 11))
+                .font(.car(11))
                 .foregroundStyle(p.text3)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -218,15 +218,15 @@ struct DebugDataView: View {
     private var sectionsList: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("数据段（\(center.sections.count)）").font(.system(size: 14, weight: .bold)).foregroundStyle(p.text)
+                Text("数据段（\(center.sections.count)）").font(.car(14, weight: .bold)).foregroundStyle(p.text)
                 Spacer()
             }
             if center.sections.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "tray").font(.system(size: 24)).foregroundStyle(p.text3)
-                    Text("还没有采集").font(.system(size: 14, weight: .semibold)).foregroundStyle(p.text)
+                    Text("还没有采集").font(.car(14, weight: .semibold)).foregroundStyle(p.text)
                     Text("点上方「一键采集」。无感日志来自现有无感引擎；云端只读需要已登录并选择车辆。")
-                        .font(.system(size: 12))
+                        .font(.car(12))
                         .foregroundStyle(p.text2)
                         .multilineTextAlignment(.center)
                 }
@@ -254,11 +254,11 @@ struct DebugDataView: View {
                             .frame(width: 14)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(section.title)
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(.car(13, weight: .semibold))
                                 .foregroundStyle(p.text)
                                 .multilineTextAlignment(.leading)
                             Text("\(section.charCount) 字")
-                                .font(.system(size: 11, weight: .medium))
+                                .font(.car(11, weight: .medium))
                                 .foregroundStyle(p.text3)
                         }
                         Spacer(minLength: 0)
@@ -308,7 +308,7 @@ struct DebugDataView: View {
 
     private var privacyNote: some View {
         Text("隐私提醒：采集包只在本机生成，不上传。里面可能包含车辆位置坐标、场景配置、蓝牙原始诊断与车架号尾号；只保存给自己或发给可信的人，不要贴到公开仓库、公开群聊或 Issue。")
-            .font(.system(size: 11))
+            .font(.car(11))
             .foregroundStyle(p.text3)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.top, 4)
