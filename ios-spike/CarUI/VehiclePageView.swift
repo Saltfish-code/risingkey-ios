@@ -161,24 +161,34 @@ struct VehiclePageView: View {
     }
 
     private var batteryCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(batteryStatusText)
-                    .font(.car(14, weight: .bold))
-                    .foregroundStyle(batteryStatusColor)
-                Spacer()
-                Text(rangeText).font(.car(14, weight: .bold)).foregroundStyle(p.text)
-            }
-            CarBatteryBar(soc: snapshot.battery?.soc, charging: snapshot.charging, height: 9)
-            HStack {
-                Text(socLineText).font(.car(12, weight: .medium)).foregroundStyle(p.text2)
-                Spacer()
-                if let limit = snapshot.battery?.chargeLimitPct, snapshot.charging {
-                    Text(String(format: "上限 %.0f%%", limit)).font(.car(12, weight: .medium)).foregroundStyle(p.text2)
+        Button {
+            openSheet(.charging)
+        } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(batteryStatusText)
+                        .font(.car(14, weight: .bold))
+                        .foregroundStyle(batteryStatusColor)
+                    Spacer()
+                    Text(rangeText).font(.car(14, weight: .bold)).foregroundStyle(p.text)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(p.text3)
+                }
+                CarBatteryBar(soc: snapshot.battery?.soc, charging: snapshot.charging, height: 9)
+                HStack {
+                    Text(socLineText).font(.car(12, weight: .medium)).foregroundStyle(p.text2)
+                    Spacer()
+                    Text(snapshot.charging ? "充电详情" : "预约充电 · 充电控制")
+                        .font(.car(11, weight: .semibold))
+                        .foregroundStyle(p.accent)
                 }
             }
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         .carCard(padding: 14, radius: 20)
+        .accessibilityLabel("充电状态、预约充电与充电控制")
     }
 
     private var batteryStatusText: String {

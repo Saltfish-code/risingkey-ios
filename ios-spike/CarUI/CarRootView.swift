@@ -24,6 +24,7 @@ enum CarSheet: String, Identifiable, Hashable {
     case execLog
     case probe
     case account
+    case charging
 
     var id: String { rawValue }
 }
@@ -123,6 +124,9 @@ struct CarRootView: View {
         .task {
             await store.refreshAll()
         }
+        .onAppear {
+            appearance.refreshSystemScheme()
+        }
     }
 
 }
@@ -150,6 +154,8 @@ struct CarSheetContent: View {
             ProbeSheet(snapshotProvider: { CarSnapshotMapper.summaryLine(store.snapshot) })
         case .account:
             AccountPageView()
+        case .charging:
+            ChargingSheet()
         }
     }
 }

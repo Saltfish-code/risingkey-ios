@@ -1,0 +1,160 @@
+import SwiftUI
+
+/// 充电模块：展示现有快照里的充电状态；预约充电与充电控制暂为本地界面演示。
+/// 接口层目前没有充电启停、限值与预约充电指令，按钮不会向车辆下发任何请求。
+struct ChargingSheet: View {
+    @EnvironmentObject private var store: CarStore
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.carPalette) private var p
+
+    @State private var scheduleEnabled = false
+    @State private var scheduleTime: Date = Calendar.current.date(bySettingHour: 23, minute: 0, second: 0, of: Date()) ?? Date()
+    @State private var chargeLimit: Double = 90
+    @State private var didLoadLimit = false
+
+    private var snapshot: CarSnapshot { store.snapshot }
+    private var charging: Bool { snapshot.charging }
+
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 14) {
+                CarSheetHeader(title: "充电", subtitle: statusSubtitle) { dismiss() }
+                statusCard
+                scheduleCard
+                controlCard
+                Text("预约充电与充电控制目前是界面演示：接口层尚未提供充电启停、充电限值与预约充电指令，这里的操作不会下发到车辆。")
+                    .font(.car(11))
+                    .foregroundStyle(p.text3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(18)
+        }
+        .onAppear {
+            guard !didLoadLimit else { return }
+            didLoadLimit = true
+            if let limit = snapshot.battery?.chargeLimitPct { chargeLimit = min(100, max(50, limit)) }
+        }
+        .onChange(of: snapshot.battery?.chargeLimitPct) { _, limit in
+            if let limit { chargeLimit = min(100, max(50, limit)) }
+        }
+    }
+
+    private var statusSubtitle: String {
+        if charging {
+            if let remain = snapshot.battery?.remainMin, remain > 0 { return "充电中 · 约 \(remain) 分钟" }
+            return "充电中"
+        }
+        return "当前未在充电"
+    }
+
+    private var statusTitle: String {
+        if charging { return "充电中" }
+        if snapshot.lowBattery { return "电量偏低" }
+        return "未在充电"
+    }
+
+    private var statusColor: Color {
+        if charging { return p.mint }
+        if snapshot.lowBattery { return p.red }
+        return p.text
+    }
+
+    private var socText: String {
+        guard let soc = snapshot.battery?.soc else { return "--%" }
+        return String(format: "%.0f%%", soc)
+    }
+
+    private var rangeText: String {
+        guard let range = snapshot.battery?.rangeKm else { return "-- km" }
+        return String(format: "%.0f km", range)
+    }
+
+    private var sohText: String {
+        guard let soh = snapshot.battery?.sohPct else { return "电池健康 --" }
+        return String(format: "电池健康 %.0f%%", soh)
+    }
+
+    private var limitText: String {
+        if let limit = snapshot.battery?.chargeLimitPct { return String(format: "%.0f%%", limit) }
+        return String(format: "%.0f%%", chargeLimit)
+    }
+
+    private var chargingLine: String {
+        if let remain = snapshot.battery?.remainMin, remain > 0 { return "充电中 · 约 \(remain) 分钟" }
+        return "充电中"
+    }
+
+    private var statusCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(statusTitle).font(.car(16, weight: .bold)).foregroundStyle(statusColor)
+                Spacer()
+                Text(sohText).font(.car(12, weight: .medium)).foregroundStyle(p.text2)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(socText).font(.carNumber(40, weight: .heavy)).foregroundStyle(charging ? p.mint : p.text)
+                Text("电量").font(.car(12, weight: .medium)).foregroundStyle(p.text3)
+                Spacer()
+                Text(rangeText).font(.carNumber(20, weight: .bold)).foregroundStyle(p.text)
+            }
+            CarBatteryBar(soc: snapshot.battery?.soc, charging: charging, height: 10)
+            HStack(spacing: 6) {
+                Image(systemName: charging ? "bolt.fill" : "bolt.slash")
+                    .font(.system(size: 12, weight: .bold))
+                Text(charging ? chargingLine : "未在充电")
+                    .font(.car(13, weight: .semibold))
+                Spacer()
+                Text("上限 \(limitText)").font(.car(12, weight: .medium)).foregroundStyle(p.text2)
+            }
+            .foregroundStyle(charging ? p.mint : p.text2)
+        }
+        .carCard(padding: 14, radius: 22)
+    }
+
+    private var scheduleCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("预约充电").font(.car(14, weight: .bold)).foregroundStyle(p.text)
+                    Text("到设定时间后自动开始充电").font(.car(11)).foregroundStyle(p.text3)
+                }
+                Spacer()
+                Toggle("", isOn: $scheduleEnabled).labelsHidden().tint(p.mint)
+            }
+            if scheduleEnabled {
+                DatePicker("开始时间", selection: $scheduleTime, displayedComponents: .hourAndMinute)
+                    .font(.car(13, weight: .semibold))
+                    .foregroundStyle(p.text)
+                    .environment(\.locale, Locale(identifier: "zh_CN"))
+            }
+        }
+        .carCard(padding: 14, radius: 22)
+    }
+
+    private var controlCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("充电控制").font(.car(14, weight: .bold)).foregroundStyle(p.text)
+            HStack {
+                Text("充电上限").font(.car(13, weight: .medium)).foregroundStyle(p.text2)
+                Spacer()
+                Text(String(format: "%.0f%%", chargeLimit))
+                    .font(.carNumber(15, weight: .bold))
+                    .foregroundStyle(p.text)
+            }
+            Slider(value: $chargeLimit, in: 50...100, step: 5)
+                .tint(p.accent)
+                .accessibilityLabel("充电上限")
+            Button {
+                store.showToast(charging ? "停止充电接口待接入，当前仅展示" : "开始充电接口待接入，当前仅展示")
+            } label: {
+                Label(charging ? "停止充电" : "开始充电", systemImage: charging ? "stop.fill" : "bolt.fill")
+                    .frame(maxWidth: .infinity, minHeight: 48)
+            }
+            .buttonStyle(CarPrimaryButtonStyle())
+            Text("当前车辆状态：\(charging ? "充电中" : "未在充电")")
+                .font(.car(11))
+                .foregroundStyle(p.text3)
+        }
+        .carCard(padding: 14, radius: 22)
+    }
+}

@@ -39,7 +39,6 @@ struct AccountPageView: View {
                 if account.isLoggedIn {
                     profileCard
                     if showAvatarPicker { avatarPicker }
-                    vehicleCard
                     menuCard
                     appearanceCard
                     preferenceCard
@@ -177,9 +176,6 @@ struct AccountPageView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(account.profile?.name ?? "R7 车主").font(.car(17, weight: .bold)).foregroundStyle(p.text)
                 Text(account.maskedPhone).font(.car(12, weight: .medium)).foregroundStyle(p.text2)
-                if let device = account.profile?.devices.first(where: { $0.current }) {
-                    Text("\(device.name) · 当前设备").font(.car(11, weight: .medium)).foregroundStyle(p.text3)
-                }
             }
             Spacer()
             Button {
@@ -225,32 +221,6 @@ struct AccountPageView: View {
                 .font(.car(11)).foregroundStyle(p.text3)
         }
         .carCard(padding: 14, radius: 20)
-    }
-
-    private var vehicleCard: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "car.side.fill")
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(p.accent)
-                .frame(width: 46, height: 46)
-                .background(Circle().fill(p.accentSoft))
-            VStack(alignment: .leading, spacing: 3) {
-                Text(store.snapshot.vehicle.model ?? "飞凡 R7").font(.car(15, weight: .bold)).foregroundStyle(p.text)
-                Text(vehicleSubtitle).font(.car(12, weight: .medium)).foregroundStyle(p.text2)
-            }
-            Spacer()
-            CarPill(text: store.snapshot.vehicle.online == true ? "在线" : (store.snapshot.vehicle.online == false ? "离线" : "未知"),
-                    color: store.snapshot.vehicle.online == true ? p.mint : p.text2,
-                    background: store.snapshot.vehicle.online == true ? p.mintSoft : p.surface2)
-        }
-        .carCard(padding: 14, radius: 22)
-    }
-
-    private var vehicleSubtitle: String {
-        var parts: [String] = []
-        if let tail = store.snapshot.vehicle.vinTail, !tail.isEmpty { parts.append("VIN 尾号 \(tail)") }
-        parts.append(store.snapshot.key?.status == .active ? "数字钥匙有效" : "数字钥匙状态未知")
-        return parts.joined(separator: " · ")
     }
 
     // MARK: - 功能入口
@@ -313,7 +283,7 @@ struct AccountPageView: View {
                     .buttonStyle(.plain)
                 }
             }
-            Text("自动模式 06:00–18:00 使用日间外观，其余时间使用夜间外观。")
+            Text("跟随系统时，外观随 iOS 的浅色 / 深色设置切换；也可以手动固定为日间或夜间。")
                 .font(.car(11)).foregroundStyle(p.text3)
         }
         .carCard(padding: 14, radius: 22)

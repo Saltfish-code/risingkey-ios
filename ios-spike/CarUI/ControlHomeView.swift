@@ -50,8 +50,15 @@ struct ControlHomeView: View {
     @State private var syncing = false
     @State private var selectedTrip: TripsPayload.Trip?
     @State private var showAlertDialog = false
+    @State private var pendingEnableScene: TravelScene?
+    @State private var enablingSceneId: Int64?
+    @State private var dontRemindEnableScene = false
+    @AppStorage("car.travel.skipSceneEnableConfirm") private var skipSceneEnableConfirm = false
 
     private var snapshot: CarSnapshot { store.snapshot }
+    private var rememberedClimateTarget: Double {
+        CarClimateMemory.lastTarget(fallback: snapshot.climate?.targetC)
+    }
     private var locked: Bool? { snapshot.security?.locked }
 
     private struct HomeAlert: Identifiable {
@@ -122,9 +129,15 @@ struct ControlHomeView: View {
             if showAlertDialog, !alerts.isEmpty {
                 alertDialogOverlay
             }
+            if let scene = pendingEnableScene {
+                enableSceneConfirmOverlay(scene)
+            }
         }
         .onChange(of: alertIDs) { _, ids in
             if !ids.isEmpty { showAlertDialog = true }
+        }
+        .onChange(of: snapshot.climate?.targetC) { _, target in
+            if let target { CarClimateMemory.remember(target: target) }
         }
         .sheet(item: $selectedTrip) { trip in
             TripDetailSheet(trip: trip)
@@ -569,31 +582,37 @@ struct ControlHomeView: View {
                 Text("智慧空调").font(.car(15, weight: .bold)).foregroundStyle(p.text)
                 Spacer()
                 Button {
-                    openSmartPage(.travel, nil)
+                    openSmartPage(.climate, nil)
                 } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "calendar").font(.system(size: 11, weight: .semibold))
-                        Text(schedulePillText).font(.car(12, weight: .semibold))
-                    }
-                    .foregroundStyle(p.text2)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(Capsule().fill(p.surface2))
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(p.text3)
+                        .frame(width: 32, height: 26)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("打开智慧空调与智慧出行")
             }
 
             HStack(alignment: .top, spacing: 4) {
+                // 空调开关：点击直接开/关；开启时沿用上一次记忆的温度。
                 Button {
-                    openSmartPage(.climate, nil)
+                    handleHomeClimateTap()
                 } label: {
-                    summaryColumn(icon: "power", title: snapshot.climate?.power == true ? "空调已开" : (snapshot.climate?.power == false ? "空调已关" : "空调未知"),
-                                  subtitle: "空调", tint: snapshot.climate?.power == true ? p.accent : p.text2,
+                    summaryColumn(icon: "power", title: climateTitle,
+                                  subtitle: climateSubtitle, tint: snapshot.climate?.power == true ? p.accent : p.text2,
                                   highlighted: snapshot.climate?.power == true)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(snapshot.climate?.power == true ? "关闭空调" : "开启空调，沿用上次温度")
 
-                summaryColumn(icon: "thermometer.medium", title: targetTempText, subtitle: "目标温度", tint: p.text2, highlighted: false)
+                Button {
+                    openSmartPage(.climate, nil)
+                } label: {
+                    summaryColumn(icon: "thermometer.medium", title: targetTempText, subtitle: "目标温度", tint: p.text2, highlighted: false)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("打开智慧空调调整目标温度")
 
                 sceneColumn(key: "summer")
                 sceneColumn(key: "winter")
@@ -602,19 +621,37 @@ struct ControlHomeView: View {
         .carCard(padding: 14, radius: 24)
     }
 
-    private var schedulePillText: String {
-        let scenes = store.scenes
-        if scenes.contains(where: { $0.isRunning }) { return "备车中" }
-        let times = scenes.flatMap { scene -> [(Int, Int, String)] in
-            scene.enabledPeriods.map { ($0.hour, $0.minutes, $0.timeText) }
+    private var climateTitle: String {
+        switch snapshot.climate?.power {
+        case .some(true): return "空调已开"
+        case .some(false): return "空调已关"
+        case .none: return "空调未知"
         }
-        guard let earliest = times.min(by: { ($0.0, $0.1) < ($1.0, $1.1) }) else { return "未预约" }
-        return "已预约 \(earliest.2)"
+    }
+
+    private var climateSubtitle: String {
+        "空调"
     }
 
     private var targetTempText: String {
-        guard snapshot.climate?.power == true, let temp = snapshot.climate?.targetC else { return "--" }
-        return String(format: "%.1f°C", temp)
+        if snapshot.climate?.power == true, let temp = snapshot.climate?.targetC {
+            return String(format: "%.1f°C", temp)
+        }
+        return "--"
+    }
+
+    private func handleHomeClimateTap() {
+        if snapshot.climate?.power == true {
+            store.send(.climatePower(on: false))
+            return
+        }
+        let target = rememberedClimateTarget
+        let current = snapshot.climate?.targetC
+        if let current, abs(current - target) < 0.01 {
+            store.send(.climatePower(on: true))
+        } else {
+            store.sendSequence([.climatePower(on: true), .climateTarget(celsius: target)])
+        }
     }
 
     private func summaryColumn(icon: String, title: String, subtitle: String, tint: Color, highlighted: Bool) -> some View {
@@ -641,18 +678,35 @@ struct ControlHomeView: View {
         let isSummer = key == "summer"
         let active = scene?.isRunning == true
         let reserved = scene?.isAppointmentOn == true
+        let syncing = (scene.map { store.syncingSceneId == $0.sceneId } ?? false)
+            || (scene?.sceneId != nil && enablingSceneId == scene?.sceneId)
         // 未预约与已预约都用灰色图标，只有文字区分「待开启 / 已预约」；执行中才用场景彩色。
         let tint: Color = active ? (isSummer ? p.cool : p.warm) : p.text3
         let subtitle: String = active ? "备车中" : (reserved ? "已预约" : "待开启")
+        let sceneName = isSummer ? "夏日出行" : "冬日出行"
+        let a11yLabel: String
+        if active {
+            a11yLabel = "\(sceneName)备车中"
+        } else if reserved {
+            a11yLabel = "\(sceneName)已预约，查看详情"
+        } else {
+            a11yLabel = "开启\(sceneName)预约"
+        }
         return Button {
-            openSmartPage(.travel, scene?.sceneId)
+            handleSceneTap(scene)
         } label: {
             VStack(spacing: 6) {
-                Image(systemName: isSummer ? "sun.max.fill" : "snowflake")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(tint)
-                    .frame(width: 38, height: 38)
-                    .background(Circle().fill(active ? (isSummer ? p.coolSoft : p.warmSoft) : p.surface2))
+                Group {
+                    if syncing {
+                        ProgressView().controlSize(.small).tint(tint)
+                    } else {
+                        Image(systemName: isSummer ? "sun.max.fill" : "snowflake")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(tint)
+                    }
+                }
+                .frame(width: 38, height: 38)
+                .background(Circle().fill(active ? (isSummer ? p.coolSoft : p.warmSoft) : p.surface2))
                 Text(isSummer ? "夏日出行" : "冬日出行")
                     .font(.car(12, weight: .bold))
                     .foregroundStyle(p.text)
@@ -665,6 +719,84 @@ struct ControlHomeView: View {
             .frame(maxWidth: .infinity)
         }
         .buttonStyle(.plain)
+        .disabled(syncing)
+        .accessibilityLabel(a11yLabel)
+    }
+
+    private func handleSceneTap(_ scene: TravelScene?) {
+        guard let scene else {
+            openSmartPage(.travel, nil)
+            return
+        }
+        if enablingSceneId != nil { return }
+        if scene.isRunning || scene.isAppointmentOn {
+            openSmartPage(.travel, scene.sceneId)
+            return
+        }
+        if skipSceneEnableConfirm {
+            startEnableScene(scene)
+        } else {
+            dontRemindEnableScene = false
+            pendingEnableScene = scene
+        }
+    }
+
+    private func startEnableScene(_ scene: TravelScene) {
+        guard enablingSceneId == nil else { return }
+        enablingSceneId = scene.sceneId
+        Task { @MainActor in
+            _ = await CarSceneActions.setEnabled(scene, enabled: true, store: store)
+            enablingSceneId = nil
+        }
+    }
+
+    private func enableSceneConfirmOverlay(_ scene: TravelScene) -> some View {
+        let isSummer = scene.sceneCode == "summer" || scene.name.contains("夏")
+        let tint: Color = isSummer ? p.cool : p.warm
+        return ZStack {
+            Color.black.opacity(0.55).ignoresSafeArea()
+                .onTapGesture { pendingEnableScene = nil }
+            VStack(spacing: 14) {
+                Image(systemName: isSummer ? "sun.max.fill" : "snowflake")
+                    .font(.system(size: 26, weight: .semibold))
+                    .foregroundStyle(tint)
+                Text("开启\(scene.name)？").font(.car(18, weight: .bold)).foregroundStyle(p.text)
+                Text("开启后会按已保存的预约时间自动备车；可在「智慧出行」里调整时间、功能或关闭。")
+                    .font(.car(13))
+                    .foregroundStyle(p.text2)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button {
+                    dontRemindEnableScene.toggle()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: dontRemindEnableScene ? "checkmark.square.fill" : "square")
+                            .foregroundStyle(dontRemindEnableScene ? p.accent : p.text2)
+                        Text("不再提醒").font(.car(13, weight: .medium)).foregroundStyle(p.text2)
+                        Spacer()
+                    }
+                    .frame(minHeight: 36)
+                }
+                .buttonStyle(.plain)
+                HStack(spacing: 10) {
+                    Button("取消") { pendingEnableScene = nil }
+                        .buttonStyle(CarSecondaryButtonStyle())
+                    Button("开启预约") {
+                        let target = scene
+                        if dontRemindEnableScene { skipSceneEnableConfirm = true }
+                        pendingEnableScene = nil
+                        startEnableScene(target)
+                    }
+                    .buttonStyle(CarPrimaryButtonStyle())
+                }
+            }
+            .padding(22)
+            .frame(maxWidth: 320)
+            .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(p.sheet))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(p.line2, lineWidth: 1))
+            .padding(.horizontal, 36)
+        }
+        .transition(.opacity)
     }
 
     // MARK: - 车况提醒

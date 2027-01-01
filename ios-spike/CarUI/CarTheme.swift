@@ -1,4 +1,23 @@
 import SwiftUI
+import UIKit
+
+/// 首页空调快捷开关的本地记忆：只保存上次目标温度，不涉及账号或车辆标识。
+enum CarClimateMemory {
+    private static let targetKey = "car.climate.lastTarget"
+
+    static func lastTarget(fallback: Double? = nil) -> Double {
+        if let stored = UserDefaults.standard.object(forKey: targetKey) as? Double {
+            return min(32, max(18, stored))
+        }
+        if let fallback { return min(32, max(18, fallback)) }
+        return 22
+    }
+
+    static func remember(target: Double) {
+        guard target.isFinite else { return }
+        UserDefaults.standard.set(min(32, max(18, target)), forKey: targetKey)
+    }
+}
 
 extension Color {
     init(hex: UInt32, opacity: Double = 1) {
@@ -153,7 +172,7 @@ enum AppTheme: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .auto: return "自动"
+        case .auto: return "跟随系统"
         case .light: return "日间"
         case .dark: return "夜间"
         }
@@ -172,24 +191,71 @@ final class AppearanceStore: ObservableObject {
     @Published var hapticsEnabled: Bool {
         didSet { defaults.set(hapticsEnabled, forKey: "car.haptics") }
     }
+    /// 设备系统外观；不依赖 SwiftUI 环境里可能被旧界面强制成深色的 colorScheme。
+    @Published private(set) var systemScheme: ColorScheme
 
     private let defaults: UserDefaults
+    private var sceneObserver: NSObjectProtocol?
+    private var observedScenes = Set<ObjectIdentifier>()
+    private var traitRegistrations: [Any] = []
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         theme = AppTheme(rawValue: defaults.string(forKey: "car.theme") ?? "") ?? .auto
         notificationsEnabled = defaults.object(forKey: "car.notifications") as? Bool ?? true
         hapticsEnabled = defaults.object(forKey: "car.haptics") as? Bool ?? true
+        systemScheme = Self.currentSystemScheme() ?? .light
+        observeSystemScheme()
     }
 
-    /// 自动：06:00–18:00 日间，其余夜间（与原型一致）。
-    func preferredScheme(now: Date = Date(), calendar: Calendar = .current) -> ColorScheme {
+    /// 跟随系统：使用系统外观（随系统切换实时更新）；手动日间/夜间覆盖系统设置。
+    func preferredScheme() -> ColorScheme {
         switch theme {
         case .light: return .light
         case .dark: return .dark
-        case .auto:
-            let hour = calendar.component(.hour, from: now)
-            return (6..<18).contains(hour) ? .light : .dark
+        case .auto: return systemScheme
         }
+    }
+
+    func refreshSystemScheme() {
+        guard let next = Self.currentSystemScheme(), next != systemScheme else { return }
+        systemScheme = next
+    }
+
+    private func observeSystemScheme() {
+        if sceneObserver == nil {
+            sceneObserver = NotificationCenter.default.addObserver(forName: UIScene.didActivateNotification,
+                                                                    object: nil,
+                                                                    queue: .main) { [weak self] _ in
+                Task { @MainActor in
+                    self?.attachSceneObservers()
+                    self?.refreshSystemScheme()
+                }
+            }
+        }
+        attachSceneObservers()
+    }
+
+    private func attachSceneObservers() {
+        for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
+            let id = ObjectIdentifier(scene)
+            guard !observedScenes.contains(id) else { continue }
+            observedScenes.insert(id)
+            let token = scene.registerForTraitChanges([UITraitUserInterfaceStyle.self]) { [weak self] (_: UIWindowScene, _: UITraitCollection) in
+                Task { @MainActor in self?.refreshSystemScheme() }
+            }
+            traitRegistrations.append(token)
+        }
+    }
+
+    /// UIScreen 反映设备系统外观；取不到时再退回当前窗口场景的 trait。
+    private static func currentSystemScheme() -> ColorScheme? {
+        let screenStyle = UIScreen.main.traitCollection.userInterfaceStyle
+        if screenStyle != .unspecified { return screenStyle == .dark ? .dark : .light }
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let style = scenes.first(where: { $0.activationState == .foregroundActive })?.traitCollection.userInterfaceStyle
+            ?? scenes.first?.traitCollection.userInterfaceStyle
+        guard let style, style != .unspecified else { return nil }
+        return style == .dark ? .dark : .light
     }
 }

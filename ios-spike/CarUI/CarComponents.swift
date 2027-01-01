@@ -186,13 +186,14 @@ struct CarKeyShape: Shape {
         let oy = (rect.height - 24 * s) / 2
         func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: ox + x * s, y: oy + y * s) }
         var path = Path()
-        path.addEllipse(in: CGRect(x: ox + 3.8 * s, y: oy + 8 * s, width: 8 * s, height: 8 * s))
-        path.move(to: pt(11.8, 12))
-        path.addLine(to: pt(21.2, 12))
-        path.move(to: pt(17.2, 12))
-        path.addLine(to: pt(17.2, 15.8))
-        path.move(to: pt(20.6, 12))
-        path.addLine(to: pt(20.6, 15))
+        // 竖向钥匙：上方圆形钥匙头，下方钥匙杆与两枚齿。
+        path.addEllipse(in: CGRect(x: ox + 8.4 * s, y: oy + 3.4 * s, width: 7.2 * s, height: 7.2 * s))
+        path.move(to: pt(12, 10.6))
+        path.addLine(to: pt(12, 21))
+        path.move(to: pt(12, 16.4))
+        path.addLine(to: pt(15.8, 16.4))
+        path.move(to: pt(12, 19.2))
+        path.addLine(to: pt(15, 19.2))
         return path
     }
 }

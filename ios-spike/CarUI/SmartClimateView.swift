@@ -106,6 +106,8 @@ struct ClimatePageView: View {
     @EnvironmentObject private var store: CarStore
     @Environment(\.carPalette) private var p
     @State private var targetDraft: Double?
+    /// 连续点温度 +/- 时先更新界面，停止点击约 0.45 秒后再合并成一次下发，避免每个点击都弹一次回执。
+    @State private var pendingTargetTask: Task<Void, Never>?
     /// 前风挡除雾：官方示意图有入口，但云端指令类型待真车确认；纯前端阶段只做本地演示。
     @State private var frontDefrostDemo: Bool?
 
@@ -113,7 +115,9 @@ struct ClimatePageView: View {
     private var frontDefrostOn: Bool { frontDefrostDemo ?? (climate?.frontDefrost ?? false) }
 
     private var displayTarget: Double {
-        targetDraft ?? climate?.targetC ?? 22
+        if let targetDraft { return targetDraft }
+        if isOn { return climate?.targetC ?? CarClimateMemory.lastTarget() }
+        return CarClimateMemory.lastTarget(fallback: climate?.targetC)
     }
 
     var body: some View {
@@ -135,7 +139,16 @@ struct ClimatePageView: View {
         }
         .onChange(of: store.activeReceipt?.status) { _, status in
             guard let status else { return }
-            if status != .pending { targetDraft = nil }
+            // 温度防抖还没下发时，不被其他命令的回执提前清掉草稿。
+            if status != .pending, pendingTargetTask == nil { targetDraft = nil }
+        }
+        .onChange(of: store.snapshot.climate?.targetC) { _, target in
+            // 只有车辆快照确认后的温度才写入记忆；被拒/被节流的下发不会污染上次参数。
+            if let target { CarClimateMemory.remember(target: target) }
+        }
+        .onDisappear {
+            pendingTargetTask?.cancel()
+            pendingTargetTask = nil
         }
     }
 
@@ -194,6 +207,7 @@ struct ClimatePageView: View {
                     .scaledToFill()
                     .frame(width: w, height: h)
                     .clipped()
+                    .overlay(cabinEdgeFade)
 
                 hotspot(x: 0.499, y: 0.273, w: w, h: h, icon: "windshield.front.and.wiper",
                         active: frontDefrostOn, tint: p.warm, bars: nil, label: "前风挡除雾") {
@@ -226,8 +240,7 @@ struct ClimatePageView: View {
                     store.send(.rearDefrost(on: !(climate?.rearDefrost ?? false)))
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(p.hairline, lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
             .overlay(alignment: .topLeading) {
                 Text("座舱示意 · 功能以实车配置为准")
                     .font(.car(10, weight: .semibold))
@@ -240,6 +253,25 @@ struct ClimatePageView: View {
         }
         .aspectRatio(992.0 / 1500.0, contentMode: .fit)
         .accessibilityElement(children: .contain)
+    }
+
+    /// 座舱图四周渐隐到页面背景，去掉原图矩形边界；只作用于图片，不影响热点按钮。
+    private var cabinEdgeFade: some View {
+        ZStack {
+            LinearGradient(colors: [p.bg, p.bg.opacity(0)], startPoint: .top, endPoint: .bottom)
+                .frame(height: 96)
+                .frame(maxHeight: .infinity, alignment: .top)
+            LinearGradient(colors: [p.bg.opacity(0), p.bg], startPoint: .top, endPoint: .bottom)
+                .frame(height: 112)
+                .frame(maxHeight: .infinity, alignment: .bottom)
+            LinearGradient(colors: [p.bg.opacity(0.85), p.bg.opacity(0)], startPoint: .leading, endPoint: .trailing)
+                .frame(width: 30)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            LinearGradient(colors: [p.bg.opacity(0), p.bg.opacity(0.85)], startPoint: .leading, endPoint: .trailing)
+                .frame(width: 30)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .allowsHitTesting(false)
     }
 
     private func hotspot(x: CGFloat, y: CGFloat, w: CGFloat, h: CGFloat, icon: String,
@@ -309,14 +341,22 @@ struct ClimatePageView: View {
         HStack(spacing: 10) {
             quickAction(icon: "snowflake", title: "快速降温", subtitle: "18°C", active: isOn && displayTarget <= 18.5) {
                 let value: Double = 18
+                guard !(isOn && displayTarget <= 18.5) else { return }
+                pendingTargetTask?.cancel()
+                pendingTargetTask = nil
                 if isOn { store.send(.climateTarget(celsius: value)) }
                 else { store.sendSequence([.climatePower(on: true), .climateTarget(celsius: value)]) }
             }
             quickAction(icon: "power", title: "空调开关", subtitle: isOn ? "已开启" : "已关闭", active: isOn) {
-                store.send(.climatePower(on: !isOn))
+                pendingTargetTask?.cancel()
+                pendingTargetTask = nil
+                togglePowerFromSmartPage()
             }
             quickAction(icon: "flame", title: "快速升温", subtitle: "32°C", active: isOn && displayTarget >= 31.5) {
                 let value: Double = 32
+                guard !(isOn && displayTarget >= 31.5) else { return }
+                pendingTargetTask?.cancel()
+                pendingTargetTask = nil
                 if isOn { store.send(.climateTarget(celsius: value)) }
                 else { store.sendSequence([.climatePower(on: true), .climateTarget(celsius: value)]) }
             }
@@ -345,10 +385,36 @@ struct ClimatePageView: View {
         let next = min(32, max(18, displayTarget + delta))
         guard next != displayTarget else { return }
         targetDraft = next
+        // 防频繁点击：只立即更新界面，停止连续点击后再合并下发一次，回执浮层也只弹一次。
+        // 记忆只在快照确认温度变化后写入，避免失败或被节流的命令污染上次参数。
+        pendingTargetTask?.cancel()
+        pendingTargetTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            guard !Task.isCancelled else { return }
+            pendingTargetTask = nil
+            guard !store.isCommandBusy else {
+                targetDraft = nil
+                return
+            }
+            if isOn {
+                store.send(.climateTarget(celsius: next))
+            } else {
+                store.sendSequence([.climatePower(on: true), .climateTarget(celsius: next)])
+            }
+        }
+    }
+
+    private func togglePowerFromSmartPage() {
         if isOn {
-            store.send(.climateTarget(celsius: next))
+            store.send(.climatePower(on: false))
+            return
+        }
+        let target = displayTarget
+        let current = climate?.targetC
+        if let current, abs(current - target) < 0.01 {
+            store.send(.climatePower(on: true))
         } else {
-            store.sendSequence([.climatePower(on: true), .climateTarget(celsius: next)])
+            store.sendSequence([.climatePower(on: true), .climateTarget(celsius: target)])
         }
     }
 
