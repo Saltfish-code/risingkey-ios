@@ -106,7 +106,7 @@ final class CarDebugCenter: ObservableObject {
         loadState()
         didLoadState = true
         syncProbeStepSummary()
-        localLogObserver = model.objectWillChange.sink { [weak self] _ in
+        localLogObserver = self.model.objectWillChange.sink { [weak self] _ in
             Task { @MainActor [weak self] in self?.refreshLocalLogChangeState() }
         }
         refreshLocalLogChangeState()
