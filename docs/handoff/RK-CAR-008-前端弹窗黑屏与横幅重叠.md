@@ -1,6 +1,6 @@
 # RK-CAR-008 前端弹窗黑屏与横幅重叠
 
-状态：待处理（留给前端会话）
+状态：部分完成（0.102 已修复 Toast 对比度、复核横幅不透明与 safeAreaInset 避让、遮罩弹窗隐藏横幅/Dock、补齐部分弹层配色；完整弹层重绘与系统弹窗真机复核留前端会话）
 位置：
 - `ios-spike/CarUI/CarRootView.swift:118-128`（根 `.sheet(item: $sheet)` 承载 `CarSheetContent`，注入 environment / `preferredColorScheme` / `presentationBackground`）
 - `ios-spike/CarUI/CarRootView.swift:129-136`（SmartClimate 的 `.fullScreenCover`）

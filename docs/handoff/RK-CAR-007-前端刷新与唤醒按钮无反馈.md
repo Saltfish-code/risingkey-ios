@@ -1,6 +1,6 @@
 # RK-CAR-007 前端刷新与唤醒按钮无反馈
 
-状态：待处理（留给前端会话）
+状态：已处理（0.102：刷新/唤醒按钮增加加载态、禁用防连点、wakeStatusText 与 60 秒唤醒结果提示；剩余大视觉由前端会话统一）
 位置：
 - `ios-spike/CarUI/ControlHomeView.swift:50`、`:194-209`（顶栏刷新图标）
 - `ios-spike/CarUI/ControlHomeView.swift:165-181`（离线横幅 `offlineStrip` 的“唤醒”按钮）
