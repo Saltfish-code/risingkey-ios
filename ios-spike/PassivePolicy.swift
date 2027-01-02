@@ -1184,6 +1184,14 @@ struct PeripheralCancelGate: Equatable {
     }
 
     /// 仅由新的系统状态核对确认断开时调用；清除未确认记录，允许后续连接重新尝试。
+    /// unresolved 只表示本次主动取消未确认；调用方可在冷却后释放，以新的连接尝试重试。
+    /// 迟到的旧回调仍由 LinkAttemptTracker 与系统状态守卫防误伤。
+    mutating func releaseUnresolvedForRetry(_ id: UUID) -> Bool {
+        guard unresolved.remove(id) != nil else { return false }
+        attempts.removeValue(forKey: id)
+        return true
+    }
+
     mutating func confirmUnresolvedDisconnected(_ id: UUID) -> Bool {
         guard unresolved.remove(id) != nil else { return false }
         attempts.removeValue(forKey: id)

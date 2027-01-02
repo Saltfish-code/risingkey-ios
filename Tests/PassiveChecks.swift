@@ -485,6 +485,29 @@ check(!adapterAttempt.acceptDidFail(generation: adapterGen), "0.98 E55 adapter: 
 check(!adapterAttempt.acceptDidConnect(generation: adapterGen), "0.98 E55 adapter: duplicate success does not reinitialize")
 check(adapterAttempt.acceptsDisconnect(generation: adapterGen), "0.98 E55 adapter: active link remains after late fail/duplicate success")
 
+// 0.98 hotfix: unresolved cancel release allows a fresh connect attempt after cooldown.
+var hotfixGate = PeripheralCancelGate()
+let hotfixA = UUID()
+hotfixGate.request(hotfixA)
+_ = hotfixGate.timeout(hotfixA, systemDisconnected: false)
+_ = hotfixGate.timeout(hotfixA, systemDisconnected: false)
+check(hotfixGate.timeout(hotfixA, systemDisconnected: false) == .unresolved && hotfixGate.isUnresolved(hotfixA),
+      "0.98 hotfix: exhausted cancel becomes unresolved")
+check(hotfixGate.releaseUnresolvedForRetry(hotfixA) == true,
+      "0.98 hotfix: unresolved cancel release allows fresh connect attempt with reset budget")
+check(!hotfixGate.isBlocked(hotfixA) && !hotfixGate.isUnresolved(hotfixA) && !hotfixGate.isPending(hotfixA),
+      "0.98 hotfix: released unresolved is no longer blocked")
+check(hotfixGate.attemptsUsed(hotfixA) == 0, "0.98 hotfix: release clears attempts")
+check(hotfixGate.releaseUnresolvedForRetry(hotfixA) == false, "0.98 hotfix: release missing id returns false")
+hotfixGate.request(hotfixA)
+check(hotfixGate.isPending(hotfixA) && hotfixGate.attemptsUsed(hotfixA) == 1,
+      "0.98 hotfix: request after release starts fresh attempt budget")
+let hotfixB = UUID()
+hotfixGate.request(hotfixB)
+check(hotfixGate.releaseUnresolvedForRetry(hotfixB) == false && hotfixGate.isPending(hotfixB),
+      "0.98 hotfix: pending cancel is not released as unresolved")
+
+
 // 0.98（E68 复查）：只有系统确实在扫描或连接已提交给 CoreBluetooth 才算系统等待；本地排队不算。
 check(SystemWaitClassifier.source(scanActive: false, connecting: true, linkUp: false, stage: .waitingCancel) == "none",
       "0.98 E68: waiting cancel local queue is not a system wait")

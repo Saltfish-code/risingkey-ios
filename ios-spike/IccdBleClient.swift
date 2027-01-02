@@ -82,6 +82,8 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     private var queuedConnect: (peripheralID: UUID, timeout: TimeInterval?)?
     private var queuedConnectFallback: Timer?
     // 0.98（E55）：按外设串行管理取消标记；超时先核对系统状态，不直接移除标记抢跑新连接。
+    static let cancelUnresolvedCooldown: TimeInterval = 1.5
+    private var cancelUnresolvedAt: [UUID: TimeInterval] = [:]
     private var cancelGate = PeripheralCancelGate()
     private var cancelPendingID: UUID?
     private var cancelUnresolvedLogged = false
@@ -166,10 +168,24 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
             return true
         }
         if cancelGate.isUnresolved(peripheralID) {
-            // 0.98（E66 复查）：取消结果未确认不能当成功；只有系统状态明确 disconnected 才算新的有效证据。
+            // 0.98（E66 复查）：取消结果未确认不能当成功；只有系统状态明确 disconnected 才是新的有效证据。
+            // 0.98 热修：CoreBluetooth 恢复外设可能长期停在 disconnecting 且无回调；冷却后释放未确认限制，按新连接尝试重试。
             if let p = central.retrievePeripherals(withIdentifiers: [peripheralID]).first, p.state == .disconnected {
                 if cancelGate.confirmUnresolvedDisconnected(peripheralID) {
+                    cancelUnresolvedAt.removeValue(forKey: peripheralID)
                     onRawDiag?("CANCEL unresolved cleared by state=disconnected")
+                }
+            } else if let since = cancelUnresolvedAt[peripheralID],
+                      MonotonicClock.now() - since >= Self.cancelUnresolvedCooldown {
+                let p = central.retrievePeripherals(withIdentifiers: [peripheralID]).first
+                if cancelGate.releaseUnresolvedForRetry(peripheralID) {
+                    cancelUnresolvedAt.removeValue(forKey: peripheralID)
+                    if p == nil {
+                        onRawDiag?("CANCEL unresolved released without peripheral")
+                    } else {
+                        onRawDiag?("CANCEL unresolved released for retry state=\(p?.state.rawValue ?? -1)")
+                    }
+                    onLog("旧连接取消未确认已冷却，按新尝试重新连接")
                 }
             } else {
                 onRawDiag?("CONNECT blocked cancelUnresolved")
@@ -328,7 +344,15 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         if cancelGate.isUnresolved(id) {
             if peripheral.state == .disconnected {
                 _ = cancelGate.confirmUnresolvedDisconnected(id)
+                cancelUnresolvedAt.removeValue(forKey: id)
                 onRawDiag?("CANCEL unresolved cleared by state=disconnected")
+            } else if let since = cancelUnresolvedAt[id],
+                      MonotonicClock.now() - since >= Self.cancelUnresolvedCooldown {
+                if cancelGate.releaseUnresolvedForRetry(id) {
+                    cancelUnresolvedAt.removeValue(forKey: id)
+                    onRawDiag?("CANCEL unresolved released for retry state=\(peripheral.state.rawValue)")
+                    onLog("旧连接取消未确认已冷却，按新尝试重新连接")
+                }
             } else {
                 onRawDiag?("CANCEL unresolved still pending state=\(peripheral.state.rawValue)")
                 completion?(false)
@@ -346,6 +370,7 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
             completion?(false)
             return
         }
+        cancelUnresolvedAt.removeValue(forKey: id)
         scheduleCancelCheck(for: peripheral, delay: 1.5)
         if central.state == .poweredOn {
             central.cancelPeripheralConnection(peripheral)
@@ -355,6 +380,11 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     private func completeCancelResolution(for id: UUID, resolved: Bool, alreadyAcknowledged: Bool) {
         cancelTimers[id]?.invalidate()
         cancelTimers.removeValue(forKey: id)
+        if resolved {
+            cancelUnresolvedAt.removeValue(forKey: id)
+        } else {
+            cancelUnresolvedAt[id] = MonotonicClock.now()
+        }
         if cancelPendingID == id {
             finishCancel(success: resolved, alreadyAcknowledged: alreadyAcknowledged)
         } else if resolved {
@@ -611,6 +641,7 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
             queuedConnectFallback = nil
             cancelAllTimers()
             cancelGate.clearAll()
+            cancelUnresolvedAt.removeAll()
             cancelPendingID = nil
             cancelUnresolvedLogged = false
             if cancelCompletion != nil { finishCancel(success: false, alreadyAcknowledged: true) }
@@ -708,6 +739,7 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     private func acknowledgePendingCancel(for peripheral: CBPeripheral) -> Bool {
         let id = peripheral.identifier
         guard cancelGate.acknowledge(id) else { return false }
+        cancelUnresolvedAt.removeValue(forKey: id)
         cancelTimers[id]?.invalidate()
         cancelTimers.removeValue(forKey: id)
         if cancelPendingID == id {
