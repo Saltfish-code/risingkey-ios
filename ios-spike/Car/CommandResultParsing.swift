@@ -37,7 +37,7 @@ enum CommandResultParser {
     static func summarize(data: CarJSON, clientId: String, eventId: String) -> CommandResultSummary? {
         guard let object = data.objectValue else { return nil }
         let returnedClient = object["clientId"]?.stringValue
-        let returnedEvent = object["eventId"]?.stringValue
+        let returnedEvent = object["eventId"]?.receiptEventIdText
         let status = object["status"]?.objectValue
         let control = status?["controlResult"]?.objectValue
         let isOnline = status?["isOnline"]?.objectValue

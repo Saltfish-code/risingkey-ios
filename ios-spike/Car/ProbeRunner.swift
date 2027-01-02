@@ -87,7 +87,7 @@ final class ProbeRunner: ObservableObject {
             let object = data.objectValue
             record.businessCode = object?["code"]?.intValue.map { Int($0) }
             record.businessMessage = object?["message"]?.stringValue ?? object?["msg"]?.stringValue
-            let eventId = object?["eventId"]?.stringValue ?? ""
+            let eventId = object?["eventId"]?.receiptEventIdText ?? ""
             if eventId.isEmpty {
                 record.verdict = .unknown
                 record.note = "受理响应缺少 eventId"

@@ -1481,4 +1481,43 @@ check(legacyRecords.count == 1 && legacyRecords[0].shadowSummary?.cappedCoverage
       && legacyRecords[0].shadowSummary?.coverageBeforeUnlock == "covered",
       "0.98 E84: parking record with legacy shadow summary decodes without losing the cycle")
 
+// 0.100：锁车离开后活跃窗口到期分流（前台顺延、后台旧连接先补重建、其余静默）与回前台退出静默。
+func postLeaveDecision(activeUntil: TimeInterval? = 120, now: TimeInterval = 121, isBackground: Bool = true,
+                       carInUseGuard: Bool = false, autoRearmDisconnecting: Bool = false, connecting: Bool = false,
+                       linkUp: Bool = true, freshConnectionAfterLock: Bool = false,
+                       canRebuildBeforeQuiet: Bool = true) -> PostLeaveQuietPolicy.Decision {
+    PostLeaveQuietPolicy.decision(activeUntil: activeUntil, now: now, isBackground: isBackground,
+                                  carInUseGuard: carInUseGuard, autoRearmDisconnecting: autoRearmDisconnecting,
+                                  connecting: connecting, linkUp: linkUp,
+                                  freshConnectionAfterLock: freshConnectionAfterLock,
+                                  canRebuildBeforeQuiet: canRebuildBeforeQuiet)
+}
+check(postLeaveDecision(now: 119.9) == .notDue, "0.100: active window not expired yet is notDue")
+check(postLeaveDecision(activeUntil: nil) == .notDue, "0.100: no active window is notDue")
+check(postLeaveDecision(carInUseGuard: true) == .notDue, "0.100: driving guard blocks quiet transition")
+check(postLeaveDecision(autoRearmDisconnecting: true) == .notDue, "0.100: cancelling rearm blocks quiet transition")
+check(postLeaveDecision(connecting: true) == .notDue, "0.100: connecting blocks quiet transition")
+check(postLeaveDecision(isBackground: false, linkUp: true, freshConnectionAfterLock: false,
+                        canRebuildBeforeQuiet: true) == .extendActiveWindow,
+      "0.100: foreground expiry extends active window even on old linkUp connection")
+check(postLeaveDecision(isBackground: false, linkUp: false, freshConnectionAfterLock: false,
+                        canRebuildBeforeQuiet: false) == .extendActiveWindow,
+      "0.100: foreground expiry never enters quiet")
+check(postLeaveDecision(isBackground: true, linkUp: true, freshConnectionAfterLock: false,
+                        canRebuildBeforeQuiet: true) == .rebuildBeforeQuiet,
+      "0.100: background expiry on old connection rebuilds before quiet")
+check(postLeaveDecision(isBackground: true, linkUp: true, freshConnectionAfterLock: true,
+                        canRebuildBeforeQuiet: true) == .enterQuiet,
+      "0.100: background expiry on fresh post-lock connection enters quiet")
+check(postLeaveDecision(isBackground: true, linkUp: false, freshConnectionAfterLock: false,
+                        canRebuildBeforeQuiet: true) == .enterQuiet,
+      "0.100: background expiry without link enters quiet")
+check(postLeaveDecision(isBackground: true, linkUp: true, freshConnectionAfterLock: false,
+                        canRebuildBeforeQuiet: false) == .enterQuiet,
+      "0.100: background expiry without rebuild eligibility enters quiet")
+check(PostLeaveQuietPolicy.shouldExitQuietOnForeground(quiet: true),
+      "0.100: foreground returns exit quiet and restore approach detection")
+check(!PostLeaveQuietPolicy.shouldExitQuietOnForeground(quiet: false),
+      "0.100: foreground without quiet does nothing")
+
 print("PassiveChecks OK: \(checks) checks")

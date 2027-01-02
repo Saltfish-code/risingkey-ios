@@ -2106,3 +2106,31 @@ struct PassiveShadowStats: Codable, Equatable {
         return lines.joined(separator: "\n")
     }
 }
+
+/// 0.100：锁车离开后的活跃窗口到期分流（纯逻辑，离线可测）。
+/// 前台到期只顺延活跃窗口，绝不进入静默；后台到期时若是锁车前的旧连接，先补一次受控重建再进入静默。
+enum PostLeaveQuietPolicy {
+    enum Decision: Equatable {
+        case notDue
+        case extendActiveWindow
+        case rebuildBeforeQuiet
+        case enterQuiet
+    }
+
+    static func decision(activeUntil: TimeInterval?, now: TimeInterval, isBackground: Bool,
+                         carInUseGuard: Bool, autoRearmDisconnecting: Bool, connecting: Bool,
+                         linkUp: Bool, freshConnectionAfterLock: Bool,
+                         canRebuildBeforeQuiet: Bool) -> Decision {
+        guard let until = activeUntil, now >= until, !carInUseGuard,
+              !autoRearmDisconnecting, !connecting else { return .notDue }
+        // App 在前台：到期只顺延活跃窗口，不进入静默，也不打断 rearm/1 秒加速判定。
+        guard isBackground else { return .extendActiveWindow }
+        if linkUp, !freshConnectionAfterLock, canRebuildBeforeQuiet {
+            return .rebuildBeforeQuiet
+        }
+        return .enterQuiet
+    }
+
+    /// 回前台时若处于后台静默，需要退出静默并恢复靠近检测。
+    static func shouldExitQuietOnForeground(quiet: Bool) -> Bool { quiet }
+}

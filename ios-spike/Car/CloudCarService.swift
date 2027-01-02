@@ -74,11 +74,11 @@ final class CloudCarService: CarServicing {
                                           timestampMs: Int64(Date().timeIntervalSince1970 * 1000))
         guard let body = request.body() else { throw CarCloudError.malformed("command") }
         let data = try await client.submitVehicleCommand(body, commandType: resolved.commandType)
-        guard let object = data.objectValue, let eventId = object["eventId"]?.stringValue, !eventId.isEmpty else {
+        guard let object = data.objectValue, let eventId = object["eventId"]?.receiptEventIdText, !eventId.isEmpty else {
             throw CarCloudError.malformed("eventId")
         }
         // commandId 先与 eventId 同值；服务端若在 data 里另给 commandId 则优先用它。
-        let commandId = object["commandId"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 } ?? eventId
+        let commandId = object["commandId"]?.receiptEventIdText ?? eventId
         return CloudSubmitResult(commandId: commandId, eventId: eventId, channel: .cloud)
     }
 

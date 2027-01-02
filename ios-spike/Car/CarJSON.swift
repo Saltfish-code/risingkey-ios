@@ -70,6 +70,26 @@ extension CarJSON {
         return nil
     }
 
+    /// 云端 eventId / commandId 的文本形式。实车联调确认受理响应里的 `eventId` 是数字
+    /// （如 `{"eventId":1798862944946}`），也有接口返回字符串，两种都要能读。
+    /// `.string` 去空白后须非空；`.int` 直接转十进制；`.double` 仅接受有限整数且不越界。
+    var receiptEventIdText: String? {
+        switch self {
+        case .string(let value):
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        case .int(let value):
+            return String(value)
+        case .double(let value):
+            // 上界用 `< Double(Int64.max)`：Double(Int64.max) 实际是 2^63，转 Int64 会越界陷阱。
+            guard value.isFinite, value.rounded() == value,
+                  value >= Double(Int64.min), value < Double(Int64.max) else { return nil }
+            return String(Int64(value))
+        default:
+            return nil
+        }
+    }
+
     var intValue: Int64? {
         switch self {
         case .int(let value): return value

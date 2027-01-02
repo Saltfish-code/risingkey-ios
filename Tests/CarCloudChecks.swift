@@ -213,6 +213,54 @@ struct CarCloudChecks {
             check(scrubbed.controlMessage == "服务返回失败", "long alnum message scrubbed")
         }
 
+        // MARK: 数字 eventId 受理与回执（0.99 实车：eventId 为数字）
+
+        let numericReceipt = CarJSON.parse(#"{"clientId":"c","eventId":1798862944946,"status":{"controlResult":{"state":0,"message":"ok"}}}"#)
+        if let summary = CommandResultParser.summarize(data: numericReceipt ?? .null, clientId: "c", eventId: "1798862944946") {
+            check(summary.clientIdMatches && summary.eventIdMatches, "numeric eventId receipt matches string request id")
+            check(summary.controlState == 0, "numeric eventId receipt controlState")
+            check(summary.hasControlResult, "numeric eventId receipt hasControlResult")
+        } else {
+            check(false, "numeric eventId receipt summary parse")
+        }
+        let stringReceipt = CarJSON.parse(#"{"clientId":"c","eventId":"1798862944946","status":{"controlResult":{"state":0,"message":"ok"}}}"#)
+        if let summary = CommandResultParser.summarize(data: stringReceipt ?? .null, clientId: "c", eventId: "1798862944946") {
+            check(summary.clientIdMatches && summary.eventIdMatches, "string eventId receipt matches string request id")
+            check(summary.controlState == 0 && summary.hasControlResult)
+        } else {
+            check(false, "string eventId receipt summary parse")
+        }
+        let blankReceipt = CarJSON.parse(#"{"clientId":"c","eventId":"   ","status":{"controlResult":{"state":0}}}"#)
+        if let summary = CommandResultParser.summarize(data: blankReceipt ?? .null, clientId: "c", eventId: "   ") {
+            check(summary.clientIdMatches, "blank eventId clientId")
+            check(!summary.eventIdMatches, "blank eventId must not match")
+        } else {
+            check(false, "blank eventId receipt summary parse")
+        }
+        let blankRequestReceipt = CarJSON.parse(#"{"clientId":"c","eventId":"   ","status":{"controlResult":{"state":0}}}"#)
+        if let summary = CommandResultParser.summarize(data: blankRequestReceipt ?? .null, clientId: "c", eventId: "") {
+            check(!summary.eventIdMatches, "blank/empty eventId never matches empty request id")
+        } else {
+            check(false, "blank request eventId summary parse")
+        }
+
+        check(CarJSON.int(1798862944946).receiptEventIdText == "1798862944946", "int receiptEventIdText")
+        check(CarJSON.double(1798862944946.0).receiptEventIdText == "1798862944946", "integral double receiptEventIdText")
+        check(CarJSON.double(1798862944946.5).receiptEventIdText == nil, "fractional double receiptEventIdText")
+        check(CarJSON.double(.nan).receiptEventIdText == nil, "nan double receiptEventIdText")
+        check(CarJSON.double(.infinity).receiptEventIdText == nil, "infinity double receiptEventIdText")
+        check(CarJSON.double(1e30).receiptEventIdText == nil, "overflow double receiptEventIdText")
+        check(CarJSON.string(" 1798862944946 ").receiptEventIdText == "1798862944946", "padded string receiptEventIdText")
+        check(CarJSON.string("   ").receiptEventIdText == nil, "blank string receiptEventIdText")
+        check(CarJSON.string("").receiptEventIdText == nil, "empty string receiptEventIdText")
+        check(CarJSON.null.receiptEventIdText == nil, "null receiptEventIdText")
+        check(CarJSON.array([]).receiptEventIdText == nil, "array receiptEventIdText")
+        check(CarJSON.object([:]).receiptEventIdText == nil, "object receiptEventIdText")
+        check(CarJSON.bool(true).receiptEventIdText == nil, "bool receiptEventIdText")
+        check(CarJSON.parse(#"{"eventId":1798862996847}"#)?.objectValue?["eventId"]?.receiptEventIdText == "1798862996847", "parsed numeric eventId")
+        check(CarJSON.parse(#"{"eventId":"  "}"#)?.objectValue?["eventId"]?.receiptEventIdText == nil, "parsed blank eventId")
+        check(CarJSON.parse(#"{"eventId":null}"#)?.objectValue?["eventId"]?.receiptEventIdText == nil, "parsed null eventId")
+
         // MARK: 车况映射
 
         let snapshotJSON = CarJSON.parse("""

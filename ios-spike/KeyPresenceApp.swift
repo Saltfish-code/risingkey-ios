@@ -1030,13 +1030,16 @@ final class PresenceModel: ObservableObject {
             recordRawDiag("LIFECYCLE scene=\(lifecycleToken) appState=\(UIApplication.shared.applicationState.rawValue) bg=\(inBackground ? 1 : 0)")
             recordRuntime("scene", detail: lifecycleToken)
         }
+        // 0.100：保存进入本函数时的后台状态，块内会提前恢复前台语义，后续分支不能再看已被改写的 inBackground。
+        let wasInBackground = inBackground
         let manualExpired = checkManualTakeoverDeadline()
         // 0.98（E68）：后台 Timer 不保证执行；前后台切换时也按当前单调时间核对弱信号暂停截止。
         if phase == .active || phase == .background { expireWeakSignalHoldIfNeeded() }
         if phase == .active {
             // 0.98（E58）：只有首次前台或真正从后台返回才做回前台恢复；控制中心/系统弹窗的 inactive→active 不触发重建或清退避。
-            if inBackground || !didHandleFirstActive {
+            if wasInBackground || !didHandleFirstActive {
                 didHandleFirstActive = true
+                inBackground = false
                 triggerAutoPrepareKey(forceRetry: true)
                 maybeAutoEnableDailyPassive(reason: "foreground")
                 if passiveEnabled, !manualExpired, !manualTakeoverActive, !manualTakeoverRequested {
@@ -1046,6 +1049,8 @@ final class PresenceModel: ObservableObject {
                     if parkingTracker.current != nil { persistParkingCycles() }
                     accrueShadowObservation(at: foregroundMono)
                     persistPassiveShadow(force: true)
+                    // 0.100：回前台若处于后台静默，先退出静默并重开活跃窗口，再做健康检查/重试。
+                    if passiveEnabled { exitPostLeaveQuietOnForegroundIfNeeded() }
                     // 0.91：回前台清掉后台期间累积的失败退避，并立即重试/重建挂起连接。
                     passiveHealthCheck(reason: "foreground")
                     if currentKeyReady && !running {
@@ -1076,7 +1081,7 @@ final class PresenceModel: ObservableObject {
             archive()
             // 0.94：进入后台时若本轮已结束（退避中）或没有挂起连接，立即补一轮挂起连接，避免挂起后无蓝牙事件可等。
             if passiveEnabled { rearmBackgroundPendingConnectIfNeeded(reason: "background") }
-        } else if phase == .active && inBackground {
+        } else if phase == .active && wasInBackground {
             inBackground = false
             scanner?.checkScan()
             let now = MonotonicClock.now()
@@ -3265,12 +3270,23 @@ final class PresenceModel: ObservableObject {
     }
 
     private func maybeEnterPostLeaveQuiet(nowUptime: TimeInterval = MonotonicClock.now()) {
-        guard let until = postLeaveActiveUntil, nowUptime >= until, !carInUseGuard,
-              !autoRearmDisconnecting, !connecting else { return }
-        // 0.92：静默前保证当前连接是锁车后新建的；若仍是旧连接，先在远处补一次受控重建，再进入静默。
-        if linkUp, !freshConnectionAfterLock, autoRearmEligible, !autoRearmDisconnecting, !connecting,
-           currentKeyReady, iccd != nil, autoRearmCount < Self.maxAutoRearmsPerRound,
-           knownPeripheralID != nil || targetPeripheral != nil {
+        // 0.100：前台到期只顺延活跃窗口（绝不静默）；后台到期时旧连接先补一次受控重建，再进入静默。
+        let canRebuildBeforeQuiet = linkUp && autoRearmEligible && !autoRearmDisconnecting && !connecting
+            && currentKeyReady && iccd != nil && autoRearmCount < Self.maxAutoRearmsPerRound
+            && (knownPeripheralID != nil || targetPeripheral != nil)
+        let decision = PostLeaveQuietPolicy.decision(
+            activeUntil: postLeaveActiveUntil, now: nowUptime, isBackground: appIsInBackground,
+            carInUseGuard: carInUseGuard, autoRearmDisconnecting: autoRearmDisconnecting, connecting: connecting,
+            linkUp: linkUp, freshConnectionAfterLock: freshConnectionAfterLock,
+            canRebuildBeforeQuiet: canRebuildBeforeQuiet)
+        switch decision {
+        case .notDue:
+            return
+        case .extendActiveWindow:
+            postLeaveActiveUntil = nowUptime + Self.postLeaveActiveWindow
+            return
+        case .rebuildBeforeQuiet:
+            // 0.92：静默前保证当前连接是锁车后新建的；若仍是旧连接，先在远处补一次受控重建，再进入静默。
             awayRebuildArmed = false
             awayRebuildPolicy.reset()
             timeoutRelockRecovery.cancel()
@@ -3282,7 +3298,14 @@ final class PresenceModel: ObservableObject {
             append("常驻无感：活跃窗口结束，补一次受控重建后进入后台静默")
             field.noteProtocol("passiveQuietRebuild", detail: "beforeQuiet")
             if beginAutoRearm(requireFreshSample: false, trigger: "lockAway") { return }
+            enterPostLeaveQuiet()
+        case .enterQuiet:
+            enterPostLeaveQuiet()
         }
+    }
+
+    /// 0.100：进入后台静默，等待系统蓝牙事件（保留原 0.92 字段与文案）。
+    private func enterPostLeaveQuiet() {
         postLeaveActiveUntil = nil
         postLeaveQuiet = true
         clearWeakSignalHold()
@@ -3295,6 +3318,21 @@ final class PresenceModel: ObservableObject {
         field.noteProtocol("passiveQuiet", detail: "afterLock")
         append("常驻无感：离开后的活跃窗口结束，进入后台静默，等待系统蓝牙事件")
         refreshRearmStatus()
+    }
+
+    /// 0.100：回前台退出后台静默，重开活跃窗口并恢复靠近检测；保留 E29 车辆语义标志（awaitingFreshConnectionAfterLock/freshConnectionAfterLock）。
+    private func exitPostLeaveQuietOnForegroundIfNeeded(now: TimeInterval = MonotonicClock.now()) {
+        guard PostLeaveQuietPolicy.shouldExitQuietOnForeground(quiet: postLeaveQuiet) else { return }
+        postLeaveQuiet = false
+        postLeaveActiveUntil = now + Self.postLeaveActiveWindow
+        clearWeakSignalHold()
+        rearm.reset()
+        lastRearmSampleAt = nil
+        lastConnRSSIRequestAt = nil
+        field.noteProtocol("passiveQuietExit", detail: "foreground")
+        append("常驻无感：回前台退出后台静默，恢复靠近检测")
+        refreshRearmStatus()
+        if linkUp { requestConnectionRSSIIfNeeded(force: true) }
     }
 
     private func maybeClearDriveGuardIfIdle(now: Date = Date()) {
