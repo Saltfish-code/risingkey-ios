@@ -156,6 +156,9 @@ struct CarAppRoot: View {
                 showLegacyForShortcut = false
                 shortcuts.pending = nil
             })
+            .carPageSurface()
+            .environment(\.carPalette, .dark)
+            .preferredColorScheme(.dark)
         }
     }
 }

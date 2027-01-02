@@ -1,5 +1,21 @@
 import SwiftUI
 
+/// 位置展示唯一口径：首页、车辆页、位置弹层共用，避免一边「位置未知」一边有地图坐标。
+extension CarSnapshot.Location {
+    var displayCoordinate: String? {
+        guard let lat, let lng, CarCoordinate.isValid(latitude: lat, longitude: lng) else { return nil }
+        return String(format: "%.4f, %.4f", lat, lng)
+    }
+
+    /// 地址/停车点优先；没有逆地理结果时退回同一份坐标文案。
+    var displayPlaceLine: String? {
+        let parts = [title, parkedLabel].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        if !parts.isEmpty { return parts.joined(separator: " · ") }
+        if let coord = displayCoordinate { return "已上报坐标 · \(coord)" }
+        return nil
+    }
+}
+
 // MARK: - 卡片与胶囊
 
 struct CarCardModifier: ViewModifier {
@@ -145,6 +161,8 @@ struct CarSheetHeader: View {
                     .foregroundStyle(p.text2)
                     .frame(width: 34, height: 34)
                     .background(Circle().fill(p.surface2))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("关闭")
@@ -253,6 +271,14 @@ struct CarReceiptOverlay: View {
         }
     }
 
+    private func userFacingDetail(_ detail: String) -> String? {
+        let trimmed = detail.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let debugTokens = ["controlResult", "isOnline", "constraint", "application", "functionArray", "eventId"]
+        if debugTokens.contains(where: { trimmed.localizedCaseInsensitiveContains($0) }) { return nil }
+        return trimmed
+    }
+
     private var statusColor: Color {
         guard let receipt else { return p.text2 }
         switch receipt.status {
@@ -295,7 +321,7 @@ struct CarReceiptOverlay: View {
                         .font(.car(12, weight: .medium))
                         .foregroundStyle(p.amber)
                 }
-                if let detail = receipt.detail, !detail.isEmpty {
+                if let detail = receipt.detail.flatMap(userFacingDetail) {
                     Text(detail).font(.car(12)).foregroundStyle(p.text2).lineLimit(3)
                 }
                 if let error = receipt.error, receipt.status != .confirmed, !error.message.isEmpty {
@@ -465,13 +491,160 @@ struct CarReviewBanner: View {
 struct CarToastLayer: View {
     @EnvironmentObject private var store: CarStore
     var bottomPadding: CGFloat = 20
+    /// 根页面已同时展示顶部回执卡时，不再重复弹同一结果的 Toast。
+    var dedupeReceipt: Bool = false
 
     var body: some View {
-        if let toast = store.toast {
+        if let toast = store.toast, !shouldHide(toast) {
             CarToastView(text: toast)
                 .padding(.bottom, bottomPadding)
                 .onTapGesture { store.toast = nil }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
         }
+    }
+
+    private func shouldHide(_ text: String) -> Bool {
+        // 唤醒中：顶部离线条已显示「唤醒中…」spinner，不再重复底部「已发送唤醒请求…」。
+        if store.isWaking, text.hasPrefix("已发送唤醒请求") { return true }
+        // 根页面已有回执卡：终态结果只保留回执卡一个载体。
+        guard dedupeReceipt, let receipt = store.activeReceipt, receipt.isTerminal else { return false }
+        switch receipt.status {
+        case .confirmed:
+            return text == "\(receipt.label) · 已确认"
+        case .failed:
+            return text == (receipt.error?.message ?? "指令失败")
+        case .timeout, .needsReview:
+            return text == (receipt.error?.message ?? "结果未确认，请现场核实")
+        case .pending:
+            return false
+        }
+    }
+}
+
+// MARK: - 统一自绘确认弹窗（不依赖系统 alert / confirmationDialog 配色）
+
+enum CarDialogRole: Equatable {
+    case cancel
+    case primary
+    case destructive
+}
+
+struct CarDialogAction: Identifiable {
+    let id = UUID()
+    let title: String
+    var role: CarDialogRole = .cancel
+    let action: () -> Void
+
+    init(title: String, role: CarDialogRole = .cancel, action: @escaping () -> Void) {
+        self.title = title
+        self.role = role
+        self.action = action
+    }
+}
+
+struct CarConfirmDialog: View {
+    let title: String
+    var message: String? = nil
+    let actions: [CarDialogAction]
+    let onDismiss: () -> Void
+    @Environment(\.carPalette) private var p
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.55)
+                .ignoresSafeArea()
+                .onTapGesture(perform: onDismiss)
+            VStack(spacing: 14) {
+                Text(title)
+                    .font(.car(18, weight: .bold))
+                    .foregroundStyle(p.text)
+                    .multilineTextAlignment(.center)
+                if let message, !message.isEmpty {
+                    Text(message)
+                        .font(.car(13))
+                        .foregroundStyle(p.text2)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HStack(spacing: 10) {
+                    ForEach(actions) { item in
+                        Button {
+                            item.action()
+                        } label: {
+                            Text(item.title)
+                                .font(.car(15, weight: .semibold))
+                                .foregroundStyle(foreground(item.role))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                                .frame(maxWidth: .infinity, minHeight: 46)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                        .fill(background(item.role))
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                        .stroke(stroke(item.role), lineWidth: 1)
+                                )
+                        }
+                        .buttonStyle(PressableButtonStyle())
+                    }
+                }
+            }
+            .padding(22)
+            .frame(maxWidth: 320)
+            .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(p.sheet))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(p.line2, lineWidth: 1))
+            .padding(.horizontal, 36)
+            .accessibilityElement(children: .contain)
+        }
+        .transition(.opacity)
+    }
+
+    private func foreground(_ role: CarDialogRole) -> Color {
+        switch role {
+        case .cancel: return p.text
+        case .primary: return p.accentInk
+        case .destructive: return p.red
+        }
+    }
+
+    private func background(_ role: CarDialogRole) -> Color {
+        switch role {
+        case .cancel: return p.surface2
+        case .primary: return p.accent
+        case .destructive: return p.redSoft
+        }
+    }
+
+    private func stroke(_ role: CarDialogRole) -> Color {
+        switch role {
+        case .cancel: return p.line2
+        case .primary: return Color.clear
+        case .destructive: return p.red.opacity(0.32)
+        }
+    }
+}
+
+/// 整个弹层/全屏页共用的统一表面：即使 presentationBackground 偶发不生效，内容底下也一定是当前色板的底色。
+struct CarSheetSurface: ViewModifier {
+    @Environment(\.carPalette) private var p
+    var fillSheet: Bool = true
+
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background((fillSheet ? p.sheet : p.bg).ignoresSafeArea())
+    }
+}
+
+extension View {
+    /// 放在 sheet 内容最外层，保证背景与当前 theme 色板一致。
+    func carSheetSurface() -> some View {
+        modifier(CarSheetSurface(fillSheet: true))
+    }
+
+    /// 放在全屏页内容最外层，使用页面背景色。
+    func carPageSurface() -> some View {
+        modifier(CarSheetSurface(fillSheet: false))
     }
 }

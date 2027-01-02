@@ -57,6 +57,7 @@ struct PresenceLoginPanel: View {
                         }
                 }
             }
+            .carSheetSurface()
             .environment(\.carPalette, p)
             .preferredColorScheme(p.isDark ? .dark : .light)
             .presentationBackground(p.sheet)

@@ -36,6 +36,8 @@ struct AccountPageView: View {
                                 .foregroundStyle(p.text2)
                                 .frame(width: 32, height: 32)
                                 .background(Circle().fill(p.surface2))
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("关闭")
@@ -45,6 +47,7 @@ struct AccountPageView: View {
                 if account.isLoggedIn {
                     profileCard
                     if showAvatarPicker { avatarPicker }
+                    vehicleSummaryCard
                     if let presence, presence.stage == .ready, presence.normalizedVIN.count != 17 {
                         vehicleChooserCard(presence)
                     }
@@ -76,16 +79,27 @@ struct AccountPageView: View {
         }
         .preferredColorScheme(appearance.preferredScheme())
         .presentationBackground(p.sheet)
-        .alert("退出登录？", isPresented: $showLogoutConfirm) {
-            Button("取消", role: .cancel) {}
-            Button("退出登录", role: .destructive) {
-                Task { await account.logout() }
+        .overlay {
+            if showLogoutConfirm {
+                CarConfirmDialog(
+                    title: "退出登录？",
+                    message: "退出不会改变车辆的车主授权，只清除本机的登录状态。",
+                    actions: [
+                        CarDialogAction(title: "取消", role: .cancel) {
+                            showLogoutConfirm = false
+                        },
+                        CarDialogAction(title: "退出登录", role: .destructive) {
+                            showLogoutConfirm = false
+                            Task { await account.logout() }
+                        }
+                    ],
+                    onDismiss: { showLogoutConfirm = false }
+                )
             }
-        } message: {
-            Text("退出不会改变车辆的车主授权，只清除本机的登录状态。")
         }
         .sheet(item: $localSheet) { item in
             CarSheetContent(item: item)
+                .carSheetSurface()
                 .environmentObject(store)
                 .environmentObject(appearance)
                 .environmentObject(account)
@@ -110,13 +124,15 @@ struct AccountPageView: View {
         }
         .fullScreenCover(isPresented: $showDebug) {
             CarDebugHost()
+                .carPageSurface()
                 .environment(\.carPalette, p)
                 .preferredColorScheme(appearance.preferredScheme())
         }
         .fullScreenCover(isPresented: $showLegacy) {
             GarageRoot(onClose: { showLegacy = false })
-                .environment(\.carPalette, p)
-                .preferredColorScheme(appearance.preferredScheme())
+                .carPageSurface()
+                .environment(\.carPalette, .dark)
+                .preferredColorScheme(.dark)
         }
     }
 
@@ -284,7 +300,37 @@ struct AccountPageView: View {
             .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(p.hairline, lineWidth: 1)))
     }
 
-    // MARK: - 功能入口
+    // MARK: - 车辆摘要 / 功能入口
+
+    private var vehicleSummaryCard: some View {
+        Button {
+            localSheet = .key
+        } label: {
+            HStack(spacing: 12) {
+                Image(p.isDark ? "R7Black" : "R7White")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 78, height: 44)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(store.snapshot.vehicle.model ?? "飞凡 R7")
+                        .font(.car(14, weight: .bold))
+                        .foregroundStyle(p.text)
+                    Text("VIN 尾号 \(store.snapshot.vehicle.vinTail ?? "未知")")
+                        .font(.carNumber(11, weight: .medium))
+                        .foregroundStyle(p.text2)
+                }
+                Spacer(minLength: 8)
+                CarIcon("icon_chevron", size: 12)
+                    .foregroundStyle(p.text3)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
+            .groupCard()
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("当前车辆 \(store.snapshot.vehicle.model ?? "飞凡 R7")，VIN 尾号 \(store.snapshot.vehicle.vinTail ?? "未知")")
+    }
 
     private var menuGroup: some View {
         VStack(spacing: 0) {

@@ -103,92 +103,135 @@ struct TiresDoorsSheet: View {
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
-                CarSheetHeader(title: "胎压与门窗", subtitle: "正常胎压参考 2.3–2.6 bar，以车机提示为准") { dismiss() }
+                CarSheetHeader(title: "胎压与门窗", subtitle: tireSubtitle) { dismiss() }
 
-                VStack(spacing: 10) {
-                    ForEach(CarCorner.allCases, id: \.self) { corner in
-                        tireRow(corner)
-                    }
+                topView
+
+                HStack(spacing: 0) {
+                    statusItem(icon: "icon_lock", text: lockText, warn: false)
+                    Rectangle().fill(p.hairline).frame(width: 1, height: 18)
+                    statusItem(icon: "icon_window", text: windowText, warn: snapshot.security?.anyWindowOpen == true)
+                    Rectangle().fill(p.hairline).frame(width: 1, height: 18)
+                    statusItem(icon: "icon_trunk", text: trunkText, warn: snapshot.security?.trunkOpen == true)
                 }
-                .carCard(padding: 6, radius: 20)
-
-                VStack(spacing: 0) {
-                    statusRow(icon: "icon_lock", title: "车门锁", value: lockText, warn: false)
-                    Divider().overlay(p.hairline)
-                    statusRow(icon: "icon_trunk", title: "后备箱", value: trunkText, warn: snapshot.security?.trunkOpen == true)
-                    Divider().overlay(p.hairline)
-                    statusRow(icon: "icon_window", title: "车窗", value: windowText, warn: snapshot.security?.anyWindowOpen == true)
-                }
-                .carCard(padding: 4, radius: 20)
-
-                Text("胎压低于 2.0 bar 或高于 2.9 bar 会标黄；数值异常时请以车机仪表为准。")
-                    .font(.car(11)).foregroundStyle(p.text3)
+                .padding(.vertical, 14)
+                .background(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous).fill(p.surface)
+                        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(p.hairline, lineWidth: 1))
+                )
             }
             .padding(18)
         }
     }
 
-    private func tireRow(_ corner: CarCorner) -> some View {
-        let reading = snapshot.tires?[corner]
-        let bar = reading?.bar
-        let low = bar.map { $0 < 2.0 } ?? false
-        let high = bar.map { $0 > 2.9 } ?? false
-        return HStack(spacing: 10) {
-            Text(corner.label).font(.car(13, weight: .semibold)).foregroundStyle(p.text2).frame(width: 40, alignment: .leading)
-            Text(bar.map { String(format: "%.2f", $0) } ?? "--")
-                .font(.carNumber(17, weight: .bold))
-                .foregroundStyle(low || high ? p.amber : p.text)
-            Text("bar").font(.car(11, weight: .medium)).foregroundStyle(p.text3)
-            Spacer()
-            Text(reading?.tempC.map { String(format: "%.0f°C", $0) } ?? "--")
-                .font(.car(12, weight: .medium)).foregroundStyle(p.text2)
-            if low || high {
-                Text(low ? "偏低" : "偏高")
-                    .font(.car(11, weight: .bold)).foregroundStyle(p.amber)
-                    .padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(Capsule().fill(p.amberSoft))
-            } else {
-                Text("正常").font(.car(11, weight: .semibold)).foregroundStyle(p.mint)
+    private var tireSubtitle: String {
+        guard let tires = snapshot.tires else { return "胎压未知" }
+        let values = [tires.fl?.bar, tires.fr?.bar, tires.rl?.bar, tires.rr?.bar].compactMap { $0 }
+        if values.isEmpty { return "胎压未知" }
+        if values.contains(where: { $0 < 2.0 || $0 > 2.9 }) { return "胎压异常，请检查" }
+        return "四轮正常"
+    }
+
+    private var topView: some View {
+        ZStack {
+            Ellipse()
+                .fill(
+                    RadialGradient(
+                        colors: [p.isDark ? Color.white.opacity(0.08) : p.accent.opacity(0.10), Color.clear],
+                        center: .center,
+                        startRadius: 8,
+                        endRadius: 150
+                    )
+                )
+                .frame(width: 300, height: 230)
+
+            Image(p.isDark ? "R7TopDark" : "R7TopLight")
+                .resizable()
+                .scaledToFit()
+                .frame(height: 232)
+                .shadow(color: p.isDark ? .black.opacity(0.35) : .black.opacity(0.12), radius: 14, y: 10)
+
+            GeometryReader { geo in
+                let cx = geo.size.width / 2
+                let cy = geo.size.height / 2
+                tireCorner(.frontLeft, alignRight: true)
+                    .frame(width: 72, alignment: .trailing)
+                    .position(x: cx - 106, y: cy - 62)
+                tireCorner(.frontRight, alignRight: false)
+                    .frame(width: 72, alignment: .leading)
+                    .position(x: cx + 106, y: cy - 62)
+                tireCorner(.rearLeft, alignRight: true)
+                    .frame(width: 72, alignment: .trailing)
+                    .position(x: cx - 106, y: cy + 70)
+                tireCorner(.rearRight, alignRight: false)
+                    .frame(width: 72, alignment: .leading)
+                    .position(x: cx + 106, y: cy + 70)
             }
         }
-        .padding(.horizontal, 10)
-        .frame(minHeight: 46)
+        .frame(maxWidth: .infinity)
+        .frame(height: 250)
+        .accessibilityElement(children: .contain)
+    }
+
+    private func tireCorner(_ corner: CarCorner, alignRight: Bool) -> some View {
+        let pressure = snapshot.tires?[corner]?.bar
+        let abnormal = pressure.map { $0 < 2.0 || $0 > 2.9 } ?? false
+        let color = abnormal ? p.amber : p.text
+        return VStack(alignment: alignRight ? .trailing : .leading, spacing: 1) {
+            HStack(alignment: .firstTextBaseline, spacing: 2) {
+                Text(pressure.map { String(format: "%.1f", $0) } ?? "--")
+                    .font(.carNumber(19, weight: .bold))
+                    .foregroundStyle(color)
+                Text("bar")
+                    .font(.car(9.5, weight: .semibold))
+                    .foregroundStyle(abnormal ? p.amber : p.text2)
+            }
+            Text(corner.label)
+                .font(.car(10, weight: .medium))
+                .foregroundStyle(p.text2)
+        }
+        .lineLimit(1)
+        .fixedSize()
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(corner.label)胎压 \(pressure.map { String(format: "%.1f bar", $0) } ?? "未知")")
+    }
+
+    private func statusItem(icon: String, text: String, warn: Bool) -> some View {
+        HStack(spacing: 5) {
+            CarIcon(icon, size: 15)
+                .foregroundStyle(warn ? p.amber : p.text2)
+            Text(text)
+                .font(.car(11.5, weight: .semibold))
+                .foregroundStyle(warn ? p.amber : p.text2)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .frame(maxWidth: .infinity)
     }
 
     private var lockText: String {
         switch snapshot.security?.locked {
-        case .some(true): return "已上锁"
+        case .some(true): return "已锁车"
         case .some(false): return "已解锁"
-        case .none: return "未知"
+        case .none: return "车锁未知"
         }
     }
 
     private var trunkText: String {
         switch snapshot.security?.trunkOpen {
-        case .some(true): return "已打开"
-        case .some(false): return "已关闭"
-        case .none: return "未知"
+        case .some(true): return "后备箱已开"
+        case .some(false): return "后备箱已关"
+        case .none: return "后备箱未知"
         }
     }
 
     private var windowText: String {
         let values = snapshot.security?.windows
         let list = [values?.fl, values?.fr, values?.rl, values?.rr]
-        if list.allSatisfy({ $0 == 0 }) { return "全部关闭" }
-        if list.allSatisfy({ $0 == nil }) { return "未知" }
+        if list.allSatisfy({ $0 == 0 }) { return "车窗已关" }
+        if list.allSatisfy({ $0 == nil }) { return "车窗未知" }
         let open = list.compactMap { $0 }.filter { $0 > 0 }.count
-        return "\(open) 个未关"
-    }
-
-    private func statusRow(icon: String, title: String, value: String, warn: Bool) -> some View {
-        HStack(spacing: 10) {
-            CarIcon(icon, size: 15).foregroundStyle(p.text2).frame(width: 22)
-            Text(title).font(.car(13, weight: .semibold)).foregroundStyle(p.text)
-            Spacer()
-            Text(value).font(.car(13, weight: .semibold)).foregroundStyle(warn ? p.amber : p.text2)
-        }
-        .padding(.horizontal, 12)
-        .frame(minHeight: 44)
+        return "\(open) 个车窗未关"
     }
 }
 
@@ -244,7 +287,7 @@ struct ParkingSheet: View {
                 }
 
                 VStack(spacing: 0) {
-                    infoRow("位置", resolvedPlaceName ?? location?.title ?? (isDemoCoordinate ? "演示位置" : "未知"))
+                    infoRow("位置", resolvedPlaceName ?? location?.displayPlaceLine ?? (isDemoCoordinate ? "演示位置" : "未知"))
                     Divider().overlay(p.hairline)
                     infoRow("停放地", location?.parkedLabel ?? location?.subtitle ?? "未知")
                     Divider().overlay(p.hairline)
@@ -290,7 +333,7 @@ struct ParkingSheet: View {
                         }
                         .frame(maxWidth: .infinity, minHeight: 48)
                     }
-                    .buttonStyle(CarPrimaryButtonStyle())
+                    .buttonStyle(CarSecondaryButtonStyle())
                     .disabled(coordinate == nil)
                 }
 
@@ -299,12 +342,12 @@ struct ParkingSheet: View {
                     dismiss()
                 } label: {
                     HStack(spacing: 8) {
-                        CarIcon("icon_horn_seek", size: 14)
-                        Text("寻车 · 闪灯鸣笛 30 秒")
+                        CarIcon("icon_horn_seek", size: 15)
+                        Text("闪灯鸣笛寻车")
                     }
                     .frame(maxWidth: .infinity, minHeight: 48)
                 }
-                .buttonStyle(CarSecondaryButtonStyle())
+                .buttonStyle(CarPrimaryButtonStyle())
 
                 Text("点「导航到车辆」会打开 Apple 地图并规划到车辆位置的行车路线；地图与坐标以车辆上报为准，不编造位置。")
                     .font(.car(11)).foregroundStyle(p.text3)

@@ -69,6 +69,7 @@ struct DebugDataView: View {
         }) {
             ProbeSheet(snapshotProvider: { center.currentSnapshotLine() },
                        refreshSnapshot: { await center.refreshSnapshotSummaryForProbe() })
+                .carSheetSurface()
                 .environmentObject(center.probeRunner)
                 .environment(\.carPalette, p)
                 .preferredColorScheme(p.isDark ? .dark : .light)
@@ -80,6 +81,7 @@ struct DebugDataView: View {
             center.syncExtraProbeSection()
         }) {
             ExtraProbeSheet(snapshotProvider: { center.currentSnapshotLine() })
+                .carSheetSurface()
                 .environmentObject(center.extraProbeRunner)
                 .environment(\.carPalette, p)
                 .preferredColorScheme(p.isDark ? .dark : .light)
@@ -88,6 +90,7 @@ struct DebugDataView: View {
         }
         .sheet(isPresented: $showAutoLog) {
             AutoEventLogView()
+                .carSheetSurface()
                 .environment(\.carPalette, p)
                 .preferredColorScheme(p.isDark ? .dark : .light)
                 .presentationDetents([.large])
@@ -100,16 +103,43 @@ struct DebugDataView: View {
                 }
             }
             .preferredColorScheme(p.isDark ? .dark : .light)
+            .background(p.sheet.ignoresSafeArea())
             .presentationBackground(p.sheet)
             .presentationDetents([.medium, .large])
         }
-        .confirmationDialog("清空本地采集记录？", isPresented: $showClearConfirm, titleVisibility: .visible) {
-            Button("清空本地采集记录", role: .destructive) {
-                center.clearDebugData()
+        .overlay {
+            if showClearConfirm {
+                CarConfirmDialog(
+                    title: "清空本地采集记录？",
+                    message: "会新建空白轮次并清空当前本地采集记录，不会退出登录，也不会删除已另存的导出文件与车控联调探测记录；采集中清空后旧请求返回的结果会被丢弃。",
+                    actions: [
+                        CarDialogAction(title: "取消", role: .cancel) {
+                            showClearConfirm = false
+                        },
+                        CarDialogAction(title: "清空本地采集记录", role: .destructive) {
+                            showClearConfirm = false
+                            center.clearDebugData()
+                        }
+                    ],
+                    onDismiss: { showClearConfirm = false }
+                )
             }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("会新建空白轮次并清空当前本地采集记录，不会退出登录，也不会删除已另存的导出文件与车控联调探测记录；采集中清空后旧请求返回的结果会被丢弃。")
+            if showNewRoundConfirm {
+                CarConfirmDialog(
+                    title: "新建本次采集？",
+                    message: "会新开空白轮次，不继承旧轮完成度；历史轮次保留在归档中。",
+                    actions: [
+                        CarDialogAction(title: "取消", role: .cancel) {
+                            showNewRoundConfirm = false
+                        },
+                        CarDialogAction(title: "新建空白轮次", role: .primary) {
+                            showNewRoundConfirm = false
+                            center.startNewRound()
+                        }
+                    ],
+                    onDismiss: { showNewRoundConfirm = false }
+                )
+            }
         }
     }
 
@@ -252,14 +282,6 @@ struct DebugDataView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .carCard(padding: 14, radius: 20)
-        .confirmationDialog("新建本次采集？", isPresented: $showNewRoundConfirm, titleVisibility: .visible) {
-            Button("新建空白轮次") {
-                center.startNewRound()
-            }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("会新开空白轮次，不继承旧轮完成度；历史轮次保留在归档中。")
-        }
     }
 
     // MARK: - 现场采集引导

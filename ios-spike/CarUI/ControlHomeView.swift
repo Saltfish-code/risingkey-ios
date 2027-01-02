@@ -47,6 +47,7 @@ struct ControlHomeView: View {
     @State private var seeking = false
     @State private var seekTask: Task<Void, Never>?
     @State private var syncing = false
+    @State private var wakeStartedAt: Date?
     @State private var selectedTrip: TripsPayload.Trip?
     @State private var showAlertDialog = false
     @State private var pendingEnableScene: TravelScene?
@@ -67,8 +68,8 @@ struct ControlHomeView: View {
         Task {
             await store.refreshSnapshot(showSpinner: true)
             syncing = false
-            let msg = store.lastError ?? (store.snapshot.vehicle.online == false ? "已刷新 · 车辆仍离线" : "已刷新")
-            store.showToast(msg)
+            // 离线/在线状态由顶部离线条或在线点持续表达，这里只提示刷新动作本身，避免重复「仍离线」。
+            store.showToast(store.lastError ?? "已刷新")
         }
     }
     /// 是否正在显示遮罩弹窗；根视图据此隐藏横幅、回执浮层和 Dock，避免压在遮罩上面。
@@ -119,8 +120,8 @@ struct ControlHomeView: View {
 
     private var locationLine: String {
         guard let loc = snapshot.location else { return "位置未知" }
-        let parts = [loc.title, loc.parkedLabel].compactMap { $0 }.filter { !$0.isEmpty }
-        return parts.isEmpty ? "位置未知" : parts.joined(separator: " · ")
+        if let line = loc.displayPlaceLine { return line }
+        return "位置未知"
     }
 
     var body: some View {
@@ -133,6 +134,7 @@ struct ControlHomeView: View {
                     if snapshot.vehicle.online == false {
                         offlineStrip
                             .padding(.top, 8)
+                            .transition(.move(edge: .top).combined(with: .opacity))
                     }
 
                     hero
@@ -141,14 +143,22 @@ struct ControlHomeView: View {
                     quickSlots
                         .padding(.top, 10)
 
+                    keyStatusStrip
+                        .padding(.top, 10)
+
                     climateCard
                         .padding(.top, 10)
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 6)
                 .padding(.bottom, 96)
+                .animation(.easeInOut(duration: 0.22), value: snapshot.vehicle.online)
             }
             .scrollBounceBehavior(.basedOnSize)
+            .refreshable {
+                await store.refreshSnapshot(showSpinner: true)
+                store.showToast(store.lastError ?? "已刷新")
+            }
 
             if showTrunkConfirm {
                 trunkConfirmOverlay
@@ -167,8 +177,12 @@ struct ControlHomeView: View {
         .onChange(of: snapshot.climate?.targetC) { _, target in
             if let target { CarClimateMemory.remember(target: target) }
         }
+        .onChange(of: store.isWaking) { _, waking in
+            wakeStartedAt = waking ? Date() : nil
+        }
         .sheet(item: $selectedTrip) { trip in
             TripDetailSheet(trip: trip)
+                .carSheetSurface()
                 .environmentObject(store)
                 .environment(\.carPalette, p)
                 .preferredColorScheme(p.isDark ? .dark : .light)
@@ -178,11 +192,18 @@ struct ControlHomeView: View {
         .onDisappear { seekTask?.cancel() }
     }
 
+    private var cacheBannerText: String {
+        guard let date = snapshot.vehicle.lastSyncAt else { return "车辆离线，显示最近缓存" }
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm"
+        return "车辆离线 · 缓存于 \(formatter.string(from: date))"
+    }
+
     private var offlineStrip: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 CarIcon("icon_wifi_off", size: 14).font(.system(size: 12, weight: .semibold))
-                Text("车辆离线，显示最近缓存").font(.car(12, weight: .semibold))
+                Text(cacheBannerText).font(.car(12, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
                 Spacer(minLength: 4)
                 Button {
                     guard !store.isWaking else { return }
@@ -191,7 +212,13 @@ struct ControlHomeView: View {
                     HStack(spacing: 6) {
                         if store.isWaking {
                             ProgressView().controlSize(.small).tint(p.accent)
-                            Text("唤醒中…").font(.car(12, weight: .bold)).foregroundStyle(p.accent)
+                            TimelineView(.periodic(from: .now, by: 1)) { context in
+                                let elapsed = max(0, Int(context.date.timeIntervalSince(wakeStartedAt ?? context.date)))
+                                Text("唤醒中… \(elapsed)s")
+                                    .font(.car(12, weight: .bold))
+                                    .foregroundStyle(p.accent)
+                                    .monospacedDigit()
+                            }
                         } else {
                             Text("唤醒").font(.car(12, weight: .bold)).foregroundStyle(p.accent)
                         }
@@ -201,12 +228,6 @@ struct ControlHomeView: View {
                 .buttonStyle(.plain)
                 .disabled(store.isWaking)
                 .accessibilityLabel(store.isWaking ? "正在唤醒车辆" : "唤醒车辆")
-            }
-            if let status = store.wakeStatusText, !status.isEmpty {
-                Text(status)
-                    .font(.car(11, weight: .medium))
-                    .foregroundStyle(p.amber)
-                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .foregroundStyle(p.amber)
@@ -233,11 +254,12 @@ struct ControlHomeView: View {
                         if isSyncing {
                             ProgressView()
                                 .controlSize(.small)
-                                .frame(width: 32, height: 32)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
                         } else {
                             CarIcon("icon_refresh", size: 16)
                                 .foregroundStyle(p.text2)
-                                .frame(width: 32, height: 32)
+                                .frame(width: 44, height: 44)
                                 .contentShape(Rectangle())
                         }
                     }
@@ -250,7 +272,7 @@ struct ControlHomeView: View {
                         } label: {
                             CarIcon("icon_alert", size: 15)
                                 .foregroundStyle(p.amber)
-                                .frame(width: 32, height: 32)
+                                .frame(width: 44, height: 44)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -273,16 +295,23 @@ struct ControlHomeView: View {
             }
             Spacer(minLength: 8)
             Button(action: openAccount) {
-                if account.isLoggedIn {
-                    AvatarView(preset: account.avatarPreset, photo: account.avatarPhoto, size: 34)
-                } else {
-                    ZStack {
-                        Circle().fill(p.surface2)
-                        CarIcon("icon_user", size: 16)
-                            .foregroundStyle(p.text)
+                HStack(spacing: 5) {
+                    Text(account.isLoggedIn ? "我的" : "登录")
+                        .font(.car(11, weight: .semibold))
+                        .foregroundStyle(p.text2)
+                    if account.isLoggedIn {
+                        AvatarView(preset: account.avatarPreset, photo: account.avatarPhoto, size: 34)
+                    } else {
+                        ZStack {
+                            Circle().fill(p.surface2)
+                            CarIcon("icon_user", size: 16)
+                                .foregroundStyle(p.text)
+                        }
+                        .frame(width: 34, height: 34)
                     }
-                    .frame(width: 34, height: 34)
                 }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(account.isLoggedIn ? "我的账号" : "未登录，去登录")
@@ -359,6 +388,18 @@ struct ControlHomeView: View {
                 .buttonStyle(.plain)
                 .padding(.top, 6)
                 .accessibilityLabel("查看上次行程详情")
+            } else {
+                HStack(spacing: 4) {
+                    CarIcon("icon_route", size: 12)
+                        .foregroundStyle(p.text3)
+                    Text("上次行程 · 暂无数据")
+                        .font(.car(11, weight: .medium))
+                        .foregroundStyle(p.text3)
+                        .lineLimit(1)
+                }
+                .frame(height: 20)
+                .padding(.top, 6)
+                .accessibilityLabel("上次行程暂无数据")
             }
         }
     }
@@ -387,7 +428,19 @@ struct ControlHomeView: View {
             openVehicle()
         } label: {
             ZStack {
-                // 原型：径向 glow + 底部阴影，车图居中（约 356×125），无白框。
+                // 原型：径向 glow + 底部阴影，车图居中（约 356×125），无白框；夜间叠加冷色轮廓光。
+                if p.isDark {
+                    Ellipse()
+                        .fill(
+                            RadialGradient(colors: [Color(hex: 0x9CC4FF).opacity(0.24), Color.clear],
+                                           center: .center,
+                                           startRadius: 24,
+                                           endRadius: 190)
+                        )
+                        .frame(width: 332, height: 150)
+                        .blur(radius: 16)
+                        .offset(y: 2)
+                }
                 EllipticalGradient(colors: [p.glow, Color.clear],
                                    center: .center,
                                    startRadiusFraction: 0,
@@ -412,6 +465,7 @@ struct ControlHomeView: View {
                     .scaledToFit()
                     .frame(maxWidth: 356, maxHeight: 125)
                     .shadow(color: p.carShadowSoft.opacity(p.isDark ? 1 : 0.55), radius: 16, x: 0, y: 12)
+                    .shadow(color: p.isDark ? Color(hex: 0x9CC4FF).opacity(0.38) : .clear, radius: 18)
             }
             .frame(maxWidth: .infinity)
             .frame(height: 176)
@@ -464,7 +518,7 @@ struct ControlHomeView: View {
                         CarIcon(logSymbol(op.status), size: 11)
                             .foregroundStyle(logTint(op.status))
                     }
-                    Text(op.label)
+                    Text("上次操作 · \(op.label)")
                         .font(.car(10.5, weight: .semibold))
                         .foregroundStyle(p.text2)
                         .lineLimit(1)
@@ -544,6 +598,7 @@ struct ControlHomeView: View {
                 quickSlot(icon: lockIcon, title: lockTitle, active: locked == false, activeColor: p.accent, activeSoft: p.accentSoft, loading: lockPending)
             }
             .frame(maxWidth: .infinity)
+            .allowsHitTesting(!lockPending)
             .accessibilityElement(children: .combine)
             .accessibilityLabel(lockTitle)
             .accessibilityHint(locked == false ? "单击上锁，长按解锁" : "长按 0.6 秒解锁")
@@ -553,7 +608,7 @@ struct ControlHomeView: View {
             } label: {
                 quickSlot(icon: "icon_window", title: windowTitle, active: windowsOpen, activeColor: p.accent, activeSoft: p.accentSoft)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableButtonStyle())
             .frame(maxWidth: .infinity)
             .accessibilityLabel(windowTitle)
             .accessibilityHint("打开车窗控制")
@@ -567,7 +622,7 @@ struct ControlHomeView: View {
             } label: {
                 quickSlot(icon: "icon_trunk", title: trunkTitle, active: snapshot.security?.trunkOpen == true, activeColor: p.accent, activeSoft: p.accentSoft)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableButtonStyle())
             .frame(maxWidth: .infinity)
             .accessibilityLabel(trunkTitle)
             .accessibilityHint("打开后备箱")
@@ -579,7 +634,8 @@ struct ControlHomeView: View {
                           title: seeking ? "寻车中" : "寻车",
                           active: seeking, activeColor: p.accent, activeSoft: p.accentSoft)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableButtonStyle())
+            .disabled(store.isCommandBusy && !seeking)
             .frame(maxWidth: .infinity)
             .accessibilityLabel(seeking ? "寻车中" : "寻车")
             .accessibilityHint(seeking ? "再次点击停止" : "闪灯鸣笛")
@@ -687,6 +743,80 @@ struct ControlHomeView: View {
         }
     }
 
+    // MARK: - 数字钥匙状态常驻条（核心卖点首页可见，点开数字钥匙弹层）
+
+    private var keyStatusText: String {
+        let key = store.keyState
+        switch key.bleState {
+        case .connecting: return "正在连接车辆…"
+        case .scanning: return "正在寻找车辆…"
+        default: break
+        }
+        if key.connected {
+            var parts = ["已连接"]
+            parts.append(key.passiveArmed ? "无感已开启" : "无感未开启")
+            parts.append("灵敏度 \(key.sensitivity.label)")
+            return parts.joined(separator: " · ")
+        }
+        return key.passiveArmed ? "无感已开启 · 未连接" : "未连接"
+    }
+
+    private var keyStatusIconColor: Color {
+        let key = store.keyState
+        if key.connected && key.keyStatus == .active { return p.accent }
+        if key.bleState == .connecting || key.bleState == .scanning { return p.amber }
+        return p.text2
+    }
+
+    private var keyStatusStrip: some View {
+        Button {
+            openSheet(.key)
+        } label: {
+            HStack(spacing: 10) {
+                ZStack {
+                    Circle().fill(p.surface2).frame(width: 34, height: 34)
+                    if store.keyState.bleState == .connecting || store.keyState.bleState == .scanning {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        CarIcon("icon_key_bold", size: 16)
+                            .foregroundStyle(keyStatusIconColor)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("数字钥匙")
+                        .font(.car(12, weight: .semibold))
+                        .foregroundStyle(p.text)
+                    Text(keyStatusText)
+                        .font(.car(10.5, weight: .medium))
+                        .foregroundStyle(p.text2)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+                Spacer(minLength: 6)
+                if store.keyState.connected && store.keyState.keyStatus == .active {
+                    Text("正常")
+                        .font(.car(10, weight: .bold))
+                        .foregroundStyle(p.mint)
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(Capsule().fill(p.mintSoft))
+                }
+                CarIcon("icon_chevron", size: 11)
+                    .foregroundStyle(p.text3)
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 50)
+            .background(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(p.surface)
+                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(p.hairline, lineWidth: 1))
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableButtonStyle())
+        .accessibilityLabel("数字钥匙，\(keyStatusText)")
+        .accessibilityHint("打开数字钥匙设置")
+    }
+
     // MARK: - 智慧空调摘要卡（原型 .cabin-panel）
 
     private var climateCard: some View {
@@ -723,6 +853,14 @@ struct ControlHomeView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(schedule.text)，查看智慧出行")
+                Button { openSmartPage(.climate, nil) } label: {
+                    CarIcon("icon_chevron", size: 11)
+                        .foregroundStyle(p.text3)
+                        .frame(width: 22, height: 26)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("打开智慧空调")
             }
             .frame(height: 26)
             .padding(.leading, 8)
@@ -736,6 +874,7 @@ struct ControlHomeView: View {
                     acColumn
                 }
                 .buttonStyle(.plain)
+                .disabled(store.isCommandBusy)
                 .accessibilityLabel(snapshot.climate?.power == true ? "关闭空调" : "开启空调，沿用上次温度")
 
                 Button {
@@ -783,8 +922,12 @@ struct ControlHomeView: View {
                 Circle()
                     .fill(acIsOn ? p.accentSoft : p.surface2)
                     .frame(width: 30, height: 30)
-                CarIcon("icon_power", size: 18)
-                    .foregroundStyle(acIsOn ? p.accent : p.text2)
+                if store.isCommandBusy {
+                    ProgressView().controlSize(.small).tint(acIsOn ? p.accent : p.text2)
+                } else {
+                    CarIcon("icon_power", size: 18)
+                        .foregroundStyle(acIsOn ? p.accent : p.text2)
+                }
             }
             Text(climateTitle)
                 .font(.car(11, weight: .semibold))
@@ -895,7 +1038,7 @@ struct ControlHomeView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(syncing)
+        .disabled(syncing || store.isCommandBusy)
         .accessibilityLabel(a11yLabel)
     }
 

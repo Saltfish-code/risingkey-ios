@@ -7,6 +7,9 @@ enum CarChargeCommand: Equatable {
     case limit80, limit90, limit100
     case current16A, currentMax
     case reserveOn, reserveOff
+    case reserveOnAt(start: String, end: String)
+    case reserveOffAt(start: String, end: String)
+    case reserveSetAt(start: String, end: String)
     case dischargeStart, dischargeStop
 
     var path: String {
@@ -19,7 +22,7 @@ enum CarChargeCommand: Equatable {
             return "car/charge/onChargeEndElectric"
         case .current16A, .currentMax:
             return "car/charge/chargeElectricCurrent"
-        case .reserveOn, .reserveOff:
+        case .reserveOn, .reserveOff, .reserveOnAt, .reserveOffAt, .reserveSetAt:
             return "car/charge/pepareChargeSetting"
         case .dischargeStart, .dischargeStop:
             return "car/charge/discharge"
@@ -52,6 +55,15 @@ enum CarChargeCommand: Equatable {
         case .reserveOff:
             return ["startTime": .string("00:00"), "endTime": .string("07:59"),
                     "prepareStatus": .int(0), "isEndCharge": .int(0), "actionType": .int(1)]
+        case .reserveOnAt(let start, let end):
+            return ["startTime": .string(start), "endTime": .string(end),
+                    "prepareStatus": .int(1), "isEndCharge": .int(0), "actionType": .int(1)]
+        case .reserveOffAt(let start, let end):
+            return ["startTime": .string(start), "endTime": .string(end),
+                    "prepareStatus": .int(0), "isEndCharge": .int(0), "actionType": .int(1)]
+        case .reserveSetAt(let start, let end):
+            return ["startTime": .string(start), "endTime": .string(end),
+                    "prepareStatus": .int(1), "isEndCharge": .int(0), "actionType": .int(2)]
         case .dischargeStart:
             return ["dischargeStatus": .int(1)]
         case .dischargeStop:
@@ -72,6 +84,9 @@ enum CarChargeCommand: Equatable {
         case .currentMax: return "充电电流 MAX"
         case .reserveOn: return "预约充电 00:00–07:59 开启"
         case .reserveOff: return "预约充电关闭"
+        case .reserveOnAt(let start, let end): return "预约充电 \(start)–\(end) 开启"
+        case .reserveOffAt: return "预约充电关闭"
+        case .reserveSetAt(let start, let end): return "设置预约充电 \(start)–\(end)"
         case .dischargeStart: return "开始放电"
         case .dischargeStop: return "停止放电"
         }
@@ -91,6 +106,9 @@ enum CarChargeCommand: Equatable {
         case .currentMax: return "charge.currentMax"
         case .reserveOn: return "charge.reserveOn"
         case .reserveOff: return "charge.reserveOff"
+        case .reserveOnAt: return "charge.reserveOnAt"
+        case .reserveOffAt: return "charge.reserveOffAt"
+        case .reserveSetAt: return "charge.reserveSetAt"
         case .dischargeStart: return "charge.dischargeStart"
         case .dischargeStop: return "charge.dischargeStop"
         }

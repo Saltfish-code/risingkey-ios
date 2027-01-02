@@ -27,15 +27,25 @@ struct AutoEventLogView: View {
             .padding(.bottom, 30)
         }
         .background(p.sheet.ignoresSafeArea())
-        .confirmationDialog("清空自动记录？", isPresented: $showClearConfirm, titleVisibility: .visible) {
-            Button("清空自动记录", role: .destructive) {
-                copiedTask?.cancel()
-                copiedLabel = nil
-                recorder.clear()
+        .overlay {
+            if showClearConfirm {
+                CarConfirmDialog(
+                    title: "清空自动记录？",
+                    message: "会删除本机保存的全部自动记录（Documents/RisingKeyAutoEvents.json）；不影响现有调试页的采集数据和探测记录，也不会退出登录。",
+                    actions: [
+                        CarDialogAction(title: "取消", role: .cancel) {
+                            showClearConfirm = false
+                        },
+                        CarDialogAction(title: "清空自动记录", role: .destructive) {
+                            showClearConfirm = false
+                            copiedTask?.cancel()
+                            copiedLabel = nil
+                            recorder.clear()
+                        }
+                    ],
+                    onDismiss: { showClearConfirm = false }
+                )
             }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("会删除本机保存的全部自动记录（Documents/RisingKeyAutoEvents.json）；不影响现有调试页的采集数据和探测记录，也不会退出登录。")
         }
         .onDisappear {
             copiedTask?.cancel()

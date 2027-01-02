@@ -26,10 +26,15 @@ struct VehiclePageView: View {
                 }
             }
             .scrollBounceBehavior(.basedOnSize)
+            .refreshable {
+                await store.refreshAll()
+                store.showToast(store.lastError ?? "已刷新")
+            }
             .padding(.horizontal, 18)
         }
         .sheet(item: $selectedTrip) { trip in
             TripDetailSheet(trip: trip)
+                .carSheetSurface()
                 .environmentObject(store)
                 .environment(\.carPalette, p)
                 .preferredColorScheme(p.isDark ? .dark : .light)
@@ -127,7 +132,7 @@ struct VehiclePageView: View {
                 Ellipse()
                     .fill(
                         RadialGradient(
-                            colors: [p.isDark ? Color.white.opacity(0.08) : p.accent.opacity(0.10), Color.clear],
+                            colors: [p.isDark ? Color(hex: 0x9CC4FF).opacity(0.20) : p.accent.opacity(0.10), Color.clear],
                             center: .center,
                             startRadius: 8,
                             endRadius: 150
@@ -140,6 +145,7 @@ struct VehiclePageView: View {
                     .scaledToFit()
                     .frame(height: 238)
                     .shadow(color: p.isDark ? .black.opacity(0.35) : .black.opacity(0.12), radius: 14, y: 10)
+                    .shadow(color: p.isDark ? Color(hex: 0x9CC4FF).opacity(0.30) : .clear, radius: 18)
 
                 GeometryReader { geo in
                     let cx = geo.size.width / 2
@@ -213,10 +219,6 @@ struct VehiclePageView: View {
                 }
                 CarBatteryBar(soc: snapshot.battery?.soc, charging: snapshot.charging == true, height: 5)
                 HStack {
-                    Text(energyStateLine)
-                        .font(.car(11, weight: .medium))
-                        .foregroundStyle(p.text3)
-                        .lineLimit(1)
                     Spacer()
                     Text(energyHintText)
                         .font(.car(11, weight: .bold))
@@ -424,7 +426,7 @@ struct VehiclePageView: View {
     }
 
     private var parkingSummary: String {
-        snapshot.location?.parkedLabel ?? snapshot.location?.title ?? "未知"
+        snapshot.location?.displayPlaceLine ?? "未知"
     }
 
     private func detailRow(icon: String, title: String, value: String, action: @escaping () -> Void) -> some View {
@@ -543,6 +545,16 @@ struct VehiclePageView: View {
                     Text("暂无行程记录").font(.car(13, weight: .semibold)).foregroundStyle(p.text2)
                     Text("行程数据需要本地采样或后续接入官方行程接口。")
                         .font(.car(11)).foregroundStyle(p.text3).multilineTextAlignment(.center)
+                    Button("刷新行程") {
+                        Task { await store.refreshTrips() }
+                    }
+                    .font(.car(12, weight: .semibold))
+                    .foregroundStyle(p.accent)
+                    .frame(minHeight: 36)
+                    .padding(.horizontal, 16)
+                    .background(Capsule().fill(p.surface2))
+                    .buttonStyle(.plain)
+                    .padding(.top, 2)
                 }
                 .frame(maxWidth: .infinity, minHeight: 100)
             } else {

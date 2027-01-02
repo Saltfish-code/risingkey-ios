@@ -99,3 +99,17 @@
 6. Toast：触发 toast，在根页面（Dock 上方）、sheet 内（底部按钮上方）各看一次，确认文字可读、不和 Dock/按钮重叠。
 7. 离线横幅与预览条：确认 `CarPreviewStrip` 与新增的顶部避让不互相挤压。
 8. 若复现出具体是哪一个弹层/哪一种外观下黑屏，把截图和步骤补到本文件下面，方便集成会话和前端会话对齐。
+
+## 前端后续补丁：统一弹层表面与自绘确认弹窗（feat/frontend 本地提交，待 main 合并）
+
+针对“不只是智慧空调的 Toast，其他弹窗也发黑/看不到字”的反馈，本轮把弹层分成三类逐项兜底：
+
+1. **所有 CarUI 的 `.sheet` / `.fullScreenCover`**：内容最外层统一加 `.carSheetSurface()`（`p.sheet.ignoresSafeArea()`）或 `.carPageSurface()`（`p.bg.ignoresSafeArea()`），同时保留 `.presentationBackground(p.sheet)`、`.preferredColorScheme(...)` 与 `carPalette` 注入。即使嵌套 sheet 或某些系统版本上 `presentationBackground` 不生效，内容底下也一定是当前色板底色。覆盖：根 sheet、账号内二级 sheet、两处行程详情、SmartClimate 的时间编辑/执行记录、验证码 sheet、Debug 的 Probe/ExtraProbe/AutoLog/分享 sheet、SmartClimate 全屏、CarDebugHost 全屏、旧版车库全屏。
+2. **所有 CarUI 的系统 `.alert` / `.confirmationDialog` 改为自绘 `CarConfirmDialog`**（CarPalette 的 `p.sheet` 卡片、`p.text`/`p.text2` 文案、`p.surface2`/`p.accent`/`p.redSoft` 按钮、黑色遮罩；不用系统弹窗配色）：
+   - 账号页退出登录确认（原 `.alert("退出登录？")`）
+   - 数据采集页清空本地采集记录确认（原 `confirmationDialog`）
+   - 数据采集页新建本次采集确认（原 `confirmationDialog`）
+   - 自动记录页清空自动记录确认（原 `confirmationDialog`）
+3. **旧版车库（GarageRoot）**：从账号页或快捷方式进入时统一强制 `.preferredColorScheme(.dark)` + `.environment(\.carPalette, .dark)` + `.carPageSurface()`，与旧版 R7Theme 的深色写死配色保持一致，避免旧界面的系统 sheet/弹窗在系统浅色外观下错位发黑。
+
+仍待真机复核：旧版车库内部（Field/Snapshot 等旧页面）自身的系统 `.confirmationDialog`、系统分享面板，以及四种外观组合下的全部弹层截图。若某处仍发黑，请补充具体入口和外观组合。

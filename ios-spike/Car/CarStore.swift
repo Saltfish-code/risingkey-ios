@@ -121,7 +121,7 @@ final class CarStore: ObservableObject {
             scene.enabledPeriods.map { (scene.name, $0) }
         }
         guard let first = candidates.min(by: { ($0.1.hour, $0.1.minutes) < ($1.1.hour, $1.1.minutes) }) else { return nil }
-        return "智能出行 · \(first.0) 已预约 · \(first.1.timeText)"
+        return "智慧出行 · \(first.0) 已预约 · \(first.1.timeText)"
     }
 
     var latestTrip: TripsPayload.Trip? { trips.trips.first }

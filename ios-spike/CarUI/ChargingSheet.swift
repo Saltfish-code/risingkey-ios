@@ -6,15 +6,47 @@ struct ChargingSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.carPalette) private var p
 
+    @State private var reserveStart: Date = Calendar.current.date(bySettingHour: 0, minute: 0, second: 0, of: Date()) ?? Date()
+    @State private var reserveEnd: Date = Calendar.current.date(bySettingHour: 7, minute: 59, second: 0, of: Date()) ?? Date()
+    @State private var didLoadReserveTimes = false
+    @State private var reserveEnabledDraft: Bool?
+
     private var snapshot: CarSnapshot { store.snapshot }
     private var charging: Bool? { snapshot.charging }
 
-    /// 预约充电开关直接读写车端快照，不在本地保留草稿。
+    private static func timeText(_ date: Date) -> String {
+        let comps = Calendar.current.dateComponents([.hour, .minute], from: date)
+        let hour = comps.hour ?? 0
+        let minute = comps.minute ?? 0
+        return String(format: "%02d:%02d", hour, minute)
+    }
+
+    private static func timeDate(_ text: String?) -> Date? {
+        guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+        let parts = text.split(separator: ":")
+        guard parts.count == 2, let hour = Int(parts[0]), let minute = Int(parts[1]) else { return nil }
+        var comps = Calendar.current.dateComponents([.year, .month, .day], from: Date())
+        comps.hour = hour
+        comps.minute = minute
+        comps.second = 0
+        return Calendar.current.date(from: comps)
+    }
+
+    /// 预约充电开关使用本地草稿，避免直接绑定快照导致点击后立刻弹回。
     private var reserveBinding: Binding<Bool> {
         Binding(
-            get: { snapshot.battery?.reserveEnabled ?? false },
+            get: { reserveEnabledDraft ?? snapshot.battery?.reserveEnabled ?? false },
             set: { newValue in
-                _ = store.sendCharge(newValue ? .reserveOn : .reserveOff)
+                if Self.timeText(reserveStart) == Self.timeText(reserveEnd) {
+                    store.showToast("开始时间和结束时间不能相同")
+                    return
+                }
+                let adm = store.sendCharge(
+                    newValue
+                        ? .reserveOnAt(start: Self.timeText(reserveStart), end: Self.timeText(reserveEnd))
+                        : .reserveOffAt(start: Self.timeText(reserveStart), end: Self.timeText(reserveEnd))
+                )
+                reserveEnabledDraft = adm.isAccepted ? newValue : nil
             }
         )
     }
@@ -42,6 +74,31 @@ struct ChargingSheet: View {
                     .padding(.top, 2)
             }
             .padding(18)
+        }
+        .onAppear {
+            guard !didLoadReserveTimes else { return }
+            if let start = Self.timeDate(snapshot.battery?.reserveStart) {
+                reserveStart = start
+            }
+            if let end = Self.timeDate(snapshot.battery?.reserveEnd) {
+                reserveEnd = end
+            }
+            didLoadReserveTimes = true
+        }
+        .onChange(of: snapshot.battery?.reserveStart) { _, newValue in
+            if let start = Self.timeDate(newValue) {
+                reserveStart = start
+            }
+        }
+        .onChange(of: snapshot.battery?.reserveEnd) { _, newValue in
+            if let end = Self.timeDate(newValue) {
+                reserveEnd = end
+            }
+        }
+        .onChange(of: store.activeReceipt) { _, newValue in
+            if let receipt = newValue, receipt.commandType.hasPrefix("charge.reserve"), receipt.isTerminal {
+                reserveEnabledDraft = nil
+            }
         }
     }
 
@@ -170,11 +227,14 @@ struct ChargingSheet: View {
                     Text("预约充电")
                         .font(.car(15, weight: .bold))
                         .foregroundStyle(p.text)
-                    Text("预设时段 00:00–07:59")
+                    Text("预设 00:00–07:59，可修改起止时间")
                         .font(.car(12))
                         .foregroundStyle(p.text3)
                 }
                 Spacer()
+                if store.isCommandBusy {
+                    ProgressView().controlSize(.small)
+                }
                 Toggle("", isOn: reserveBinding)
                     .labelsHidden()
                     .tint(p.mint)
@@ -182,15 +242,58 @@ struct ChargingSheet: View {
                     .accessibilityLabel("预约充电")
             }
             Divider().overlay(p.hairline).padding(.vertical, 14)
+
             HStack(alignment: .firstTextBaseline) {
-                Text("车端预约时段")
+                Text("开始时间")
                     .font(.car(14, weight: .semibold))
                     .foregroundStyle(p.text2)
                 Spacer()
-                Text(reserveTimeText)
-                    .font(.carNumber(15, weight: .bold))
-                    .foregroundStyle(p.text)
+                DatePicker("开始时间", selection: $reserveStart, displayedComponents: .hourAndMinute)
+                    .labelsHidden()
+                    .environment(\.locale, Locale(identifier: "zh_CN"))
             }
+            .padding(.bottom, 10)
+
+            HStack(alignment: .firstTextBaseline) {
+                Text("结束时间")
+                    .font(.car(14, weight: .semibold))
+                    .foregroundStyle(p.text2)
+                Spacer()
+                DatePicker("结束时间", selection: $reserveEnd, displayedComponents: .hourAndMinute)
+                    .labelsHidden()
+                    .environment(\.locale, Locale(identifier: "zh_CN"))
+            }
+            .padding(.bottom, 10)
+
+            Text("车端当前：\(reserveTimeText)")
+                .font(.car(12, weight: .medium))
+                .foregroundStyle(p.text3)
+                .padding(.bottom, 12)
+
+            Button {
+                if Self.timeText(reserveStart) == Self.timeText(reserveEnd) {
+                    store.showToast("开始时间和结束时间不能相同")
+                    return
+                }
+                let adm = store.sendCharge(.reserveSetAt(start: Self.timeText(reserveStart), end: Self.timeText(reserveEnd)))
+                if adm.isAccepted {
+                    reserveEnabledDraft = true
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    if store.isCommandBusy {
+                        ProgressView().controlSize(.small).tint(p.accentInk)
+                        Text("指令执行中…")
+                    } else {
+                        Text("保存预约时段")
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(CarPrimaryButtonStyle())
+            .disabled(store.isCommandBusy)
+            .opacity(store.isCommandBusy ? 0.5 : 1)
+            .accessibilityLabel("保存预约时段")
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -264,6 +367,7 @@ struct ChargingSheet: View {
             .padding(.bottom, 14)
 
             Button {
+                guard startBlockedReason == nil else { return }
                 _ = store.sendCharge(charging == true ? .stop : .start)
             } label: {
                 HStack(spacing: 8) {
@@ -278,10 +382,10 @@ struct ChargingSheet: View {
                 .frame(maxWidth: .infinity, minHeight: 48)
             }
             .buttonStyle(CarPrimaryButtonStyle())
-            .disabled(store.isCommandBusy)
-            .opacity(store.isCommandBusy ? 0.7 : 1)
+            .disabled(store.isCommandBusy || startBlockedReason != nil)
+            .opacity((store.isCommandBusy || startBlockedReason != nil) ? 0.5 : 1)
 
-            Text(chargingNote)
+            Text(startBlockedReason ?? chargingNote)
                 .font(.car(12))
                 .foregroundStyle(p.text3)
                 .frame(maxWidth: .infinity)
@@ -294,6 +398,13 @@ struct ChargingSheet: View {
                 .fill(p.surface)
                 .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(p.hairline, lineWidth: 1))
         )
+    }
+
+    /// 明确未插枪（bmsChargeStatus=0）时禁止开始充电，避免高亮主按钮点下发不可执行指令。
+    private var startBlockedReason: String? {
+        if charging == true { return nil }
+        if snapshot.battery?.chargeStatusCode == 0 { return "当前未插枪，请插枪后再开始充电。" }
+        return nil
     }
 
     private var chargingNote: String {
@@ -322,7 +433,7 @@ struct ChargingSheet: View {
             Text(title)
                 .font(.car(13, weight: selected ? .bold : .semibold))
                 .foregroundStyle(selected ? p.accentInk : p.text)
-                .frame(maxWidth: .infinity, minHeight: 40)
+                .frame(maxWidth: .infinity, minHeight: 44)
                 .background(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .fill(selected ? p.accent : p.surface2)

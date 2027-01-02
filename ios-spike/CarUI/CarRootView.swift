@@ -102,11 +102,17 @@ struct CarRootView: View {
             }
         }
         .overlay(alignment: .bottom) {
-            CarToastLayer(bottomPadding: 86)
+            CarToastLayer(bottomPadding: 86, dedupeReceipt: true)
                 .animation(.easeOut(duration: 0.2), value: store.toast)
         }
         .onPreferenceChange(CarModalActiveKey.self) { active in
             modalActive = active
+        }
+        .sensoryFeedback(.success, trigger: store.activeReceipt) { _, receipt in
+            appearance.hapticsEnabled && receipt?.status == .confirmed
+        }
+        .sensoryFeedback(.error, trigger: store.activeReceipt) { _, receipt in
+            appearance.hapticsEnabled && (receipt?.status == .failed || receipt?.status == .timeout)
         }
         // 复核横幅与回执浮层放进顶部安全区插入视图：出现时把内容向下推，不再盖住页面。
         .safeAreaInset(edge: .top, spacing: 6) {
@@ -128,6 +134,7 @@ struct CarRootView: View {
         .environmentObject(probeRunner)
         .sheet(item: $sheet) { item in
             CarSheetContent(item: item)
+                .carSheetSurface()
                 .environmentObject(store)
                 .environmentObject(appearance)
                 .environmentObject(account)
@@ -139,6 +146,7 @@ struct CarRootView: View {
         }
         .fullScreenCover(isPresented: $showSmartPage) {
             SmartClimateRootView(initialTab: smartTab, initialSceneId: smartSceneId)
+                .carPageSurface()
                 .environmentObject(store)
                 .environmentObject(appearance)
                 .environmentObject(account)
@@ -224,13 +232,11 @@ struct CarSheetContent: View {
             CarToastLayer(bottomPadding: 18)
                 .animation(.easeOut(duration: 0.2), value: store.toast)
         }
-        // 横幅与回执浮层放在顶部安全区插入视图，弹层内容不会被遮住。
+        // 弹层内只用 Toast + 按钮/内联状态反馈；不再叠加根级回执卡，避免回执卡占顶部、遮住弹层标题或与 Toast 重复。
         .safeAreaInset(edge: .top, spacing: 6) {
-            VStack(spacing: 8) {
+            if store.needsReview && store.activeReceipt == nil {
                 CarReviewBanner()
-                CarReceiptOverlay()
             }
-            .animation(.easeOut(duration: 0.2), value: store.activeReceipt)
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             if store.service.isMock {

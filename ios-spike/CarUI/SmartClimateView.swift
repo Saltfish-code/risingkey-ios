@@ -45,12 +45,8 @@ struct SmartClimateRootView: View {
             modalActive = active
         }
         .safeAreaInset(edge: .top, spacing: 6) {
-            if !modalActive {
-                VStack(spacing: 8) {
-                    CarReviewBanner()
-                    CarReceiptOverlay()
-                }
-                .animation(.easeOut(duration: 0.2), value: store.activeReceipt)
+            if !modalActive && store.needsReview && store.activeReceipt == nil {
+                CarReviewBanner()
             }
         }
         .onAppear {
@@ -220,7 +216,7 @@ struct ClimatePageView: View {
                 quickActions
                     .padding(.top, 10)
 
-                Text("点按座舱图上的按钮：座椅加热 / 通风 0→1→2→3 循环，加热与通风互斥；前风挡除雾请使用车机或实体按键，云端指令暂未接入。")
+                Text("点按座舱图上的按钮：座椅加热 / 通风 0→1→2→3 循环，加热与通风互斥。")
                     .font(.car(10.5, weight: .medium))
                     .foregroundStyle(p.text2)
                     .multilineTextAlignment(.center)
@@ -247,6 +243,21 @@ struct ClimatePageView: View {
     }
 
     private var isOn: Bool { climate?.power == true }
+
+    private var pendingCommandType: String? {
+        guard let receipt = store.activeReceipt, receipt.status == .pending else { return nil }
+        return receipt.commandType
+    }
+
+    private var climateQuickPending: Bool {
+        pendingCommandType == "climate.setPower" || pendingCommandType == "climate.setTemperature"
+    }
+
+    /// 关机且未调整草稿时显示「-- 目标」，与首页「目标温度 --」口径一致；点 +/- 后才显示草稿数值。
+    private var temperatureText: String {
+        if !isOn, targetDraft == nil { return "--" }
+        return String(format: "%.1f", displayTarget)
+    }
 
     private var modeStatus: (title: String, color: Color) {
         guard isOn else { return ("空调已关闭", p.text2) }
@@ -288,26 +299,31 @@ struct ClimatePageView: View {
                 }
                 hotspot(x: pos.heatD.x, y: pos.heatD.y, w: w, h: h, icon: "icon_ac_seat_heat",
                         active: (climate?.driverHeat ?? 0) > 0, tint: p.warm,
-                        bars: climate?.driverHeat ?? 0, label: "主驾座椅加热") {
+                        bars: climate?.driverHeat ?? 0, label: "主驾座椅加热",
+                        pending: pendingCommandType == "seat.setHeat") {
                     cycleSeat(seat: .driver, heating: true)
                 }
                 hotspot(x: pos.heatP.x, y: pos.heatP.y, w: w, h: h, icon: "icon_ac_seat_heat",
                         active: (climate?.passengerHeat ?? 0) > 0, tint: p.warm,
-                        bars: climate?.passengerHeat ?? 0, label: "副驾座椅加热") {
+                        bars: climate?.passengerHeat ?? 0, label: "副驾座椅加热",
+                        pending: pendingCommandType == "seat.setHeat") {
                     cycleSeat(seat: .passenger, heating: true)
                 }
                 hotspot(x: pos.ventD.x, y: pos.ventD.y, w: w, h: h, icon: "icon_ac_seat_vent",
                         active: (climate?.driverVent ?? 0) > 0, tint: p.cool,
-                        bars: climate?.driverVent ?? 0, label: "主驾座椅通风") {
+                        bars: climate?.driverVent ?? 0, label: "主驾座椅通风",
+                        pending: pendingCommandType == "seat.setVent") {
                     cycleSeat(seat: .driver, heating: false)
                 }
                 hotspot(x: pos.ventP.x, y: pos.ventP.y, w: w, h: h, icon: "icon_ac_seat_vent",
                         active: (climate?.passengerVent ?? 0) > 0, tint: p.cool,
-                        bars: climate?.passengerVent ?? 0, label: "副驾座椅通风") {
+                        bars: climate?.passengerVent ?? 0, label: "副驾座椅通风",
+                        pending: pendingCommandType == "seat.setVent") {
                     cycleSeat(seat: .passenger, heating: false)
                 }
                 hotspot(x: pos.rear.x, y: pos.rear.y, w: w, h: h, icon: "icon_ac_rear_defrost",
-                        active: climate?.rearDefrost == true, tint: p.warm, bars: nil, label: "后窗除雾") {
+                        active: climate?.rearDefrost == true, tint: p.warm, bars: nil, label: "后窗除雾",
+                        pending: pendingCommandType == "climate.setRearDefrost") {
                     store.send(.rearDefrost(on: !(climate?.rearDefrost ?? false)))
                 }
 
@@ -323,7 +339,7 @@ struct ClimatePageView: View {
             .clipShape(RoundedRectangle(cornerRadius: 0, style: .continuous))
         }
         .aspectRatio(992.0 / 1500.0, contentMode: .fit)
-        .frame(maxWidth: 345)
+        .frame(maxWidth: 334)
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .contain)
     }
@@ -383,31 +399,46 @@ struct ClimatePageView: View {
 
     private func hotspot(x: CGFloat, y: CGFloat, w: CGFloat, h: CGFloat, icon: String,
                          active: Bool, tint: Color, bars: Int?, label: String,
+                         pending: Bool = false,
                          action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(spacing: 4) {
-                CarIcon(icon, size: 23)
-                    .foregroundStyle(active ? tint : (p.isDark ? Color.white : p.text))
-                    .frame(width: 48, height: 48)
-                    .background(Circle().fill(hotspotBackground(active: active, tint: tint)))
-                    .overlay(Circle().stroke(p.isDark ? Color.white.opacity(0.22) : Color.black.opacity(0.06), lineWidth: 1))
-                    .shadow(color: .black.opacity(0.20), radius: 6, y: 3)
-                if let bars {
-                    LevelBars(level: bars, tint: tint)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 3)
-                        .background(Capsule().fill(p.isDark ? Color.black.opacity(0.42) : Color.white.opacity(0.78)))
+            ZStack {
+                // 底图 ACCabinLight/Dark 自带已经烘焙的热点圆和旧图标；这里用不透明实色圆盖住旧圆，
+                // 只保留一套热点图标与圆内档位条，避免半透明叠画出现重影。
+                Circle()
+                    .fill(p.isDark ? Color(hex: 0x10151E) : Color.white)
+                if active {
+                    Circle()
+                        .fill(tint.opacity(p.isDark ? 0.30 : 0.24))
+                }
+                VStack(spacing: 2) {
+                    if pending {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(active ? tint : (p.isDark ? Color.white : p.text))
+                            .frame(width: 20, height: 20)
+                    } else {
+                        CarIcon(icon, size: 20)
+                            .foregroundStyle(active ? tint : (p.isDark ? Color.white : p.text))
+                    }
+                    if let bars {
+                        LevelBars(level: bars, tint: tint)
+                    }
                 }
             }
+            .frame(width: 50, height: 50)
+            .overlay(
+                Circle().stroke(
+                    active ? tint.opacity(0.55) : (p.isDark ? Color.white.opacity(0.20) : Color.black.opacity(0.06)),
+                    lineWidth: 1
+                )
+            )
+            .shadow(color: .black.opacity(0.20), radius: 6, y: 3)
         }
         .buttonStyle(PressableButtonStyle())
+        .disabled(pending || (store.isCommandBusy && label != "前风挡除雾"))
         .position(x: w * x, y: h * y)
         .accessibilityLabel(active ? "\(label)，已开启" : "\(label)，已关闭")
-    }
-
-    private func hotspotBackground(active: Bool, tint: Color) -> Color {
-        if active { return tint.opacity(p.isDark ? 0.35 : 0.30) }
-        return p.isDark ? Color(hex: 0x10151E, opacity: 0.72) : Color.white.opacity(0.86)
     }
 
     private var controlBlock: some View {
@@ -417,15 +448,21 @@ struct ClimatePageView: View {
                     .padding(.leading, 6)
                 Spacer(minLength: 0)
                 HStack(alignment: .firstTextBaseline, spacing: 2) {
-                    Text(String(format: "%.1f", displayTarget))
+                    Text(temperatureText)
                         .font(.carNumber(34, weight: .bold))
-                        .foregroundStyle(p.text)
+                        .foregroundStyle(isOn || targetDraft != nil ? p.text : p.text2)
                         .contentTransition(.numericText())
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
-                    Text("°C")
-                        .font(.carNumber(13, weight: .semibold))
-                        .foregroundStyle(p.text2)
+                    if isOn || targetDraft != nil {
+                        Text("°C")
+                            .font(.carNumber(13, weight: .semibold))
+                            .foregroundStyle(p.text2)
+                    } else {
+                        Text("目标")
+                            .font(.car(11, weight: .semibold))
+                            .foregroundStyle(p.text3)
+                    }
                 }
                 Spacer(minLength: 0)
                 stepButton(icon: "icon_plus", enabled: displayTarget < 32) { adjustTarget(0.5) }
@@ -436,13 +473,23 @@ struct ClimatePageView: View {
             .overlay(Capsule().stroke(p.hairline, lineWidth: 1))
 
             let status = modeStatus
-            Text(status.title)
-                .font(.car(11, weight: .medium))
-                .foregroundStyle(status.color)
-                .multilineTextAlignment(.center)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 10)
+            if store.isCommandBusy {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("指令执行中…")
+                        .font(.car(11, weight: .medium))
+                        .foregroundStyle(p.text2)
+                }
+                .frame(height: 28)
+            } else {
+                Text(status.title)
+                    .font(.car(11, weight: .medium))
+                    .foregroundStyle(status.color)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 10)
+            }
         }
         .frame(maxWidth: .infinity)
     }
@@ -455,7 +502,7 @@ struct ClimatePageView: View {
                 .background(Circle().fill(p.surface2))
         }
         .buttonStyle(PressableButtonStyle())
-        .disabled(!enabled)
+        .disabled(!enabled || store.isCommandBusy)
         .accessibilityLabel(icon == "icon_plus" ? "升高温度" : "降低温度")
     }
 
@@ -510,11 +557,17 @@ struct ClimatePageView: View {
             togglePowerFromSmartPage()
         } label: {
             VStack(spacing: 7) {
-                CarIcon("icon_power", size: 26)
-                    .foregroundStyle(fg)
-                    .frame(width: 62, height: 62)
-                    .background(Circle().fill(bg))
-                    .overlay(Circle().stroke(p.hairline, lineWidth: active ? 0 : 1))
+                Group {
+                    if climateQuickPending {
+                        ProgressView().controlSize(.small).tint(fg)
+                    } else {
+                        CarIcon("icon_power", size: 26)
+                            .foregroundStyle(fg)
+                    }
+                }
+                .frame(width: 62, height: 62)
+                .background(Circle().fill(bg))
+                .overlay(Circle().stroke(p.hairline, lineWidth: active ? 0 : 1))
                 Text(isOn ? "空调已开" : "空调已关")
                     .font(.car(11.5, weight: active ? .bold : .semibold))
                     .foregroundStyle(labelColor)
@@ -524,6 +577,7 @@ struct ClimatePageView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(PressableButtonStyle())
+        .disabled(store.isCommandBusy)
         .accessibilityLabel(isOn ? "关闭空调" : "开启空调")
     }
 
@@ -540,10 +594,16 @@ struct ClimatePageView: View {
                               action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 7) {
-                CarIcon(icon, size: 26)
-                    .foregroundStyle(active ? activeForeground : tint)
-                    .frame(width: 62, height: 62)
-                    .background(Circle().fill(active ? tint : tintSoft))
+                Group {
+                    if climateQuickPending {
+                        ProgressView().controlSize(.small).tint(active ? activeForeground : tint)
+                    } else {
+                        CarIcon(icon, size: 26)
+                            .foregroundStyle(active ? activeForeground : tint)
+                    }
+                }
+                .frame(width: 62, height: 62)
+                .background(Circle().fill(active ? tint : tintSoft))
                 Text(title)
                     .font(.car(11.5, weight: active ? .bold : .semibold))
                     .foregroundStyle(active ? p.text : p.text2)
@@ -553,6 +613,7 @@ struct ClimatePageView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(PressableButtonStyle())
+        .disabled(store.isCommandBusy)
         .accessibilityLabel(title)
     }
 
@@ -633,8 +694,8 @@ struct LevelBars: View {
         HStack(spacing: 3) {
             ForEach(0..<3, id: \.self) { index in
                 Capsule()
-                    .fill(index < level ? tint : p.surface3)
-                    .frame(width: 12, height: 4)
+                    .fill(index < level ? tint : (p.isDark ? Color.white.opacity(0.38) : p.text3.opacity(0.55)))
+                    .frame(width: 5, height: 3)
             }
         }
         .accessibilityHidden(true)
