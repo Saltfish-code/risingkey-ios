@@ -931,8 +931,8 @@ class LoginFlowChecks(unittest.TestCase):
         passive_checks = (base / "Tests/PassiveChecks.swift").read_text()
         self.assertIn("third failure still retries after 30s", passive_checks)
         project = (base / "project.yml").read_text()
-        self.assertIn('CFBundleShortVersionString: "0.98"', project)
-        self.assertIn('CFBundleVersion: "108"', project)
+        self.assertIn('CFBundleShortVersionString: "0.99"', project)
+        self.assertIn('CFBundleVersion: "109"', project)
         self.assertIn("ios-spike/PassivePolicy.swift Tests/PassiveChecks.swift", project)
         # 0.87: connected-RSSI rearm + known-peripheral pending connect for locked screen + hex personalizedData + raw diag tail fix
         self.assertIn("private var rearm = RearmPolicy(farThreshold: -80, nearThreshold: -70, gapReset: 6.0)", SOURCE)

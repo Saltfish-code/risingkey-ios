@@ -704,6 +704,7 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
             return
         }
         let ns = error as NSError?
+        onRawDiag?("CONNECTFAIL domain=\(FieldPrivacy.domain(ns?.domain)) code=\(FieldPrivacy.codeText(ns?.code))")
         clear()
         report?(.disconnected, "连接失败，请重试")
         onLog("连接失败，错误域 \(FieldPrivacy.domain(ns?.domain)) 错误码 \(FieldPrivacy.codeText(ns?.code))")
@@ -729,6 +730,7 @@ final class IccdBleClient: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
             return
         }
         let ns = error as NSError?
+        onRawDiag?("LINKLOST domain=\(FieldPrivacy.domain(ns?.domain)) code=\(FieldPrivacy.codeText(ns?.code))")
         clear()
         report?(.disconnected, "连接已断开")
         onLog("蓝牙已断开，错误域 \(FieldPrivacy.domain(ns?.domain)) 错误码 \(FieldPrivacy.codeText(ns?.code))")
