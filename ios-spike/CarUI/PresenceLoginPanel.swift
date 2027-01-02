@@ -59,6 +59,7 @@ struct PresenceLoginPanel: View {
             }
             .environment(\.carPalette, p)
             .preferredColorScheme(p.isDark ? .dark : .light)
+            .presentationBackground(p.sheet)
         }
         .onChange(of: model.stage) { _, newValue in
             if newValue == .ready || newValue == .idle {
@@ -73,7 +74,7 @@ struct PresenceLoginPanel: View {
 
     private var phoneField: some View {
         HStack(spacing: 8) {
-            Image(systemName: "iphone")
+            CarIcon("icon_phone", size: 18)
                 .foregroundStyle(p.text3)
                 .frame(width: 22)
             TextField("手机号", text: $model.phone)
@@ -101,7 +102,7 @@ struct PresenceLoginPanel: View {
 
     private var codeField: some View {
         HStack(spacing: 8) {
-            Image(systemName: "number")
+            CarIcon("icon_shield", size: 18)
                 .foregroundStyle(p.text3)
                 .frame(width: 22)
             SecureField("短信验证码", text: $model.vcode)
@@ -231,7 +232,7 @@ struct PresenceLoginPanel: View {
                                 }
                                 Spacer()
                                 if model.normalizedVIN == choice.vin {
-                                    Image(systemName: "checkmark.circle.fill")
+                                    CarIcon("icon_check", size: 14)
                                         .foregroundStyle(p.mint)
                                 }
                             }

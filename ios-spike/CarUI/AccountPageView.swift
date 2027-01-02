@@ -32,8 +32,7 @@ struct AccountPageView: View {
                         Button {
                             dismiss()
                         } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 13, weight: .bold))
+                            CarIcon("icon_close", size: 14)
                                 .foregroundStyle(p.text2)
                                 .frame(width: 32, height: 32)
                                 .background(Circle().fill(p.surface2))
@@ -111,9 +110,13 @@ struct AccountPageView: View {
         }
         .fullScreenCover(isPresented: $showDebug) {
             CarDebugHost()
+                .environment(\.carPalette, p)
+                .preferredColorScheme(appearance.preferredScheme())
         }
         .fullScreenCover(isPresented: $showLegacy) {
             GarageRoot(onClose: { showLegacy = false })
+                .environment(\.carPalette, p)
+                .preferredColorScheme(appearance.preferredScheme())
         }
     }
 
@@ -124,8 +127,7 @@ struct AccountPageView: View {
             VStack(spacing: 10) {
                 ZStack {
                     Circle().fill(p.accentSoft)
-                    Image(systemName: "person.fill")
-                        .font(.system(size: 24, weight: .semibold))
+                    CarIcon("icon_user", size: 26)
                         .foregroundStyle(p.accent)
                 }
                 .frame(width: 60, height: 60)
@@ -142,7 +144,7 @@ struct AccountPageView: View {
 
             VStack(spacing: 10) {
                 HStack(spacing: 8) {
-                    Image(systemName: "iphone").foregroundStyle(p.text2).frame(width: 20)
+                    CarIcon("icon_phone", size: 18).foregroundStyle(p.text2).frame(width: 20)
                     TextField("手机号", text: $account.phone)
                         .keyboardType(.phonePad)
                         .textContentType(.telephoneNumber)
@@ -154,7 +156,7 @@ struct AccountPageView: View {
                 .background(RoundedRectangle(cornerRadius: 17, style: .continuous).fill(p.inputBg))
 
                 HStack(spacing: 8) {
-                    Image(systemName: "number").foregroundStyle(p.text2).frame(width: 20)
+                    CarIcon("icon_shield", size: 18).foregroundStyle(p.text2).frame(width: 20)
                     TextField("短信验证码", text: $account.code)
                         .keyboardType(.numberPad)
                         .textContentType(.oneTimeCode)
@@ -216,8 +218,7 @@ struct AccountPageView: View {
                         .fill(p.surface)
                         .frame(width: 18, height: 18)
                         .overlay(
-                            Image(systemName: "camera.fill")
-                                .font(.system(size: 8, weight: .bold))
+                            CarIcon("icon_spark", size: 9)
                                 .foregroundStyle(p.text2)
                         )
                         .offset(x: 2, y: 2)
@@ -266,7 +267,7 @@ struct AccountPageView: View {
             }
             PhotosPicker(selection: $photoItem, matching: .images) {
                 HStack(spacing: 6) {
-                    Image(systemName: "photo").font(.system(size: 12, weight: .semibold))
+                    CarIcon("icon_plus", size: 12)
                     Text("上传本地照片").font(.car(12, weight: .semibold))
                 }
                 .foregroundStyle(p.text2)
@@ -287,21 +288,21 @@ struct AccountPageView: View {
 
     private var menuGroup: some View {
         VStack(spacing: 0) {
-            menuRow(icon: "key.fill", title: "数字钥匙", value: keySummary) { localSheet = .key }
+            menuRow(icon: "icon_key", title: "数字钥匙", value: keySummary) { localSheet = .key }
             rowDivider
-            menuRow(icon: "clock.arrow.circlepath", title: "操作记录", value: store.operationLog.isEmpty ? "暂无" : "\(store.operationLog.count) 条") {
+            menuRow(icon: "icon_clock", title: "操作记录", value: store.operationLog.isEmpty ? "暂无" : "\(store.operationLog.count) 条") {
                 localSheet = .operationLog
             }
             rowDivider
-            menuRow(icon: "wrench.and.screwdriver", title: "车控联调（手动探测）", value: "高级调试") {
+            menuRow(icon: "icon_info", title: "车控联调（手动探测）", value: "高级调试") {
                 localSheet = .probe
             }
             rowDivider
-            menuRow(icon: "ladybug", title: "数据采集 · 调试向导", value: "向导式采集") {
+            menuRow(icon: "icon_chart", title: "数据采集 · 调试向导", value: "向导式采集") {
                 showDebug = true
             }
             rowDivider
-            menuRow(icon: "clock.arrow.circlepath", title: "旧版车库（无感与诊断）", value: "诊断/旧能力") {
+            menuRow(icon: "icon_clock", title: "旧版车库（无感与诊断）", value: "诊断/旧能力") {
                 showLegacy = true
             }
         }
@@ -325,8 +326,7 @@ struct AccountPageView: View {
                         appearance.theme = theme
                     } label: {
                         VStack(spacing: 4) {
-                            Image(systemName: theme == .auto ? "circle.lefthalf.filled" : (theme == .light ? "sun.max.fill" : "moon.fill"))
-                                .font(.system(size: 14, weight: .semibold))
+                            CarIcon(theme == .auto ? "icon_auto" : (theme == .light ? "icon_sun" : "icon_moon"), size: 15)
                             Text(theme.label).font(.car(12, weight: .semibold))
                         }
                         .foregroundStyle(appearance.theme == theme ? p.accentInk : p.text2)
@@ -347,9 +347,9 @@ struct AccountPageView: View {
 
     private var settingsGroup: some View {
         VStack(spacing: 0) {
-            toggleRow(icon: "bell.fill", title: "状态通知", isOn: $appearance.notificationsEnabled)
+            toggleRow(icon: "icon_bell", title: "状态通知", isOn: $appearance.notificationsEnabled)
             rowDivider
-            toggleRow(icon: "hand.tap.fill", title: "触感反馈", isOn: $appearance.hapticsEnabled)
+            toggleRow(icon: "icon_spark", title: "触感反馈", isOn: $appearance.hapticsEnabled)
         }
         .groupCard()
     }
@@ -408,7 +408,7 @@ struct AccountPageView: View {
                             }
                             Spacer()
                             if presence.normalizedVIN == choice.vin {
-                                Image(systemName: "checkmark.circle.fill").foregroundStyle(p.mint)
+                                CarIcon("icon_check", size: 13).foregroundStyle(p.mint)
                             }
                         }
                         .padding(.horizontal, 12)
@@ -440,8 +440,7 @@ struct AccountPageView: View {
                 showLogoutConfirm = true
             } label: {
                 HStack(spacing: 10) {
-                    Image(systemName: "rectangle.portrait.and.arrow.right")
-                        .font(.system(size: 14, weight: .semibold))
+                    CarIcon("icon_logout", size: 15)
                         .foregroundStyle(p.red)
                         .frame(width: 24)
                     Text("退出登录")
@@ -467,8 +466,7 @@ struct AccountPageView: View {
     private func menuRow(icon: String, title: String, value: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                Image(systemName: icon)
-                    .font(.system(size: 14, weight: .semibold))
+                CarIcon(icon, size: 15)
                     .foregroundStyle(p.text2)
                     .frame(width: 24)
                 Text(title)
@@ -480,8 +478,7 @@ struct AccountPageView: View {
                     .font(.car(11, weight: .medium))
                     .foregroundStyle(p.text2)
                     .lineLimit(1)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .bold))
+                CarIcon("icon_chevron", size: 11)
                     .foregroundStyle(p.text3)
             }
             .padding(.horizontal, 12)
@@ -493,8 +490,7 @@ struct AccountPageView: View {
 
     private func toggleRow(icon: String, title: String, isOn: Binding<Bool>) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: icon)
-                .font(.system(size: 14, weight: .semibold))
+            CarIcon(icon, size: 15)
                 .foregroundStyle(p.text2)
                 .frame(width: 24)
             Text(title)

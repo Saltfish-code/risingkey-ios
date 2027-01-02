@@ -141,8 +141,7 @@ struct CarSheetHeader: View {
             }
             Spacer()
             Button(action: onClose) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 13, weight: .bold))
+                CarIcon("icon_close", size: 14)
                     .foregroundStyle(p.text2)
                     .frame(width: 34, height: 34)
                     .background(Circle().fill(p.surface2))
@@ -176,35 +175,13 @@ struct CarBatteryBar: View {
     }
 }
 
-// MARK: - 加粗钥匙图形（与原型 i-key-bold 一致，不依赖系统 key 图标字重）
-
-struct CarKeyShape: Shape {
-    func path(in rect: CGRect) -> Path {
-        let s = min(rect.width, rect.height) / 24
-        let ox = (rect.width - 24 * s) / 2
-        let oy = (rect.height - 24 * s) / 2
-        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: ox + x * s, y: oy + y * s) }
-        var path = Path()
-        // 竖向钥匙：上方圆形钥匙头，下方钥匙杆与两枚齿。
-        path.addEllipse(in: CGRect(x: ox + 8.4 * s, y: oy + 3.4 * s, width: 7.2 * s, height: 7.2 * s))
-        path.move(to: pt(12, 10.6))
-        path.addLine(to: pt(12, 21))
-        path.move(to: pt(12, 16.4))
-        path.addLine(to: pt(15.8, 16.4))
-        path.move(to: pt(12, 19.2))
-        path.addLine(to: pt(15, 19.2))
-        return path
-    }
-}
+// MARK: - 加粗钥匙图形（设计稿交付的 i-key-bold 图标）
 
 struct CarKeyGlyph: View {
     var size: CGFloat = 22
 
     var body: some View {
-        CarKeyShape()
-            .stroke(style: StrokeStyle(lineWidth: max(2.0, 2.6 * size / 24), lineCap: .round, lineJoin: .round))
-            .frame(width: size, height: size)
-            .accessibilityHidden(true)
+        CarIcon("icon_key_bold", size: size)
     }
 }
 
@@ -293,7 +270,7 @@ struct CarReceiptOverlay: View {
                     if receipt.status == .pending {
                         ProgressView().controlSize(.small).tint(p.accent)
                     } else {
-                        Image(systemName: receipt.status == .confirmed ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                        CarIcon(receipt.status == .confirmed ? "icon_check" : "icon_alert", size: 17)
                             .foregroundStyle(statusColor)
                     }
                     Text(receipt.label).font(.car(15, weight: .semibold)).foregroundStyle(p.text)
@@ -362,7 +339,8 @@ struct CarPreviewStrip: View {
                         onExit()
                     } label: {
                         HStack(spacing: 3) {
-                            Image(systemName: "chevron.left")
+                            CarIcon("icon_chevron", size: 10)
+                                .rotationEffect(.degrees(180))
                             Text("返回")
                         }
                         .font(.car(12, weight: .semibold))
@@ -375,8 +353,7 @@ struct CarPreviewStrip: View {
                     .accessibilityLabel("返回旧界面")
                 }
                 if isMock {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 11, weight: .semibold))
+                    CarIcon("icon_alert", size: 13)
                         .foregroundStyle(p.amber)
                     Text("预览模式 · 模拟数据，不会发送真实指令")
                         .font(.car(11, weight: .semibold))
@@ -409,8 +386,7 @@ struct CarSessionErrorView: View {
         ZStack {
             p.bg.ignoresSafeArea()
             VStack(spacing: 18) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 34, weight: .semibold))
+                CarIcon("icon_alert", size: 34)
                     .foregroundStyle(p.amber)
                     .padding(.top, 4)
 
@@ -451,7 +427,7 @@ struct CarReviewBanner: View {
                 store.reopenReview()
             } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
+                    CarIcon("icon_alert", size: 16)
                         .foregroundStyle(p.amber)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("待现场核实：\(store.blockedLabel ?? "上一条指令")")
@@ -463,8 +439,7 @@ struct CarReviewBanner: View {
                             .lineLimit(2)
                     }
                     Spacer(minLength: 0)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .bold))
+                    CarIcon("icon_chevron", size: 11)
                         .foregroundStyle(p.text3)
                 }
                 .padding(.horizontal, 12)

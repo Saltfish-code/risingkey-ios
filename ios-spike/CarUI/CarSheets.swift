@@ -24,9 +24,9 @@ struct WindowsSheet: View {
                 }
 
                 VStack(spacing: 8) {
-                    optionRow(.close, icon: "rectangle", detail: "四个车窗全部关闭")
-                    optionRow(.vent, icon: "wind", detail: "四窗留出一条缝通风")
-                    optionRow(.open, icon: "arrow.up.left.and.arrow.down.right", detail: "四个车窗全部打开")
+                    optionRow(.close, icon: "icon_window_close", detail: "四个车窗全部关闭")
+                    optionRow(.vent, icon: "icon_window_vent", detail: "四窗留出一条缝通风")
+                    optionRow(.open, icon: "icon_window_open", detail: "四个车窗全部打开")
                 }
 
                 Button {
@@ -68,8 +68,7 @@ struct WindowsSheet: View {
             selection = action
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: icon)
-                    .font(.system(size: 15, weight: .semibold))
+                CarIcon(icon, size: 18)
                     .foregroundStyle(selected ? p.accent : p.text2)
                     .frame(width: 36, height: 36)
                     .background(Circle().fill(selected ? p.accentSoft : p.surface2))
@@ -78,8 +77,7 @@ struct WindowsSheet: View {
                     Text(detail).font(.car(11)).foregroundStyle(p.text3)
                 }
                 Spacer()
-                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(selected ? p.accent : p.text3)
+                CarSelectCircle(selected: selected)
             }
             .padding(.horizontal, 12)
             .frame(minHeight: 56)
@@ -115,11 +113,11 @@ struct TiresDoorsSheet: View {
                 .carCard(padding: 6, radius: 20)
 
                 VStack(spacing: 0) {
-                    statusRow(icon: "lock", title: "车门锁", value: lockText, warn: false)
+                    statusRow(icon: "icon_lock", title: "车门锁", value: lockText, warn: false)
                     Divider().overlay(p.hairline)
-                    statusRow(icon: "car.rear", title: "后备箱", value: trunkText, warn: snapshot.security?.trunkOpen == true)
+                    statusRow(icon: "icon_trunk", title: "后备箱", value: trunkText, warn: snapshot.security?.trunkOpen == true)
                     Divider().overlay(p.hairline)
-                    statusRow(icon: "rectangle.split.3x1", title: "车窗", value: windowText, warn: snapshot.security?.anyWindowOpen == true)
+                    statusRow(icon: "icon_window", title: "车窗", value: windowText, warn: snapshot.security?.anyWindowOpen == true)
                 }
                 .carCard(padding: 4, radius: 20)
 
@@ -184,7 +182,7 @@ struct TiresDoorsSheet: View {
 
     private func statusRow(icon: String, title: String, value: String, warn: Bool) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: icon).font(.system(size: 14, weight: .semibold)).foregroundStyle(p.text2).frame(width: 22)
+            CarIcon(icon, size: 15).foregroundStyle(p.text2).frame(width: 22)
             Text(title).font(.car(13, weight: .semibold)).foregroundStyle(p.text)
             Spacer()
             Text(value).font(.car(13, weight: .semibold)).foregroundStyle(warn ? p.amber : p.text2)
@@ -274,7 +272,7 @@ struct ParkingSheet: View {
                             if refreshing {
                                 ProgressView().controlSize(.small).tint(p.text)
                             } else {
-                                Image(systemName: "arrow.clockwise").font(.system(size: 13, weight: .bold))
+                                CarIcon("icon_refresh", size: 14)
                             }
                             Text(refreshing ? "刷新中…" : "刷新位置")
                         }
@@ -287,7 +285,7 @@ struct ParkingSheet: View {
                         openNavigation()
                     } label: {
                         HStack(spacing: 6) {
-                            Image(systemName: "arrow.triangle.turn.up.right.diamond.fill").font(.system(size: 13, weight: .bold))
+                            CarIcon("icon_arrow_right", size: 14)
                             Text("导航到车辆")
                         }
                         .frame(maxWidth: .infinity, minHeight: 48)
@@ -301,7 +299,7 @@ struct ParkingSheet: View {
                     dismiss()
                 } label: {
                     HStack(spacing: 8) {
-                        Image(systemName: "speaker.wave.2.fill").font(.system(size: 13, weight: .bold))
+                        CarIcon("icon_horn_seek", size: 14)
                         Text("寻车 · 闪灯鸣笛 30 秒")
                     }
                     .frame(maxWidth: .infinity, minHeight: 48)
@@ -340,8 +338,7 @@ struct ParkingSheet: View {
                     ZStack {
                         Circle().fill(p.accent.opacity(0.18)).frame(width: 44, height: 44)
                         Circle().fill(p.accent).frame(width: 24, height: 24)
-                        Image(systemName: "car.fill")
-                            .font(.system(size: 11, weight: .bold))
+                        CarIcon("icon_car_side", size: 15)
                             .foregroundStyle(.white)
                     }
                     .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
@@ -366,8 +363,7 @@ struct ParkingSheet: View {
             VStack(spacing: 8) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 14, style: .continuous).fill(p.surface2)
-                    Image(systemName: "mappin.slash")
-                        .font(.system(size: 22, weight: .semibold))
+                    CarIcon("icon_pin", size: 24)
                         .foregroundStyle(p.text3)
                 }
                 .frame(width: 44, height: 44)
@@ -557,14 +553,14 @@ struct DigitalKeySheet: View {
 
                 VStack(spacing: 10) {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                        infoCell(icon: "iphone", title: "设备", value: store.snapshot.key?.deviceName ?? "未命名")
-                        infoCell(icon: "dot.radiowaves.left.and.right", title: "通道", value: key.connected ? "蓝牙已连接" : "未连接")
-                        infoCell(icon: "clock", title: "最近认证", value: timeText(key.lastAuthAt ?? store.snapshot.key?.lastAuthAt))
-                        infoCell(icon: "shield", title: "有效期", value: key.validUntil ?? store.snapshot.key?.validUntil ?? "未知")
+                        infoCell(icon: "icon_phone", title: "设备", value: store.snapshot.key?.deviceName ?? "未命名")
+                        infoCell(icon: "icon_bluetooth", title: "通道", value: key.connected ? "蓝牙已连接" : "未连接")
+                        infoCell(icon: "icon_clock", title: "最近认证", value: timeText(key.lastAuthAt ?? store.snapshot.key?.lastAuthAt))
+                        infoCell(icon: "icon_shield", title: "有效期", value: key.validUntil ?? store.snapshot.key?.validUntil ?? "未知")
                     }
                     Divider().overlay(p.hairline)
                     HStack(spacing: 8) {
-                        Image(systemName: "number").font(.system(size: 13, weight: .semibold)).foregroundStyle(p.text3).frame(width: 18)
+                        CarIcon("icon_key", size: 13).foregroundStyle(p.text3).frame(width: 18)
                         Text("钥匙编号").font(.car(10, weight: .medium)).foregroundStyle(p.text3)
                         Spacer()
                         Text(key.keyIdMasked ?? store.snapshot.key?.keyIdMasked ?? "未知")
@@ -650,8 +646,7 @@ struct DigitalKeySheet: View {
 
     private func infoCell(icon: String, title: String, value: String) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: icon)
-                .font(.system(size: 14, weight: .semibold))
+            CarIcon(icon, size: 14)
                 .foregroundStyle(p.text3)
                 .frame(width: 18)
             VStack(alignment: .leading, spacing: 2) {
@@ -718,7 +713,7 @@ struct OperationLogSheet: View {
                 CarSheetHeader(title: "操作记录", subtitle: "最近 30 条，仅保存在本机") { dismiss() }
                 if store.operationLog.isEmpty {
                     VStack(spacing: 8) {
-                        Image(systemName: "clock.arrow.circlepath").font(.system(size: 24)).foregroundStyle(p.text3)
+                        CarIcon("icon_clock", size: 26).foregroundStyle(p.text3)
                         Text("还没有操作记录").font(.car(13, weight: .semibold)).foregroundStyle(p.text2)
                     }
                     .frame(maxWidth: .infinity, minHeight: 140)
@@ -738,7 +733,7 @@ struct OperationLogSheet: View {
 
     private func logRow(_ item: CarCommandReceipt) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: symbol(item.status))
+            CarIcon(symbol(item.status), size: 16)
                 .foregroundStyle(color(item.status))
                 .frame(width: 22)
             VStack(alignment: .leading, spacing: 2) {
@@ -756,10 +751,10 @@ struct OperationLogSheet: View {
 
     private func symbol(_ status: CarCommandStatus) -> String {
         switch status {
-        case .confirmed: return "checkmark.circle.fill"
-        case .failed: return "xmark.circle.fill"
-        case .pending: return "clock.fill"
-        case .timeout, .needsReview: return "exclamationmark.triangle.fill"
+        case .confirmed: return "icon_check"
+        case .failed: return "icon_close"
+        case .pending: return "icon_clock"
+        case .timeout, .needsReview: return "icon_alert"
         }
     }
 
@@ -802,7 +797,7 @@ struct ExecLogSheet: View {
                 }
                 CarSheetHeader(title: "执行记录", subtitle: "预约执行与手动执行") { dismiss() }
                 VStack(spacing: 8) {
-                    Image(systemName: "list.bullet.rectangle").font(.system(size: 26)).foregroundStyle(p.text3)
+                    CarIcon("icon_clock", size: 28).foregroundStyle(p.text3)
                     Text("官方执行记录接口待接入").font(.car(14, weight: .semibold)).foregroundStyle(p.text)
                     Text("已定位到 execute/history/v2 等候选路径，参数尚未核对；确认前不显示编造记录。本机手动执行场景后会出现在操作记录里。")
                         .font(.car(12)).foregroundStyle(p.text2).multilineTextAlignment(.center)

@@ -112,8 +112,8 @@ struct SmartClimateRootView: View {
                 Button {
                     dismiss()
                 } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 16, weight: .semibold))
+                    CarIcon("icon_chevron", size: 16)
+                        .rotationEffect(.degrees(180))
                         .foregroundStyle(p.text)
                         .frame(width: 36, height: 36)
                         .background(Circle().fill(Color.clear))
@@ -215,10 +215,10 @@ struct ClimatePageView: View {
                     .padding(.top, 4)
 
                 controlBlock
-                    .padding(.top, 10)
+                    .padding(.top, 8)
 
                 quickActions
-                    .padding(.top, 14)
+                    .padding(.top, 10)
 
                 Text("点按座舱图上的按钮：座椅加热 / 通风 0→1→2→3 循环，加热与通风互斥；前风挡除雾请使用车机或实体按键，云端指令暂未接入。")
                     .font(.car(10.5, weight: .medium))
@@ -226,10 +226,10 @@ struct ClimatePageView: View {
                     .multilineTextAlignment(.center)
                     .lineSpacing(3)
                     .padding(.horizontal, 18)
-                    .padding(.top, 14)
+                    .padding(.top, 10)
             }
             .padding(.horizontal, 18)
-            .padding(.bottom, 20)
+            .padding(.bottom, 22)
         }
         .onChange(of: store.activeReceipt?.status) { _, status in
             guard let status else { return }
@@ -263,39 +263,50 @@ struct ClimatePageView: View {
         GeometryReader { geo in
             let w = geo.size.width
             let h = geo.size.height
+            // 设计稿按日夜分别标定的热点坐标（相对座舱图宽高的比例）。
+            let dark: (front: (x: CGFloat, y: CGFloat), heatD: (x: CGFloat, y: CGFloat), heatP: (x: CGFloat, y: CGFloat),
+                       ventD: (x: CGFloat, y: CGFloat), ventP: (x: CGFloat, y: CGFloat), rear: (x: CGFloat, y: CGFloat)) =
+                (front: (0.499, 0.273), heatD: (0.291, 0.565), heatP: (0.707, 0.565),
+                 ventD: (0.289, 0.697), ventP: (0.711, 0.697), rear: (0.498, 0.901))
+            let light: (front: (x: CGFloat, y: CGFloat), heatD: (x: CGFloat, y: CGFloat), heatP: (x: CGFloat, y: CGFloat),
+                        ventD: (x: CGFloat, y: CGFloat), ventP: (x: CGFloat, y: CGFloat), rear: (x: CGFloat, y: CGFloat)) =
+                (front: (0.498, 0.285), heatD: (0.293, 0.553), heatP: (0.705, 0.553),
+                 ventD: (0.292, 0.685), ventP: (0.706, 0.686), rear: (0.498, 0.907))
+            let pos = p.isDark ? dark : light
             ZStack {
                 Image(p.isDark ? "ACCabinDark" : "ACCabinLight")
                     .resizable()
                     .scaledToFill()
                     .frame(width: w, height: h)
                     .clipped()
-                    .overlay(cabinEdgeFade)
+                    .mask(cabinVerticalFade)
+                    .mask(cabinHorizontalFade)
 
-                hotspot(x: 0.499, y: 0.273, w: w, h: h, icon: "windshield.front.and.wiper",
+                hotspot(x: pos.front.x, y: pos.front.y, w: w, h: h, icon: "icon_ac_front_defrost",
                         active: frontDefrostOn, tint: p.warm, bars: nil, label: "前风挡除雾") {
                     store.showToast("前风挡除雾请使用车机或实体按键（云端指令暂未接入）")
                 }
-                hotspot(x: 0.291, y: 0.565, w: w, h: h, icon: "flame.fill",
+                hotspot(x: pos.heatD.x, y: pos.heatD.y, w: w, h: h, icon: "icon_ac_seat_heat",
                         active: (climate?.driverHeat ?? 0) > 0, tint: p.warm,
                         bars: climate?.driverHeat ?? 0, label: "主驾座椅加热") {
                     cycleSeat(seat: .driver, heating: true)
                 }
-                hotspot(x: 0.707, y: 0.565, w: w, h: h, icon: "flame.fill",
+                hotspot(x: pos.heatP.x, y: pos.heatP.y, w: w, h: h, icon: "icon_ac_seat_heat",
                         active: (climate?.passengerHeat ?? 0) > 0, tint: p.warm,
                         bars: climate?.passengerHeat ?? 0, label: "副驾座椅加热") {
                     cycleSeat(seat: .passenger, heating: true)
                 }
-                hotspot(x: 0.289, y: 0.697, w: w, h: h, icon: "wind",
+                hotspot(x: pos.ventD.x, y: pos.ventD.y, w: w, h: h, icon: "icon_ac_seat_vent",
                         active: (climate?.driverVent ?? 0) > 0, tint: p.cool,
                         bars: climate?.driverVent ?? 0, label: "主驾座椅通风") {
                     cycleSeat(seat: .driver, heating: false)
                 }
-                hotspot(x: 0.711, y: 0.697, w: w, h: h, icon: "wind",
+                hotspot(x: pos.ventP.x, y: pos.ventP.y, w: w, h: h, icon: "icon_ac_seat_vent",
                         active: (climate?.passengerVent ?? 0) > 0, tint: p.cool,
                         bars: climate?.passengerVent ?? 0, label: "副驾座椅通风") {
                     cycleSeat(seat: .passenger, heating: false)
                 }
-                hotspot(x: 0.498, y: 0.901, w: w, h: h, icon: "windshield.rear.and.heat.waves",
+                hotspot(x: pos.rear.x, y: pos.rear.y, w: w, h: h, icon: "icon_ac_rear_defrost",
                         active: climate?.rearDefrost == true, tint: p.warm, bars: nil, label: "后窗除雾") {
                     store.send(.rearDefrost(on: !(climate?.rearDefrost ?? false)))
                 }
@@ -310,15 +321,6 @@ struct ClimatePageView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
             .clipShape(RoundedRectangle(cornerRadius: 0, style: .continuous))
-            .overlay(alignment: .topLeading) {
-                Text("座舱示意 · 功能以实车配置为准")
-                    .font(.car(10, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(Capsule().fill(Color.black.opacity(0.38)))
-                    .padding(10)
-            }
         }
         .aspectRatio(992.0 / 1500.0, contentMode: .fit)
         .frame(maxWidth: 345)
@@ -351,23 +353,32 @@ struct ClimatePageView: View {
         .accessibilityLabel("\(title)温度 \(value) 摄氏度")
     }
 
-    /// 座舱图四周渐隐到页面背景，去掉原图矩形边界；只作用于图片，不影响热点按钮。
-    private var cabinEdgeFade: some View {
-        ZStack {
-            LinearGradient(colors: [p.bg, p.bg.opacity(0)], startPoint: .top, endPoint: .bottom)
-                .frame(height: 120)
-                .frame(maxHeight: .infinity, alignment: .top)
-            LinearGradient(colors: [p.bg.opacity(0), p.bg], startPoint: .top, endPoint: .bottom)
-                .frame(height: 150)
-                .frame(maxHeight: .infinity, alignment: .bottom)
-            LinearGradient(colors: [p.bg.opacity(0.95), p.bg.opacity(0)], startPoint: .leading, endPoint: .trailing)
-                .frame(width: 44)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            LinearGradient(colors: [p.bg.opacity(0), p.bg.opacity(0.95)], startPoint: .leading, endPoint: .trailing)
-                .frame(width: 44)
-                .frame(maxWidth: .infinity, alignment: .trailing)
-        }
-        .allowsHitTesting(false)
+    /// 纵向 alpha 渐隐：顶部/底部透明，让原图自带底色真正透出页面背景与环境光。
+    private var cabinVerticalFade: some View {
+        LinearGradient(
+            stops: [
+                .init(color: .clear, location: 0.0),
+                .init(color: .black, location: 0.16),
+                .init(color: .black, location: 0.78),
+                .init(color: .clear, location: 1.0)
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+    }
+
+    /// 横向 alpha 渐隐：左右边缘同样透明，消除原图矩形竖边。
+    private var cabinHorizontalFade: some View {
+        LinearGradient(
+            stops: [
+                .init(color: .clear, location: 0.0),
+                .init(color: .black, location: 0.09),
+                .init(color: .black, location: 0.91),
+                .init(color: .clear, location: 1.0)
+            ],
+            startPoint: .leading,
+            endPoint: .trailing
+        )
     }
 
     private func hotspot(x: CGFloat, y: CGFloat, w: CGFloat, h: CGFloat, icon: String,
@@ -375,10 +386,9 @@ struct ClimatePageView: View {
                          action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 4) {
-                Image(systemName: icon)
-                    .font(.system(size: 17, weight: .semibold))
+                CarIcon(icon, size: 23)
                     .foregroundStyle(active ? tint : (p.isDark ? Color.white : p.text))
-                    .frame(width: 44, height: 44)
+                    .frame(width: 48, height: 48)
                     .background(Circle().fill(hotspotBackground(active: active, tint: tint)))
                     .overlay(Circle().stroke(p.isDark ? Color.white.opacity(0.22) : Color.black.opacity(0.06), lineWidth: 1))
                     .shadow(color: .black.opacity(0.20), radius: 6, y: 3)
@@ -403,7 +413,7 @@ struct ClimatePageView: View {
     private var controlBlock: some View {
         VStack(spacing: 8) {
             HStack(spacing: 0) {
-                stepButton(icon: "minus", enabled: displayTarget > 18) { adjustTarget(-0.5) }
+                stepButton(icon: "icon_minus", enabled: displayTarget > 18) { adjustTarget(-0.5) }
                     .padding(.leading, 6)
                 Spacer(minLength: 0)
                 HStack(alignment: .firstTextBaseline, spacing: 2) {
@@ -418,7 +428,7 @@ struct ClimatePageView: View {
                         .foregroundStyle(p.text2)
                 }
                 Spacer(minLength: 0)
-                stepButton(icon: "plus", enabled: displayTarget < 32) { adjustTarget(0.5) }
+                stepButton(icon: "icon_plus", enabled: displayTarget < 32) { adjustTarget(0.5) }
                     .padding(.trailing, 6)
             }
             .frame(width: 214, height: 58)
@@ -439,21 +449,20 @@ struct ClimatePageView: View {
 
     private func stepButton(icon: String, enabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 16, weight: .semibold))
+            CarIcon(icon, size: 16)
                 .foregroundStyle(enabled ? p.text : p.text3)
                 .frame(width: 44, height: 44)
                 .background(Circle().fill(p.surface2))
         }
         .buttonStyle(PressableButtonStyle())
         .disabled(!enabled)
-        .accessibilityLabel(icon == "plus" ? "升高温度" : "降低温度")
+        .accessibilityLabel(icon == "icon_plus" ? "升高温度" : "降低温度")
     }
 
     private var quickActions: some View {
         HStack(alignment: .top, spacing: 26) {
             actionButton(
-                icon: "snowflake",
+                icon: "icon_snow",
                 title: "快速降温",
                 active: isOn && displayTarget <= 18.5,
                 tint: p.cool,
@@ -471,7 +480,7 @@ struct ClimatePageView: View {
             powerActionButton
 
             actionButton(
-                icon: "sun.max.fill",
+                icon: "icon_sun",
                 title: "快速升温",
                 active: isOn && displayTarget >= 31.5,
                 tint: p.warm,
@@ -501,8 +510,7 @@ struct ClimatePageView: View {
             togglePowerFromSmartPage()
         } label: {
             VStack(spacing: 7) {
-                Image(systemName: "power")
-                    .font(.system(size: 24, weight: .semibold))
+                CarIcon("icon_power", size: 26)
                     .foregroundStyle(fg)
                     .frame(width: 62, height: 62)
                     .background(Circle().fill(bg))
@@ -532,8 +540,7 @@ struct ClimatePageView: View {
                               action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 7) {
-                Image(systemName: icon)
-                    .font(.system(size: 24, weight: .semibold))
+                CarIcon(icon, size: 26)
                     .foregroundStyle(active ? activeForeground : tint)
                     .frame(width: 62, height: 62)
                     .background(Circle().fill(active ? tint : tintSoft))

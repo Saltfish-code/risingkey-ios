@@ -64,6 +64,12 @@ struct ChargingSheet: View {
         return "充电状态未知"
     }
 
+    private var statusIconName: String {
+        if charging == true { return "icon_bolt" }
+        if charging == false { return "icon_bolt" }
+        return "icon_info"
+    }
+
     private var statusTitle: String {
         snapshot.chargingStateLabel
     }
@@ -132,8 +138,7 @@ struct ChargingSheet: View {
             CarBatteryBar(soc: snapshot.battery?.soc, charging: charging == true, height: 8)
                 .padding(.bottom, 12)
             HStack(spacing: 6) {
-                Image(systemName: charging == true ? "bolt.fill" : (charging == false ? "bolt.slash" : "questionmark.circle"))
-                    .font(.system(size: 12, weight: .semibold))
+                CarIcon(statusIconName, size: 14)
                     .foregroundStyle(charging == true ? p.mint : p.text3)
                 Text(charging == true ? chargingLine : chargeStatusLabel)
                     .font(.car(12, weight: .semibold))
@@ -266,8 +271,7 @@ struct ChargingSheet: View {
                         ProgressView().controlSize(.small).tint(p.accentInk)
                         Text("指令执行中…")
                     } else {
-                        Image(systemName: charging == true ? "stop.fill" : "bolt.fill")
-                            .font(.system(size: 15, weight: .bold))
+                        CarIcon(charging == true ? "icon_power" : "icon_bolt", size: 16)
                         Text(charging == true ? "停止充电" : "开始充电")
                     }
                 }

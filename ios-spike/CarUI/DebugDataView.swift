@@ -71,6 +71,7 @@ struct DebugDataView: View {
                        refreshSnapshot: { await center.refreshSnapshotSummaryForProbe() })
                 .environmentObject(center.probeRunner)
                 .environment(\.carPalette, p)
+                .preferredColorScheme(p.isDark ? .dark : .light)
                 .presentationDetents([.large])
                 .presentationBackground(p.sheet)
         }
@@ -81,6 +82,7 @@ struct DebugDataView: View {
             ExtraProbeSheet(snapshotProvider: { center.currentSnapshotLine() })
                 .environmentObject(center.extraProbeRunner)
                 .environment(\.carPalette, p)
+                .preferredColorScheme(p.isDark ? .dark : .light)
                 .presentationDetents([.large])
                 .presentationBackground(p.sheet)
         }
@@ -97,6 +99,8 @@ struct DebugDataView: View {
                     sharedLabel = "已分享 · \(payload.complete ? "完整" : "部分包") · \(CarDebugCenter.timestamp(Date()))"
                 }
             }
+            .preferredColorScheme(p.isDark ? .dark : .light)
+            .presentationBackground(p.sheet)
             .presentationDetents([.medium, .large])
         }
         .confirmationDialog("清空本地采集记录？", isPresented: $showClearConfirm, titleVisibility: .visible) {
@@ -122,8 +126,7 @@ struct DebugDataView: View {
             }
             Spacer()
             Button(action: onClose) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 13, weight: .bold))
+                CarIcon("icon_close", size: 14)
                     .foregroundStyle(p.text2)
                     .frame(width: 34, height: 34)
                     .background(Circle().fill(p.surface2))

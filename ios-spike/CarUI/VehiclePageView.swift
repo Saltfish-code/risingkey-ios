@@ -43,20 +43,28 @@ struct VehiclePageView: View {
             Text("车辆").font(.car(23, weight: .heavy)).foregroundStyle(p.text)
             CarOnlineDot(online: snapshot.vehicle.online)
             Button {
-                guard !syncing else { return }
+                guard !syncing && !store.isLoadingSnapshot else { return }
                 syncing = true
                 Task {
                     await store.refreshAll()
                     syncing = false
+                    let msg = store.lastError ?? (store.snapshot.vehicle.online == false ? "已刷新 · 车辆仍离线" : "已刷新")
+                    store.showToast(msg)
                 }
             } label: {
-                Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(p.text2)
-                    .frame(width: 34, height: 34)
+                if syncing || store.isLoadingSnapshot {
+                    ProgressView()
+                        .controlSize(.small)
+                        .frame(width: 34, height: 34)
+                } else {
+                    CarIcon("icon_refresh", size: 15)
+                        .foregroundStyle(p.text2)
+                        .frame(width: 34, height: 34)
+                }
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("同步车况")
+            .disabled(syncing || store.isLoadingSnapshot)
+            .accessibilityLabel(syncing || store.isLoadingSnapshot ? "同步中" : "同步车况")
             Spacer()
             CarSegmented(items: [("状态", VehicleSegment.status), ("行程", VehicleSegment.trips)], selection: $segment)
                 .frame(width: 132)
@@ -184,8 +192,7 @@ struct VehiclePageView: View {
             VStack(alignment: .leading, spacing: 9) {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     HStack(spacing: 6) {
-                        Image(systemName: batteryStateIcon)
-                            .font(.system(size: 15, weight: .semibold))
+                        CarIcon(batteryStateIcon, size: 16)
                             .foregroundStyle(batteryStateColor)
                         Text(energyStateLine)
                             .font(.car(12, weight: .semibold))
@@ -201,8 +208,7 @@ struct VehiclePageView: View {
                             .font(.car(11, weight: .semibold))
                             .foregroundStyle(p.text2)
                     }
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 12, weight: .semibold))
+                    CarIcon("icon_chevron", size: 12)
                         .foregroundStyle(p.text3)
                 }
                 CarBatteryBar(soc: snapshot.battery?.soc, charging: snapshot.charging == true, height: 5)
@@ -233,10 +239,10 @@ struct VehiclePageView: View {
     }
 
     private var batteryStateIcon: String {
-        if snapshot.charging == true { return "bolt.fill" }
-        if snapshot.charging == nil { return "bolt.slash" }
-        if snapshot.lowBattery { return "battery.25percent" }
-        return "battery.100percent"
+        if snapshot.charging == true { return "icon_bolt" }
+        if snapshot.charging == nil { return "icon_battery" }
+        if snapshot.lowBattery { return "icon_battery" }
+        return "icon_battery"
     }
 
     private var batteryStateColor: Color {
@@ -270,15 +276,15 @@ struct VehiclePageView: View {
     private var healthCard: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                healthCell(icon: "road.lanes", title: "总行驶里程", value: odometerValueText, detail: odometerDetailText, tint: p.accent, warn: false, charging: false)
+                healthCell(icon: "icon_gauge", title: "总行驶里程", value: odometerValueText, detail: odometerDetailText, tint: p.accent, warn: false, charging: false)
                 Rectangle().fill(p.hairline).frame(width: 1).padding(.vertical, 10)
-                healthCell(icon: "battery.100percent", title: "动力电池", value: hvTitle, detail: hvDetail, tint: snapshot.charging == true ? p.mint : p.accent, warn: snapshot.lowBattery && snapshot.charging != true, charging: snapshot.charging == true)
+                healthCell(icon: "icon_battery", title: "动力电池", value: hvTitle, detail: hvDetail, tint: snapshot.charging == true ? p.mint : p.accent, warn: snapshot.lowBattery && snapshot.charging != true, charging: snapshot.charging == true)
             }
             Rectangle().fill(p.hairline).frame(height: 1).padding(.horizontal, 10)
             HStack(spacing: 0) {
-                healthCell(icon: "bolt.batteryblock", title: "12V 蓄电池", value: voltageTitle, detail: voltageDetail, tint: p.accent, warn: (snapshot.telemetry?.voltage12v ?? 99) < 12.0, charging: false)
+                healthCell(icon: "icon_battery_12v", title: "12V 蓄电池", value: voltageTitle, detail: voltageDetail, tint: p.accent, warn: (snapshot.telemetry?.voltage12v ?? 99) < 12.0, charging: false)
                 Rectangle().fill(p.hairline).frame(width: 1).padding(.vertical, 10)
-                healthCell(icon: "circle.dashed", title: "胎压监测", value: tireTitle, detail: tireDetail, tint: p.accent, warn: tireWarning, charging: false)
+                healthCell(icon: "icon_tire", title: "胎压监测", value: tireTitle, detail: tireDetail, tint: p.accent, warn: tireWarning, charging: false)
             }
         }
         .padding(2)
@@ -359,8 +365,7 @@ struct VehiclePageView: View {
         return HStack(spacing: 9) {
             ZStack {
                 Circle().fill(iconBg)
-                Image(systemName: icon)
-                    .font(.system(size: 15, weight: .semibold))
+                CarIcon(icon, size: 16)
                     .foregroundStyle(iconColor)
             }
             .frame(width: 34, height: 34)
@@ -392,11 +397,11 @@ struct VehiclePageView: View {
 
     private var detailRows: some View {
         VStack(spacing: 0) {
-            detailRow(icon: "lock.fill", title: "门窗与后备箱", value: doorsSummary) { openSheet(.tiresDoors) }
+            detailRow(icon: "icon_lock", title: "门窗与后备箱", value: doorsSummary) { openSheet(.tiresDoors) }
             Rectangle().fill(p.hairline).frame(height: 1).padding(.leading, 40)
-            detailRow(icon: "fanblades.fill", title: "空调", value: acSummary) { openClimate() }
+            detailRow(icon: "icon_fan", title: "空调", value: acSummary) { openClimate() }
             Rectangle().fill(p.hairline).frame(height: 1).padding(.leading, 40)
-            detailRow(icon: "mappin.and.ellipse", title: "停放位置", value: parkingSummary) { openSheet(.parking) }
+            detailRow(icon: "icon_pin", title: "停放位置", value: parkingSummary) { openSheet(.parking) }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 2)
@@ -425,8 +430,7 @@ struct VehiclePageView: View {
     private func detailRow(icon: String, title: String, value: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                Image(systemName: icon)
-                    .font(.system(size: 16, weight: .semibold))
+                CarIcon(icon, size: 17)
                     .foregroundStyle(p.text2)
                     .frame(width: 26, height: 32)
                 VStack(alignment: .leading, spacing: 2) {
@@ -439,8 +443,7 @@ struct VehiclePageView: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
+                CarIcon("icon_chevron", size: 12)
                     .foregroundStyle(p.text3)
             }
             .padding(.horizontal, 4)
@@ -536,7 +539,7 @@ struct VehiclePageView: View {
             Text("最近行程").font(.car(14, weight: .bold)).foregroundStyle(p.text).padding(.bottom, 4)
             if store.trips.trips.isEmpty {
                 VStack(spacing: 8) {
-                    Image(systemName: "car").font(.system(size: 24)).foregroundStyle(p.text3)
+                    CarIconBox("icon_car_side", width: 34, height: 24).foregroundStyle(p.text3)
                     Text("暂无行程记录").font(.car(13, weight: .semibold)).foregroundStyle(p.text2)
                     Text("行程数据需要本地采样或后续接入官方行程接口。")
                         .font(.car(11)).foregroundStyle(p.text3).multilineTextAlignment(.center)
@@ -623,7 +626,7 @@ struct TripDetailSheet: View {
                 CarSheetHeader(title: "行程详情", subtitle: "\(trip.dateLabel) · \(trip.timeRangeText)") { dismiss() }
 
                 HStack(spacing: 8) {
-                    Image(systemName: "mappin.circle.fill").foregroundStyle(p.accent)
+                    CarIcon("icon_pin", size: 18).foregroundStyle(p.accent)
                     Text("\(trip.fromLabel) → \(trip.toLabel)").font(.car(16, weight: .bold)).foregroundStyle(p.text)
                 }
 

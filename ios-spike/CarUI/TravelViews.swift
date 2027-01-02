@@ -203,8 +203,7 @@ struct TravelRootView: View {
 
                 if store.scenes.isEmpty {
                     VStack(spacing: 10) {
-                        Image(systemName: "calendar.badge.clock")
-                            .font(.system(size: 26))
+                        CarIcon("icon_calendar", size: 28)
                             .foregroundStyle(p.text3)
                         Text("暂无出行场景")
                             .font(.car(15, weight: .semibold))
@@ -226,8 +225,7 @@ struct TravelRootView: View {
                     showExecLog = true
                 } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: "clock")
-                            .font(.system(size: 14, weight: .medium))
+                        CarIcon("icon_clock", size: 14)
                         Text("执行记录")
                             .font(.car(12, weight: .semibold))
                     }
@@ -270,9 +268,9 @@ struct TravelRootView: View {
     }
 
     private func icon(for scene: TravelScene) -> String {
-        if scene.sceneCode == "winter" || scene.name.contains("冬") { return "snowflake" }
-        if scene.sceneCode == "summer" || scene.name.contains("夏") { return "sun.max.fill" }
-        return "calendar"
+        if scene.sceneCode == "winter" || scene.name.contains("冬") { return "icon_snow" }
+        if scene.sceneCode == "summer" || scene.name.contains("夏") { return "icon_sun" }
+        return "icon_calendar"
     }
 
     private func sceneCard(_ scene: TravelScene) -> some View {
@@ -288,8 +286,7 @@ struct TravelRootView: View {
                     ZStack {
                         Circle()
                             .fill(p.isDark ? Color.black.opacity(0.26) : Color.white.opacity(0.68))
-                        Image(systemName: icon(for: scene))
-                            .font(.system(size: 22, weight: .semibold))
+                        CarIcon(icon(for: scene), size: 22)
                             .foregroundStyle(color)
                     }
                     .frame(width: 46, height: 46)
@@ -324,12 +321,19 @@ struct TravelRootView: View {
             Button {
                 toggleScenePower(scene)
             } label: {
-                Image(systemName: "power")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(appointmentOn ? (p.isDark ? Color(hex: 0x052018) : .white) : p.text2)
-                    .frame(width: 38, height: 38)
-                    .background(Circle().fill(appointmentOn ? p.mint : (p.isDark ? Color.black.opacity(0.30) : Color.white.opacity(0.78))))
-                    .shadow(color: appointmentOn ? p.mint.opacity(0.28) : .clear, radius: 8, y: 4)
+                Group {
+                    if store.syncingSceneId == scene.sceneId || store.sceneActionSceneId == scene.sceneId {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(appointmentOn ? (p.isDark ? Color(hex: 0x052018) : .white) : p.text2)
+                    } else {
+                        CarIcon("icon_power", size: 16)
+                            .foregroundStyle(appointmentOn ? (p.isDark ? Color(hex: 0x052018) : .white) : p.text2)
+                    }
+                }
+                .frame(width: 38, height: 38)
+                .background(Circle().fill(appointmentOn ? p.mint : (p.isDark ? Color.black.opacity(0.30) : Color.white.opacity(0.78))))
+                .shadow(color: appointmentOn ? p.mint.opacity(0.28) : .clear, radius: 8, y: 4)
             }
             .buttonStyle(.plain)
             .disabled(store.isSceneActionBusy || store.syncingSceneId != nil)
@@ -395,8 +399,7 @@ struct TravelRootView: View {
                     dontAskClose.toggle()
                 } label: {
                     HStack(spacing: 8) {
-                        Image(systemName: dontAskClose ? "checkmark.square.fill" : "square")
-                            .foregroundStyle(dontAskClose ? p.accent : p.text2)
+                        CarCheckSquare(selected: dontAskClose)
                         Text("不再提醒（本次使用期间）").font(.car(13, weight: .medium)).foregroundStyle(p.text2)
                         Spacer()
                     }
@@ -445,8 +448,8 @@ struct TravelRootView: View {
                     selectedSceneId = nil
                 } label: {
                     HStack(spacing: 2) {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 12, weight: .semibold))
+                        CarIcon("icon_chevron", size: 12)
+                            .rotationEffect(.degrees(180))
                         Text("全部出行")
                             .font(.car(13, weight: .semibold))
                     }
@@ -473,8 +476,7 @@ struct TravelRootView: View {
                             showExecLog = true
                         } label: {
                             HStack(spacing: 6) {
-                                Image(systemName: "clock")
-                                    .font(.system(size: 13, weight: .medium))
+                                CarIcon("icon_clock", size: 13)
                                 Text("执行记录")
                                     .font(.car(12, weight: .semibold))
                             }
@@ -525,8 +527,7 @@ struct TravelRootView: View {
             HStack(alignment: .top, spacing: 12) {
                 ZStack {
                     Circle().fill(color.opacity(p.isDark ? 0.22 : 0.14))
-                    Image(systemName: icon(for: scene))
-                        .font(.system(size: 22, weight: .semibold))
+                    CarIcon(icon(for: scene), size: 22)
                         .foregroundStyle(color)
                 }
                 .frame(width: 50, height: 50)
@@ -544,11 +545,18 @@ struct TravelRootView: View {
                 Button {
                     toggleScenePower(scene)
                 } label: {
-                    Image(systemName: "power")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(scene.isAppointmentOn ? (p.isDark ? Color(hex: 0x052018) : .white) : p.text2)
-                        .frame(width: 42, height: 42)
-                        .background(Circle().fill(scene.isAppointmentOn ? p.mint : p.surface2))
+                    Group {
+                        if store.syncingSceneId == scene.sceneId || store.sceneActionSceneId == scene.sceneId {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(scene.isAppointmentOn ? (p.isDark ? Color(hex: 0x052018) : .white) : p.text2)
+                        } else {
+                            CarIcon("icon_power", size: 16)
+                                .foregroundStyle(scene.isAppointmentOn ? (p.isDark ? Color(hex: 0x052018) : .white) : p.text2)
+                        }
+                    }
+                    .frame(width: 42, height: 42)
+                    .background(Circle().fill(scene.isAppointmentOn ? p.mint : p.surface2))
                 }
                 .buttonStyle(.plain)
                 .disabled(store.isSceneActionBusy || store.syncingSceneId != nil)
@@ -594,9 +602,7 @@ struct TravelRootView: View {
                             toggleFunction(scene: scene, function: fn)
                         } label: {
                             HStack(spacing: 10) {
-                                Image(systemName: fn.enabled ? "checkmark.circle.fill" : "circle")
-                                    .font(.system(size: 18, weight: .semibold))
-                                    .foregroundStyle(fn.enabled ? color : p.text3)
+                                CarSelectCircle(selected: fn.enabled)
                                 Text(fn.name)
                                     .font(.car(14, weight: .medium))
                                     .foregroundStyle(p.text)
@@ -682,9 +688,7 @@ struct TravelRootView: View {
                             Button {
                                 togglePeriod(scene: scene, index: index)
                             } label: {
-                                Image(systemName: period.enabled ? "checkmark.circle.fill" : "circle")
-                                    .font(.system(size: 18, weight: .semibold))
-                                    .foregroundStyle(period.enabled ? color : p.text3)
+                                CarSelectCircle(selected: period.enabled)
                                     .frame(width: 32, height: 44)
                                     .contentShape(Rectangle())
                             }
@@ -704,8 +708,7 @@ struct TravelRootView: View {
                                         .foregroundStyle(p.text3)
                                         .lineLimit(1)
                                     Spacer(minLength: 4)
-                                    Image(systemName: "chevron.right")
-                                        .font(.system(size: 11, weight: .semibold))
+                                    CarIcon("icon_chevron", size: 11)
                                         .foregroundStyle(p.text3)
                                 }
                                 .frame(minHeight: 46)
@@ -726,8 +729,7 @@ struct TravelRootView: View {
                     editorTarget = TimeEditorTarget(index: nil, period: defaultNewPeriod())
                 } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: "plus")
-                            .font(.system(size: 12, weight: .bold))
+                        CarIcon("icon_plus", size: 14)
                         Text(scene.periods.count >= TravelSceneEditor.maxPeriods ? "最多 3 个预约时间" : "添加预约时间")
                             .font(.car(13, weight: .semibold))
                     }
@@ -795,7 +797,7 @@ struct TravelRootView: View {
                 if store.sceneActionSceneId == scene.sceneId || store.syncingSceneId == scene.sceneId {
                     ProgressView().controlSize(.small).tint(scene.runState == .running ? color : (scene.runState == .stopped ? p.accentInk : p.text2))
                 } else {
-                    Image(systemName: scene.runState == .running ? "stop.fill" : (scene.runState == .stopped ? "bolt.fill" : "questionmark.circle")).font(.system(size: 13, weight: .bold))
+                    CarIcon(scene.runState == .running ? "icon_power" : (scene.runState == .stopped ? "icon_bolt" : "icon_info"), size: 14)
                 }
                 Text(scene.runState == .running ? "关闭执行" : (scene.runState == .stopped ? "立即执行一次" : "状态未知 · 刷新查看")).font(.car(15, weight: .semibold))
             }

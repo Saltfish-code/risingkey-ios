@@ -13,7 +13,7 @@ struct AvatarView: View {
         [Color(hex: 0xFF8FA3), Color(hex: 0xD9486A)],
         [Color(hex: 0x5FD0FF), Color(hex: 0x1F7FC8)]
     ]
-    private static let symbols = ["car.fill", "bolt.fill", "leaf.fill", "moon.stars.fill", "flame.fill", "drop.fill"]
+    private static let symbols = ["icon_car_side", "icon_moon", "icon_sun", "icon_bolt", "icon_route", "icon_key"]
 
     var body: some View {
         Group {
@@ -23,8 +23,7 @@ struct AvatarView: View {
                 let index = ((preset % Self.gradients.count) + Self.gradients.count) % Self.gradients.count
                 LinearGradient(colors: Self.gradients[index], startPoint: .topLeading, endPoint: .bottomTrailing)
                     .overlay(
-                        Image(systemName: Self.symbols[index])
-                            .font(.system(size: size * 0.42, weight: .bold))
+                        CarIcon(Self.symbols[index], size: size * 0.44)
                             .foregroundStyle(.white)
                     )
             }
@@ -62,6 +61,16 @@ struct ControlHomeView: View {
     private var locked: Bool? { snapshot.security?.locked }
     /// 顶栏刷新：本页刚点过刷新，或 store 正在带 spinner 刷新时都视为同步中。
     private var isSyncing: Bool { syncing || store.isLoadingSnapshot }
+    private func refreshHome() {
+        guard !isSyncing else { return }
+        syncing = true
+        Task {
+            await store.refreshSnapshot(showSpinner: true)
+            syncing = false
+            let msg = store.lastError ?? (store.snapshot.vehicle.online == false ? "已刷新 · 车辆仍离线" : "已刷新")
+            store.showToast(msg)
+        }
+    }
     /// 是否正在显示遮罩弹窗；根视图据此隐藏横幅、回执浮层和 Dock，避免压在遮罩上面。
     private var dialogVisible: Bool {
         showTrunkConfirm || (showAlertDialog && !alerts.isEmpty) || pendingEnableScene != nil
@@ -172,7 +181,7 @@ struct ControlHomeView: View {
     private var offlineStrip: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Image(systemName: "wifi.slash").font(.system(size: 12, weight: .semibold))
+                CarIcon("icon_wifi_off", size: 14).font(.system(size: 12, weight: .semibold))
                 Text("车辆离线，显示最近缓存").font(.car(12, weight: .semibold))
                 Spacer(minLength: 4)
                 Button {
@@ -219,21 +228,14 @@ struct ControlHomeView: View {
                         .lineLimit(1)
                     CarOnlineDot(online: snapshot.vehicle.online)
                     Button {
-                        guard !isSyncing else { return }
-                        syncing = true
-                        Task {
-                            await store.refreshSnapshot(showSpinner: true)
-                            syncing = false
-                            store.showToast(store.lastError ?? "已刷新")
-                        }
+                        refreshHome()
                     } label: {
                         if isSyncing {
                             ProgressView()
                                 .controlSize(.small)
                                 .frame(width: 32, height: 32)
                         } else {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 14, weight: .semibold))
+                            CarIcon("icon_refresh", size: 16)
                                 .foregroundStyle(p.text2)
                                 .frame(width: 32, height: 32)
                                 .contentShape(Rectangle())
@@ -246,8 +248,7 @@ struct ControlHomeView: View {
                         Button {
                             showAlertDialog = true
                         } label: {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .font(.system(size: 14, weight: .semibold))
+                            CarIcon("icon_alert", size: 15)
                                 .foregroundStyle(p.amber)
                                 .frame(width: 32, height: 32)
                                 .contentShape(Rectangle())
@@ -260,8 +261,7 @@ struct ControlHomeView: View {
                     openSheet(.parking)
                 } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: "mappin.and.ellipse")
-                            .font(.system(size: 11, weight: .semibold))
+                        CarIcon("icon_pin", size: 12)
                         Text(locationLine)
                             .font(.car(11, weight: .medium))
                             .lineLimit(1)
@@ -278,8 +278,7 @@ struct ControlHomeView: View {
                 } else {
                     ZStack {
                         Circle().fill(p.surface2)
-                        Image(systemName: "person")
-                            .font(.system(size: 16, weight: .semibold))
+                        CarIcon("icon_user", size: 16)
                             .foregroundStyle(p.text)
                     }
                     .frame(width: 34, height: 34)
@@ -331,8 +330,7 @@ struct ControlHomeView: View {
                     .monospacedDigit()
                 if snapshot.charging == true {
                     HStack(spacing: 3) {
-                        Image(systemName: "bolt.fill")
-                            .font(.system(size: 10, weight: .bold))
+                        CarIcon("icon_bolt", size: 11)
                         Text(chargingInlineText)
                             .font(.car(10.5, weight: .semibold))
                             .lineLimit(1)
@@ -348,8 +346,7 @@ struct ControlHomeView: View {
                     selectedTrip = trip
                 } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: "arrow.triangle.swap")
-                            .font(.system(size: 11, weight: .semibold))
+                        CarIcon("icon_route", size: 12)
                             .foregroundStyle(p.text3)
                         Text("上次行程 · \(trip.dateLabel) \(tripStartText(trip)) · \(formatKm(trip.distanceKm)) km")
                             .font(.car(11, weight: .medium))
@@ -464,8 +461,7 @@ struct ControlHomeView: View {
                     ZStack {
                         Circle().fill(logTint(op.status).opacity(0.14))
                             .frame(width: 20, height: 20)
-                        Image(systemName: logSymbol(op.status))
-                            .font(.system(size: 10, weight: .bold))
+                        CarIcon(logSymbol(op.status), size: 11)
                             .foregroundStyle(logTint(op.status))
                     }
                     Text(op.label)
@@ -492,8 +488,7 @@ struct ControlHomeView: View {
                     ZStack {
                         Circle().fill(p.accentSoft)
                             .frame(width: 20, height: 20)
-                        Image(systemName: "calendar")
-                            .font(.system(size: 10, weight: .bold))
+                        CarIcon("icon_calendar", size: 11)
                             .foregroundStyle(p.accent)
                     }
                     Text(line)
@@ -524,10 +519,10 @@ struct ControlHomeView: View {
 
     private func logSymbol(_ status: CarCommandStatus) -> String {
         switch status {
-        case .confirmed: return "checkmark"
-        case .failed: return "xmark"
-        case .pending: return "clock"
-        case .timeout, .needsReview: return "exclamationmark"
+        case .confirmed: return "icon_check"
+        case .failed: return "icon_close"
+        case .pending: return "icon_clock"
+        case .timeout, .needsReview: return "icon_alert"
         }
     }
 
@@ -546,7 +541,7 @@ struct ControlHomeView: View {
             }, onHold: {
                 handleLockHold()
             }) {
-                quickSlot(icon: lockIcon, title: lockTitle, active: locked == false, activeColor: p.accent, activeSoft: p.accentSoft)
+                quickSlot(icon: lockIcon, title: lockTitle, active: locked == false, activeColor: p.accent, activeSoft: p.accentSoft, loading: lockPending)
             }
             .frame(maxWidth: .infinity)
             .accessibilityElement(children: .combine)
@@ -556,7 +551,7 @@ struct ControlHomeView: View {
             Button {
                 openSheet(.windows)
             } label: {
-                quickSlot(icon: "rectangle.split.3x1", title: windowTitle, active: windowsOpen, activeColor: p.accent, activeSoft: p.accentSoft)
+                quickSlot(icon: "icon_window", title: windowTitle, active: windowsOpen, activeColor: p.accent, activeSoft: p.accentSoft)
             }
             .buttonStyle(.plain)
             .frame(maxWidth: .infinity)
@@ -570,7 +565,7 @@ struct ControlHomeView: View {
                     showTrunkConfirm = true
                 }
             } label: {
-                quickSlot(icon: "car.rear", title: trunkTitle, active: snapshot.security?.trunkOpen == true, activeColor: p.accent, activeSoft: p.accentSoft)
+                quickSlot(icon: "icon_trunk", title: trunkTitle, active: snapshot.security?.trunkOpen == true, activeColor: p.accent, activeSoft: p.accentSoft)
             }
             .buttonStyle(.plain)
             .frame(maxWidth: .infinity)
@@ -580,7 +575,7 @@ struct ControlHomeView: View {
             Button {
                 toggleSeek()
             } label: {
-                quickSlot(icon: seeking ? "dot.radiowaves.left.and.right" : "megaphone",
+                quickSlot(icon: "icon_horn_seek",
                           title: seeking ? "寻车中" : "寻车",
                           active: seeking, activeColor: p.accent, activeSoft: p.accentSoft)
             }
@@ -592,15 +587,20 @@ struct ControlHomeView: View {
         .frame(height: 74)
     }
 
-    private func quickSlot(icon: String, title: String, active: Bool, activeColor: Color, activeSoft: Color) -> some View {
+    private func quickSlot(icon: String, title: String, active: Bool, activeColor: Color, activeSoft: Color, loading: Bool = false) -> some View {
         VStack(spacing: 5) {
             ZStack {
                 Circle()
                     .fill(active ? activeSoft : Color.clear)
                     .frame(width: 48, height: 48)
-                Image(systemName: icon)
-                    .font(.system(size: 23, weight: .semibold))
-                    .foregroundStyle(active ? activeColor : p.text)
+                if loading {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(active ? activeColor : p.text)
+                } else {
+                    CarIcon(icon, size: 24)
+                        .foregroundStyle(active ? activeColor : p.text)
+                }
             }
             Text(title)
                 .font(.car(12, weight: .semibold))
@@ -614,11 +614,15 @@ struct ControlHomeView: View {
         .contentShape(Rectangle())
     }
 
+    private var lockPending: Bool {
+        store.activeReceipt?.status == .pending && store.activeReceipt?.commandType == "lock"
+    }
+
     private var lockIcon: String {
         switch locked {
-        case .some(true): return "lock"
-        case .some(false): return "lock.open"
-        case .none: return "lock"
+        case .some(true): return "icon_lock"
+        case .some(false): return "icon_unlock"
+        case .none: return "icon_lock"
         }
     }
 
@@ -688,22 +692,37 @@ struct ControlHomeView: View {
     private var climateCard: some View {
         VStack(spacing: 2) {
             HStack {
-                Text("智慧空调")
-                    .font(.car(12, weight: .semibold))
-                    .foregroundStyle(p.text)
-                Spacer()
                 Button {
                     openSmartPage(.climate, nil)
                 } label: {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(p.text3)
-                        .frame(width: 28, height: 28)
-                        .background(Circle().fill(Color.clear))
+                    Text("智慧空调")
+                        .font(.car(12, weight: .semibold))
+                        .foregroundStyle(p.text)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("打开智慧空调与智慧出行")
+                .accessibilityLabel("打开智慧空调")
+                Spacer()
+                let schedule = scheduleSummary
+                Button {
+                    openSmartPage(.travel, nil)
+                } label: {
+                    HStack(spacing: 4) {
+                        CarIcon("icon_calendar", size: 13)
+                            .foregroundStyle(schedule.active ? p.accent : p.text3)
+                        Text(schedule.text)
+                            .font(.car(10.5, weight: .semibold))
+                            .foregroundStyle(schedule.active ? p.text2 : p.text3)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(height: 24)
+                    .background(Capsule().fill(p.surface2))
+                    .opacity(schedule.active ? 1 : 0.65)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(schedule.text)，查看智慧出行")
             }
             .frame(height: 26)
             .padding(.leading, 8)
@@ -741,14 +760,30 @@ struct ControlHomeView: View {
 
     private var acIsOn: Bool { snapshot.climate?.power == true }
 
+    /// 首页智慧空调卡右上角的预约胶囊：单场景显示「已预约 冬日 3 个」，多场景显示名称列表。
+    private var scheduleSummary: (text: String, active: Bool) {
+        let active = store.scenes.filter { $0.isAppointmentOn && $0.enabledPeriodCount > 0 }
+        if active.isEmpty {
+            return store.scenes.contains { $0.isAppointmentOn } ? ("已预约", true) : ("未预约", false)
+        }
+        func shortName(_ scene: TravelScene) -> String {
+            if scene.sceneCode == "summer" || scene.name.contains("夏") { return "夏日" }
+            if scene.sceneCode == "winter" || scene.name.contains("冬") { return "冬日" }
+            return scene.name.replacingOccurrences(of: "出行", with: "")
+        }
+        if active.count == 1 {
+            return ("已预约 \(shortName(active[0])) \(active[0].enabledPeriodCount) 个", true)
+        }
+        return ("已预约 \(active.map(shortName).joined(separator: "、"))", true)
+    }
+
     private var acColumn: some View {
         VStack(spacing: 3) {
             ZStack {
                 Circle()
                     .fill(acIsOn ? p.accentSoft : p.surface2)
                     .frame(width: 30, height: 30)
-                Image(systemName: "power")
-                    .font(.system(size: 17, weight: .semibold))
+                CarIcon("icon_power", size: 18)
                     .foregroundStyle(acIsOn ? p.accent : p.text2)
             }
             Text(climateTitle)
@@ -842,8 +877,7 @@ struct ControlHomeView: View {
                     if syncing {
                         ProgressView().controlSize(.small).tint(iconFg)
                     } else {
-                        Image(systemName: isSummer ? "sun.max.fill" : "snowflake")
-                            .font(.system(size: 17, weight: .semibold))
+                        CarIcon(isSummer ? "icon_sun" : "icon_snow", size: 18)
                             .foregroundStyle(iconFg)
                     }
                 }
@@ -901,8 +935,7 @@ struct ControlHomeView: View {
             Color.black.opacity(0.55).ignoresSafeArea()
                 .onTapGesture { pendingEnableScene = nil }
             VStack(spacing: 14) {
-                Image(systemName: isSummer ? "sun.max.fill" : "snowflake")
-                    .font(.system(size: 26, weight: .semibold))
+                CarIcon(isSummer ? "icon_sun" : "icon_snow", size: 28)
                     .foregroundStyle(tint)
                 Text("立即开启\(scene.name)？").font(.car(18, weight: .bold)).foregroundStyle(p.text)
                 Text("将立即执行「\(scene.name)」场景，车辆会按场景设置调节空调与座椅，约 10 分钟后自动结束。")
@@ -914,8 +947,7 @@ struct ControlHomeView: View {
                     dontRemindEnableScene.toggle()
                 } label: {
                     HStack(spacing: 8) {
-                        Image(systemName: dontRemindEnableScene ? "checkmark.square.fill" : "square")
-                            .foregroundStyle(dontRemindEnableScene ? p.accent : p.text2)
+                        CarCheckSquare(selected: dontRemindEnableScene)
                         Text("不再提醒").font(.car(13, weight: .medium)).foregroundStyle(p.text2)
                         Spacer()
                     }
@@ -950,8 +982,7 @@ struct ControlHomeView: View {
             Color.black.opacity(0.55).ignoresSafeArea()
                 .onTapGesture { showAlertDialog = false }
             VStack(spacing: 14) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 26, weight: .semibold))
+                CarIcon("icon_alert", size: 28)
                     .foregroundStyle(p.amber)
                 Text("车辆需要关注").font(.car(18, weight: .bold)).foregroundStyle(p.text)
                 VStack(alignment: .leading, spacing: 10) {
@@ -994,8 +1025,7 @@ struct ControlHomeView: View {
             Color.black.opacity(0.55).ignoresSafeArea()
                 .onTapGesture { showTrunkConfirm = false }
             VStack(spacing: 14) {
-                Image(systemName: "car.rear")
-                    .font(.system(size: 28, weight: .semibold))
+                CarIcon("icon_trunk", size: 30)
                     .foregroundStyle(p.accent)
                 Text("打开后备箱？").font(.car(18, weight: .bold)).foregroundStyle(p.text)
                 Text("远程只支持开启。请确认车后无人和障碍物，再按住按钮打开。")

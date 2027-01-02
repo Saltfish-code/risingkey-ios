@@ -254,8 +254,8 @@ private struct CarDock: View {
                 .animation(.spring(response: 0.4, dampingFraction: 0.82), value: tab)
 
             HStack(spacing: 0) {
-                item(.control, "车控", "car.side")
-                item(.vehicle, "车辆", "gauge.medium")
+                item(.control, "车控", "icon_car_side")
+                item(.vehicle, "车辆", "icon_gauge")
             }
         }
         .padding(5)
@@ -274,8 +274,11 @@ private struct CarDock: View {
             tab = target
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: icon)
-                    .font(.system(size: 19, weight: .semibold))
+                if icon == "icon_car_side" {
+                    CarIconBox("icon_car_side", width: 26, height: 19)
+                } else {
+                    CarIcon(icon, size: 21)
+                }
                 Text(title)
                     .font(.car(12, weight: .semibold))
             }
