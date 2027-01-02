@@ -1192,9 +1192,10 @@ struct CarStoreChecks {
         // MARK: 0.102 内置已确认候选默认启用（探测档位优先）
         do {
             final class EmptyProfiles: CommandProfileStoring {
-                func profile(forContractType type: String) -> ConfirmedCommandProfile? { nil }
-                func save(_ profile: ConfirmedCommandProfile) { }
-                func removeAll() { }
+                var map: [String: ConfirmedCommandProfile] = [:]
+                func profile(forContractType type: String) -> ConfirmedCommandProfile? { map[type] }
+                func save(_ profile: ConfirmedCommandProfile) { map[profile.contractType] = profile }
+                func removeAll() { map.removeAll() }
             }
             let empty = EmptyProfiles()
             check(CloudCommandResolver(store: empty).resolve(.climatePower(on: true)) == nil, "0.102 default resolver still requires profile")
