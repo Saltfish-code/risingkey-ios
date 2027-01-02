@@ -26,6 +26,12 @@ struct CarIconBox: View {
     var width: CGFloat
     var height: CGFloat
 
+    init(_ name: String, width: CGFloat, height: CGFloat) {
+        self.name = name
+        self.width = width
+        self.height = height
+    }
+
     var body: some View {
         Image(name)
             .renderingMode(.template)
