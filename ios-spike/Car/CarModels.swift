@@ -165,6 +165,8 @@ struct CarSnapshot: Codable, Equatable {
         var parkedSince: Date?
         /// 位置同源采集时间；缺失 nil。
         var updatedAt: Date?
+        /// 云端坐标系格式码（CoOdntSysFmt）；缺失/非法 nil。
+        var coordSysFmt: Int? = nil
     }
 
     struct Key: Codable, Equatable {
@@ -221,6 +223,67 @@ enum CarCoordinate {
         guard (-90.0...90.0).contains(lat), (-180.0...180.0).contains(lng) else { return false }
         if abs(lat) < 0.000001 && abs(lng) < 0.000001 { return false }
         return true
+    }
+}
+
+/// GCJ-02 / WGS-84 坐标换算（纯 Swift Foundation）。
+/// 仅中国大陆范围内加偏/反解；范围外原样返回。
+enum CarCoordinateTransform {
+    private static let a = 6378245.0
+    private static let ee = 0.00669342162296594323
+
+    static func wgs84ToGcj02(latitude: Double, longitude: Double) -> (lat: Double, lng: Double) {
+        guard inChina(latitude: latitude, longitude: longitude) else { return (latitude, longitude) }
+        let d = delta(latitude: latitude, longitude: longitude)
+        return (latitude + d.lat, longitude + d.lng)
+    }
+
+    /// 迭代反解 GCJ-02 -> WGS-84，往返误差 < 1e-6 度。
+    static func gcj02ToWgs84(latitude: Double, longitude: Double) -> (lat: Double, lng: Double) {
+        guard inChina(latitude: latitude, longitude: longitude) else { return (latitude, longitude) }
+        var wgsLat = latitude
+        var wgsLng = longitude
+        for _ in 0..<10 {
+            let g = wgs84ToGcj02(latitude: wgsLat, longitude: wgsLng)
+            let dLat = g.lat - latitude
+            let dLng = g.lng - longitude
+            wgsLat -= dLat
+            wgsLng -= dLng
+            if abs(dLat) < 1e-9 && abs(dLng) < 1e-9 { break }
+        }
+        return (wgsLat, wgsLng)
+    }
+
+    private static func inChina(latitude: Double, longitude: Double) -> Bool {
+        longitude >= 72.004 && longitude <= 137.8347 && latitude >= 0.8293 && latitude <= 55.8271
+    }
+
+    private static func delta(latitude: Double, longitude: Double) -> (lat: Double, lng: Double) {
+        var dLat = transformLat(longitude - 105.0, latitude - 35.0)
+        var dLng = transformLng(longitude - 105.0, latitude - 35.0)
+        let radLat = latitude / 180.0 * Double.pi
+        var magic = sin(radLat)
+        magic = 1 - ee * magic * magic
+        let sqrtMagic = sqrt(magic)
+        dLat = (dLat * 180.0) / ((a * (1 - ee)) / (magic * sqrtMagic) * Double.pi)
+        dLng = (dLng * 180.0) / (a / sqrtMagic * cos(radLat) * Double.pi)
+        return (dLat, dLng)
+    }
+
+    private static func transformLat(_ x: Double, _ y: Double) -> Double {
+        var ret = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * sqrt(abs(x))
+        ret += (20.0 * sin(6.0 * x * Double.pi) + 20.0 * sin(2.0 * x * Double.pi)) * 2.0 / 3.0
+        ret += (20.0 * sin(y * Double.pi) + 40.0 * sin(y / 3.0 * Double.pi)) * 2.0 / 3.0
+        ret += (160.0 * sin(y / 12.0 * Double.pi) + 320 * sin(y * Double.pi / 30.0)) * 2.0 / 3.0
+        return ret
+    }
+
+    private static func transformLng(_ x: Double, _ y: Double) -> Double {
+        var ret = 300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * sqrt(abs(x))
+        ret += (20.0 * sin(6.0 * x * Double.pi) + 20.0 * sin(2.0 * x * Double.pi)) * 2.0 / 3.0
+        ret += (20.0 * sin(x * Double.pi) + 40.0 * sin(x / 3.0 * Double.pi)) * 2.0 / 3.0
+        ret += (150.0 * sin(x / 12.0 * Double.pi) + 300.0 * sin(x / 30.0 * Double.pi)) * 2.0 / 3.0
+        return ret
     }
 }
 

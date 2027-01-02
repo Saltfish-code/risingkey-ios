@@ -392,12 +392,21 @@ struct AccountPageView: View {
     }
 
     private var settingsGroup: some View {
-        VStack(spacing: 0) {
-            toggleRow(icon: "icon_bell", title: "状态通知", isOn: $appearance.notificationsEnabled)
-            rowDivider
-            toggleRow(icon: "icon_spark", title: "触感反馈", isOn: $appearance.hapticsEnabled)
+        VStack(alignment: .leading, spacing: 6) {
+            VStack(spacing: 0) {
+                toggleRow(icon: "icon_bell", title: "状态通知", isOn: $appearance.notificationsEnabled)
+                rowDivider
+                toggleRow(icon: "icon_spark", title: "触感反馈", isOn: $appearance.hapticsEnabled)
+                rowDivider
+                toggleRow(icon: "icon_shield", title: "解锁 / 后备箱 Face ID 确认", isOn: $appearance.faceIDConfirmEnabled)
+            }
+            .groupCard()
+
+            Text("开启后，在首页长按解锁或确认打开后备箱前需要 Face ID（不可用时回退设备密码）；验证失败或取消不会发送任何指令。")
+                .font(.car(11))
+                .foregroundStyle(p.text3)
+                .padding(.horizontal, 4)
         }
-        .groupCard()
     }
 
     private var presetCard: some View {

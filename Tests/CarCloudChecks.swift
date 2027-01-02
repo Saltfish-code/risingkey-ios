@@ -799,6 +799,32 @@ struct CarCloudChecks {
         check(manualLowUnknown.charging == nil, "low soc unknown charging stays unknown")
         check(manualLowUnknown.chargingStateLabel == "充电状态未知", "low soc unknown label stays unknown")
 
+        // MARK: 0.105 coordSysFmt + 坐标换算
+        do {
+            let pascalFmt = CarJSON.parse(#"{"Period":{"Latitude":29.700359,"Longitude":106.590438,"CoOdntSysFmt":1,"EventTime":1798808823201}}"#) ?? .null
+            let snapFmt = CarSnapshotMapper.snapshot(fromEntireCarInfo: pascalFmt)
+            check(snapFmt.location?.coordSysFmt == 1, "pascal coordSysFmt parsed")
+            check(snapFmt.location?.lat == 29.700359, "pascal coordSysFmt keeps lat")
+
+            let pascalFmtMissing = CarJSON.parse(#"{"Period":{"Latitude":29.700359,"Longitude":106.590438,"EventTime":1798808823201}}"#) ?? .null
+            let snapFmtMissing = CarSnapshotMapper.snapshot(fromEntireCarInfo: pascalFmtMissing)
+            check(snapFmtMissing.location?.coordSysFmt == nil, "missing coordSysFmt nil")
+
+            let bj = CarCoordinateTransform.wgs84ToGcj02(latitude: 39.9087, longitude: 116.3975)
+            let dLat = abs(bj.lat - 39.9087)
+            let dLng = abs(bj.lng - 116.3975)
+            check(dLat > 0.002 && dLat < 0.008, "beijing lat offset in range")
+            check(dLng > 0.002 && dLng < 0.008, "beijing lng offset in range")
+
+            let paris = CarCoordinateTransform.wgs84ToGcj02(latitude: 48.8566, longitude: 2.3522)
+            check(abs(paris.lat - 48.8566) < 0.0000001, "overseas lat unchanged")
+            check(abs(paris.lng - 2.3522) < 0.0000001, "overseas lng unchanged")
+
+            let rt = CarCoordinateTransform.gcj02ToWgs84(latitude: bj.lat, longitude: bj.lng)
+            check(abs(rt.lat - 39.9087) < 0.000001, "round trip lat < 1e-6")
+            check(abs(rt.lng - 116.3975) < 0.000001, "round trip lng < 1e-6")
+        }
+
         print("车控云端与场景检查通过 \(count) 项检查")
     }
 }

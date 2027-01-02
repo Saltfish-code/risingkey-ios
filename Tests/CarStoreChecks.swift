@@ -1235,6 +1235,31 @@ struct CarStoreChecks {
             check(store.needsReview == false, "0.102 no review after confirmed charge")
         }
 
+        // MARK: 0.105 预约时间 HHmm 格式
+        do {
+            let onAt = CarChargeCommand.reserveOnAt(start: "00:01", end: "08:00").application
+            check(onAt["startTime"] == .string("0001"), "reserveOnAt startTime HHmm")
+            check(onAt["endTime"] == .string("0800"), "reserveOnAt endTime HHmm")
+
+            let setAt = CarChargeCommand.reserveSetAt(start: "22:00", end: "08:00").application
+            check(setAt["actionType"] == .int(2), "reserveSetAt actionType 2")
+            check(setAt["prepareStatus"] == .int(1), "reserveSetAt prepareStatus 1")
+            check(setAt["startTime"] == .string("2200"), "reserveSetAt startTime 2200")
+            check(setAt["endTime"] == .string("0800"), "reserveSetAt endTime 0800")
+
+            let offAt = CarChargeCommand.reserveOffAt(start: "00:00", end: "07:59").application
+            check(offAt["prepareStatus"] == .int(0), "reserveOffAt prepareStatus 0")
+            check(offAt["startTime"] == .string("0000"), "reserveOffAt startTime 0000")
+            check(offAt["endTime"] == .string("0759"), "reserveOffAt endTime 0759")
+
+            let on = CarChargeCommand.reserveOn.application
+            check(on["startTime"] == .string("0000"), "reserveOn startTime 0000")
+            check(on["endTime"] == .string("0759"), "reserveOn endTime 0759")
+
+            check(CarChargeCommand.wireTime("8:05") == "0805", "wireTime 8:05 -> 0805")
+            check(CarChargeCommand.wireTime("0001") == "0001", "wireTime 0001 passthrough")
+        }
+
         print("CarStore 检查通过 \(count) 项")
     }
 }

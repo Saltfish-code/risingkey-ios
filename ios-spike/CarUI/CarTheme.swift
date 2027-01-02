@@ -218,6 +218,9 @@ final class AppearanceStore: ObservableObject {
     @Published var hapticsEnabled: Bool {
         didSet { defaults.set(hapticsEnabled, forKey: "car.haptics") }
     }
+    @Published var faceIDConfirmEnabled: Bool {
+        didSet { defaults.set(faceIDConfirmEnabled, forKey: "car.faceid.confirm") }
+    }
     /// 设备系统外观；不依赖 SwiftUI 环境里可能被旧界面强制成深色的 colorScheme。
     @Published private(set) var systemScheme: ColorScheme
 
@@ -231,6 +234,7 @@ final class AppearanceStore: ObservableObject {
         theme = AppTheme(rawValue: defaults.string(forKey: "car.theme") ?? "") ?? .auto
         notificationsEnabled = defaults.object(forKey: "car.notifications") as? Bool ?? true
         hapticsEnabled = defaults.object(forKey: "car.haptics") as? Bool ?? true
+        faceIDConfirmEnabled = defaults.object(forKey: "car.faceid.confirm") as? Bool ?? false
         systemScheme = Self.currentSystemScheme() ?? .light
         observeSystemScheme()
     }

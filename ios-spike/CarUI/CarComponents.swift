@@ -254,102 +254,7 @@ extension View {
     }
 }
 
-struct CarReceiptOverlay: View {
-    @EnvironmentObject private var store: CarStore
-    @Environment(\.carPalette) private var p
-
-    private var receipt: CarCommandReceipt? { store.activeReceipt }
-
-    private var statusText: String {
-        guard let receipt else { return "" }
-        switch receipt.status {
-        case .pending: return "等待车辆回执…"
-        case .confirmed: return "已确认"
-        case .failed: return "失败"
-        case .timeout: return "超时，结果未确认"
-        case .needsReview: return "结果未确认，请现场核实"
-        }
-    }
-
-    private func userFacingDetail(_ detail: String) -> String? {
-        let trimmed = detail.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        let debugTokens = ["controlResult", "isOnline", "constraint", "application", "functionArray", "eventId"]
-        if debugTokens.contains(where: { trimmed.localizedCaseInsensitiveContains($0) }) { return nil }
-        return trimmed
-    }
-
-    private var statusColor: Color {
-        guard let receipt else { return p.text2 }
-        switch receipt.status {
-        case .confirmed: return p.mint
-        case .failed: return p.red
-        case .needsReview, .timeout: return p.amber
-        case .pending: return p.accent
-        }
-    }
-
-    var body: some View {
-        if let receipt {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    if receipt.status == .pending {
-                        ProgressView().controlSize(.small).tint(p.accent)
-                    } else {
-                        CarIcon(receipt.status == .confirmed ? "icon_check" : "icon_alert", size: 17)
-                            .foregroundStyle(statusColor)
-                    }
-                    Text(receipt.label).font(.car(15, weight: .semibold)).foregroundStyle(p.text)
-                    Spacer()
-                    if store.service.isMock {
-                        Text("预览 · 模拟回执")
-                            .font(.car(10, weight: .bold))
-                            .foregroundStyle(p.amber)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(p.amberSoft))
-                    }
-                    Text(receipt.channel == .ble ? "蓝牙" : "云端")
-                        .font(.car(11, weight: .semibold))
-                        .foregroundStyle(p.text2)
-                        .padding(.horizontal, 8).padding(.vertical, 3)
-                        .background(Capsule().fill(p.surface2))
-                }
-                Text(statusText).font(.car(13, weight: .semibold)).foregroundStyle(statusColor)
-                if store.needsReview, receipt.status != .needsReview, receipt.status != .pending {
-                    Text("结果未确认，需现场核实后再继续操作")
-                        .font(.car(12, weight: .medium))
-                        .foregroundStyle(p.amber)
-                }
-                if let detail = receipt.detail.flatMap(userFacingDetail) {
-                    Text(detail).font(.car(12)).foregroundStyle(p.text2).lineLimit(3)
-                }
-                if let error = receipt.error, receipt.status != .confirmed, !error.message.isEmpty {
-                    Text(error.message).font(.car(12)).foregroundStyle(p.text2)
-                }
-                HStack(spacing: 10) {
-                    if store.needsReview {
-                        if receipt.isTerminal {
-                            Button("稍后处理") { store.dismissReceipt() }
-                                .buttonStyle(CarSecondaryButtonStyle())
-                        }
-                        Button("已现场核实") { store.acknowledgeReview() }
-                            .buttonStyle(CarSecondaryButtonStyle())
-                    } else if receipt.isTerminal {
-                        Button("知道了") { store.dismissReceipt() }
-                            .buttonStyle(CarSecondaryButtonStyle())
-                    }
-                }
-            }
-            .carCard(padding: 14, radius: 20)
-            .padding(.horizontal, 16)
-            .padding(.top, 6)
-            .shadow(color: .black.opacity(0.3), radius: 20, y: 8)
-        }
-    }
-}
-
-// MARK: - 预览标记 / 会话错误 / 复核横幅 / Toast 承载
+// MARK: - 预览标记 / 会话错误
 
 /// 预览模式持久标记：真实入口（无 onExit 且非 mock）不显示。
 struct CarPreviewStrip: View {
@@ -442,56 +347,11 @@ struct CarSessionErrorView: View {
     }
 }
 
-/// 指令结果未确认时的持久复核横幅（关闭浮层后仍可点开回执）。
-struct CarReviewBanner: View {
-    @EnvironmentObject private var store: CarStore
-    @Environment(\.carPalette) private var p
-
-    var body: some View {
-        if store.needsReview && store.activeReceipt == nil {
-            Button {
-                store.reopenReview()
-            } label: {
-                HStack(spacing: 8) {
-                    CarIcon("icon_alert", size: 16)
-                        .foregroundStyle(p.amber)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("待现场核实：\(store.blockedLabel ?? "上一条指令")")
-                            .font(.car(12, weight: .bold))
-                            .foregroundStyle(p.text)
-                        Text(store.reviewDescription ?? "结果未确认，请现场核实后再操作")
-                            .font(.car(11, weight: .medium))
-                            .foregroundStyle(p.text2)
-                            .lineLimit(2)
-                    }
-                    Spacer(minLength: 0)
-                    CarIcon("icon_chevron", size: 11)
-                        .foregroundStyle(p.text3)
-                }
-                .padding(.horizontal, 12)
-                .frame(minHeight: 48)
-                .background(
-                    // 不透明卡片底：横幅浮在页面内容上方，半透明底会让下面的文字透出来。
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(p.sheet)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(p.amber.opacity(0.55), lineWidth: 1)
-                )
-            }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 16)
-            .accessibilityLabel("待现场核实，点击查看回执")
-        }
-    }
-}
-
 /// 页面承载 toast（不依赖具体 sheet/根页面的局部状态）。
 struct CarToastLayer: View {
     @EnvironmentObject private var store: CarStore
     var bottomPadding: CGFloat = 20
-    /// 根页面已同时展示顶部回执卡时，不再重复弹同一结果的 Toast。
+    /// 根页面已有其他回执载体时可去重；默认不去重，确保命令结果 Toast 可见。
     var dedupeReceipt: Bool = false
 
     var body: some View {

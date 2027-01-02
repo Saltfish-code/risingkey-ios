@@ -8,6 +8,8 @@
 	</array>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>用于靠近车辆时发现蓝牙钥匙信号并验证后台无感连接能力</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>用于在解锁车辆或打开后备箱前验证你的身份。</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>UIAppFonts</key>

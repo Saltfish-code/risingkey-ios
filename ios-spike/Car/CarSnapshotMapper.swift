@@ -124,6 +124,9 @@ enum CarSnapshotMapper {
             location.lat = lat
             location.lng = lng
             location.updatedAt = normalizedDate(period.ci("eventTime"))
+            if let raw = number(period.ci("CoOdntSysFmt")), raw.isFinite {
+                location.coordSysFmt = Int(raw.rounded())
+            }
             snapshot.location = location
         } else {
             snapshot.location = nil

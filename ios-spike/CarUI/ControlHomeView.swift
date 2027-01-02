@@ -50,10 +50,13 @@ struct ControlHomeView: View {
     @State private var wakeStartedAt: Date?
     @State private var selectedTrip: TripsPayload.Trip?
     @State private var showAlertDialog = false
+    @State private var showReviewDialog = false
     @State private var pendingEnableScene: TravelScene?
     @State private var enablingSceneId: Int64?
     @State private var dontRemindEnableScene = false
     @AppStorage("car.travel.skipSceneEnableConfirm") private var skipSceneEnableConfirm = false
+    @AppStorage("car.faceid.confirm") private var faceIDConfirmEnabled = false
+    @State private var biometricPending = false
 
     private var snapshot: CarSnapshot { store.snapshot }
     private var rememberedClimateTarget: Double {
@@ -74,7 +77,13 @@ struct ControlHomeView: View {
     }
     /// 是否正在显示遮罩弹窗；根视图据此隐藏横幅、回执浮层和 Dock，避免压在遮罩上面。
     private var dialogVisible: Bool {
-        showTrunkConfirm || (showAlertDialog && !alerts.isEmpty) || pendingEnableScene != nil
+        showTrunkConfirm || (showAlertDialog && !alerts.isEmpty) || pendingEnableScene != nil || (showReviewDialog && store.needsReview)
+    }
+
+    private var seekPending: Bool {
+        guard let receipt = store.activeReceipt, receipt.status == .pending else { return false }
+        if receipt.commandType.hasPrefix("seek.") { return true }
+        return receipt.commandType.isEmpty && receipt.label.contains("寻车")
     }
 
     private struct HomeAlert: Identifiable {
@@ -169,6 +178,9 @@ struct ControlHomeView: View {
             if let scene = pendingEnableScene {
                 enableSceneConfirmOverlay(scene)
             }
+            if showReviewDialog && store.needsReview {
+                reviewDialogOverlay
+            }
         }
         .carModalActive(dialogVisible)
         .onChange(of: alertIDs) { _, ids in
@@ -179,6 +191,20 @@ struct ControlHomeView: View {
         }
         .onChange(of: store.isWaking) { _, waking in
             wakeStartedAt = waking ? Date() : nil
+        }
+        .onChange(of: store.activeReceipt) { _, receipt in
+            guard let receipt, receipt.isTerminal,
+                  receipt.commandType.hasPrefix("seek.") || receipt.commandType == "seek" || receipt.label.contains("寻车") else { return }
+            if receipt.status == .failed || receipt.status == .timeout || receipt.status == .needsReview {
+                seeking = false
+                seekTask?.cancel()
+                seekTask = nil
+            } else if receipt.status == .confirmed && receipt.commandType == "seek.stop" {
+                seeking = false
+                seekTask?.cancel()
+                seekTask = nil
+            }
+            // seek.start confirmed 不立即复位，由 30 秒定时器结束；中途失败/超时会通过上面的分支立即复位
         }
         .sheet(item: $selectedTrip) { trip in
             TripDetailSheet(trip: trip)
@@ -277,6 +303,18 @@ struct ControlHomeView: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("车辆需要关注：\(alerts.count) 项提醒")
+                    }
+                    if store.needsReview {
+                        Button {
+                            showReviewDialog = true
+                        } label: {
+                            CarIcon("icon_alert", size: 15)
+                                .foregroundStyle(p.amber)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("待现场核实，点击查看")
                     }
                 }
                 Button {
@@ -632,12 +670,13 @@ struct ControlHomeView: View {
             } label: {
                 quickSlot(icon: "icon_horn_seek",
                           title: seeking ? "寻车中" : "寻车",
-                          active: seeking, activeColor: p.accent, activeSoft: p.accentSoft)
+                          active: seeking, activeColor: p.accent, activeSoft: p.accentSoft,
+                          loading: seekPending)
             }
             .buttonStyle(PressableButtonStyle())
-            .disabled(store.isCommandBusy && !seeking)
+            .disabled(seekPending || (store.isCommandBusy && !seeking))
             .frame(maxWidth: .infinity)
-            .accessibilityLabel(seeking ? "寻车中" : "寻车")
+            .accessibilityLabel(seekPending ? "寻车指令发送中" : (seeking ? "寻车中" : "寻车"))
             .accessibilityHint(seeking ? "再次点击停止" : "闪灯鸣笛")
         }
         .frame(height: 74)
@@ -671,7 +710,7 @@ struct ControlHomeView: View {
     }
 
     private var lockPending: Bool {
-        store.activeReceipt?.status == .pending && store.activeReceipt?.commandType == "lock"
+        biometricPending || (store.activeReceipt?.status == .pending && store.activeReceipt?.commandType == "lock")
     }
 
     private var lockIcon: String {
@@ -699,7 +738,21 @@ struct ControlHomeView: View {
     }
 
     private func handleLockHold() {
-        store.send(.lock(locked: false))
+        guard !biometricPending else { return }
+        guard faceIDConfirmEnabled else {
+            _ = store.send(.lock(locked: false))
+            return
+        }
+        biometricPending = true
+        Task { @MainActor in
+            let ok = await BiometricGuard.authorize(reason: "验证以解锁车辆")
+            biometricPending = false
+            guard ok else {
+                store.showToast("身份验证未通过，未发送解锁指令")
+                return
+            }
+            _ = store.send(.lock(locked: false))
+        }
     }
 
     private var windowStateValues: [Int] {
@@ -729,12 +782,17 @@ struct ControlHomeView: View {
 
     private func toggleSeek() {
         if seeking {
-            seeking = false
-            seekTask?.cancel()
-            store.send(.seek(start: false, seconds: 0))
+            let adm = store.send(.seek(start: false, seconds: 0))
+            if adm.isAccepted {
+                seeking = false
+                seekTask?.cancel()
+                seekTask = nil
+            }
         } else {
+            guard !seekPending else { return }
+            let adm = store.send(.seek(start: true, seconds: 30))
+            guard adm.isAccepted else { return }
             seeking = true
-            store.send(.seek(start: true, seconds: 30))
             seekTask?.cancel()
             seekTask = Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 30_200_000_000)
@@ -1161,6 +1219,23 @@ struct ControlHomeView: View {
         .transition(.opacity)
     }
 
+    private var reviewDialogOverlay: some View {
+        CarConfirmDialog(
+            title: "待现场核实：\(store.blockedLabel ?? "上一条指令")",
+            message: store.reviewDescription ?? "结果未确认，请现场核实后再继续操作",
+            actions: [
+                CarDialogAction(title: "稍后处理") {
+                    showReviewDialog = false
+                },
+                CarDialogAction(title: "已现场核实", role: .primary) {
+                    store.acknowledgeReview()
+                    showReviewDialog = false
+                }
+            ],
+            onDismiss: { showReviewDialog = false }
+        )
+    }
+
     // MARK: - 后备箱确认
 
     private var trunkConfirmOverlay: some View {
@@ -1179,7 +1254,21 @@ struct ControlHomeView: View {
                     store.showToast("请按住按钮不放")
                 }, onHold: {
                     showTrunkConfirm = false
-                    store.send(.trunkOpen)
+                    guard faceIDConfirmEnabled else {
+                        _ = store.send(.trunkOpen)
+                        return
+                    }
+                    guard !biometricPending else { return }
+                    biometricPending = true
+                    Task { @MainActor in
+                        let ok = await BiometricGuard.authorize(reason: "验证以打开后备箱")
+                        biometricPending = false
+                        guard ok else {
+                            store.showToast("身份验证未通过，未发送后备箱指令")
+                            return
+                        }
+                        _ = store.send(.trunkOpen)
+                    }
                 }) {
                     Text("按住打开")
                         .font(.car(15, weight: .semibold))

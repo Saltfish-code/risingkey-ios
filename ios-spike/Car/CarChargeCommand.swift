@@ -1,7 +1,8 @@
 import Foundation
 
 /// 0.102 已实车确认的充电/放电云端指令：路径、application 字段与展示文案集中在一处。
-/// 预约充电固定时段 00:00–07:59；放电截止编号 1..7 对应 20%..80%。
+/// 预约充电时间字段（startTime/endTime）按官方 4.3.2 实测为 4 位无冒号 HHmm（如 00:01→"0001"、08:00→"0800"）；
+/// 只有 prepareStatus=1 时云端校验格式。放电截止编号 1..7 对应 20%..80%。
 enum CarChargeCommand: Equatable {
     case start, stop, capOpen, capClose
     case limit80, limit90, limit100
@@ -11,6 +12,23 @@ enum CarChargeCommand: Equatable {
     case reserveOffAt(start: String, end: String)
     case reserveSetAt(start: String, end: String)
     case dischargeStart, dischargeStop
+
+    /// 预约时间归一化为云端要求的 HHmm（4 位无冒号）。
+    /// 接受 "HH:mm" 或 "HHmm"；校验小时 0...23、分钟 0...59，非法输入原样返回。
+    static func wireTime(_ text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = trimmed.split(separator: ":", omittingEmptySubsequences: false)
+        if parts.count == 2, let hour = Int(parts[0]), let minute = Int(parts[1]),
+           (0...23).contains(hour), (0...59).contains(minute) {
+            return String(format: "%02d%02d", hour, minute)
+        }
+        if parts.count == 1, trimmed.count == 4, trimmed.allSatisfy(\.isNumber),
+           let hour = Int(trimmed.prefix(2)), let minute = Int(trimmed.suffix(2)),
+           (0...23).contains(hour), (0...59).contains(minute) {
+            return String(format: "%02d%02d", hour, minute)
+        }
+        return text
+    }
 
     var path: String {
         switch self {
@@ -50,19 +68,19 @@ enum CarChargeCommand: Equatable {
         case .currentMax:
             return ["electricCurrent": .int(4)]
         case .reserveOn:
-            return ["startTime": .string("00:00"), "endTime": .string("07:59"),
+            return ["startTime": .string("0000"), "endTime": .string("0759"),
                     "prepareStatus": .int(1), "isEndCharge": .int(0), "actionType": .int(1)]
         case .reserveOff:
-            return ["startTime": .string("00:00"), "endTime": .string("07:59"),
+            return ["startTime": .string("0000"), "endTime": .string("0759"),
                     "prepareStatus": .int(0), "isEndCharge": .int(0), "actionType": .int(1)]
         case .reserveOnAt(let start, let end):
-            return ["startTime": .string(start), "endTime": .string(end),
+            return ["startTime": .string(Self.wireTime(start)), "endTime": .string(Self.wireTime(end)),
                     "prepareStatus": .int(1), "isEndCharge": .int(0), "actionType": .int(1)]
         case .reserveOffAt(let start, let end):
-            return ["startTime": .string(start), "endTime": .string(end),
+            return ["startTime": .string(Self.wireTime(start)), "endTime": .string(Self.wireTime(end)),
                     "prepareStatus": .int(0), "isEndCharge": .int(0), "actionType": .int(1)]
         case .reserveSetAt(let start, let end):
-            return ["startTime": .string(start), "endTime": .string(end),
+            return ["startTime": .string(Self.wireTime(start)), "endTime": .string(Self.wireTime(end)),
                     "prepareStatus": .int(1), "isEndCharge": .int(0), "actionType": .int(2)]
         case .dischargeStart:
             return ["dischargeStatus": .int(1)]

@@ -84,10 +84,11 @@ targets:
         CFBundleName: KeyPresence
         CFBundleDisplayName: 无感验证
         CFBundleIdentifier: com.risingkey.presence
-        CFBundleShortVersionString: "0.104"
-        CFBundleVersion: "114"
+        CFBundleShortVersionString: "0.105"
+        CFBundleVersion: "115"
         RKShortCommit: "dev"
         LSRequiresIPhoneOS: true
+        NSFaceIDUsageDescription: 用于在解锁车辆或打开后备箱前验证你的身份。
         CFBundleIcons:
           CFBundlePrimaryIcon:
             CFBundleIconFiles: [AppIconBlack]
@@ -152,7 +153,7 @@ targets:
       path: PresenceWidget/Info.plist
       properties:
         CFBundleDisplayName: 无感验证
-        CFBundleShortVersionString: "0.104"
-        CFBundleVersion: "114"
+        CFBundleShortVersionString: "0.105"
+        CFBundleVersion: "115"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension

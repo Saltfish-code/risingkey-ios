@@ -209,6 +209,7 @@ final class CarStore: ObservableObject {
             parts.append(String(format: "%.6f", lat))
             parts.append(String(format: "%.6f", lng))
             parts.append(location.updatedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "-")
+            parts.append(location.coordSysFmt.map(String.init) ?? "-")
         } else {
             parts.append("no-location")
         }
@@ -244,6 +245,7 @@ final class CarStore: ObservableObject {
             if let updatedAt = location.updatedAt {
                 details["locationEventAt"] = String(Int(updatedAt.timeIntervalSince1970))
             }
+            details["coordSysFmt"] = location.coordSysFmt.map(String.init) ?? "--"
         }
         AutoEventRecorder.shared.record(category: "vehicle", event: "snapshot", details: details)
     }
@@ -454,7 +456,7 @@ final class CarStore: ObservableObject {
         let state = keyBridge.state
         guard state.canSendRKE, state.keyStatus != .notActivated else { return false }
         switch command {
-        case .lock, .trunkOpen, .seek: return true
+        case .lock, .trunkOpen: return true
         default: return false
         }
     }

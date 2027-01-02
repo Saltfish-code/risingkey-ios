@@ -102,7 +102,7 @@ struct CarRootView: View {
             }
         }
         .overlay(alignment: .bottom) {
-            CarToastLayer(bottomPadding: 86, dedupeReceipt: true)
+            CarToastLayer(bottomPadding: 86, dedupeReceipt: false)
                 .animation(.easeOut(duration: 0.2), value: store.toast)
         }
         .onPreferenceChange(CarModalActiveKey.self) { active in
@@ -113,16 +113,6 @@ struct CarRootView: View {
         }
         .sensoryFeedback(.error, trigger: store.activeReceipt) { _, receipt in
             appearance.hapticsEnabled && (receipt?.status == .failed || receipt?.status == .timeout)
-        }
-        // 复核横幅与回执浮层放进顶部安全区插入视图：出现时把内容向下推，不再盖住页面。
-        .safeAreaInset(edge: .top, spacing: 6) {
-            if !modalActive {
-                VStack(spacing: 8) {
-                    CarReviewBanner()
-                    CarReceiptOverlay()
-                }
-                .animation(.easeOut(duration: 0.2), value: store.activeReceipt)
-            }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             if onExit != nil || store.service.isMock {
@@ -231,12 +221,6 @@ struct CarSheetContent: View {
         .overlay(alignment: .bottom) {
             CarToastLayer(bottomPadding: 18)
                 .animation(.easeOut(duration: 0.2), value: store.toast)
-        }
-        // 弹层内只用 Toast + 按钮/内联状态反馈；不再叠加根级回执卡，避免回执卡占顶部、遮住弹层标题或与 Toast 重复。
-        .safeAreaInset(edge: .top, spacing: 6) {
-            if store.needsReview && store.activeReceipt == nil {
-                CarReviewBanner()
-            }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             if store.service.isMock {

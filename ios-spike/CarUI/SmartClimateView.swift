@@ -44,11 +44,6 @@ struct SmartClimateRootView: View {
         .onPreferenceChange(CarModalActiveKey.self) { active in
             modalActive = active
         }
-        .safeAreaInset(edge: .top, spacing: 6) {
-            if !modalActive && store.needsReview && store.activeReceipt == nil {
-                CarReviewBanner()
-            }
-        }
         .onAppear {
             guard !didInit else { return }
             didInit = true

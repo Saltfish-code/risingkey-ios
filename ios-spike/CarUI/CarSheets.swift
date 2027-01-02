@@ -1,6 +1,8 @@
 import SwiftUI
 import MapKit
 import CoreLocation
+import PhotosUI
+import UIKit
 
 // MARK: - 车窗
 
@@ -247,10 +249,15 @@ struct ParkingSheet: View {
     @State private var refreshTask: Task<Void, Never>?
     @State private var resolvedPlaceName: String?
     @State private var geocodeTask: Task<Void, Never>?
+    @AppStorage("car.location.calibration") private var locationCalibration = "none"
+    @StateObject private var parkingMemory = ParkingMemoryStore()
+    @State private var noteDraft = ""
+    @State private var photoItem: PhotosPickerItem?
+    @State private var photoPreview: UIImage?
+    @State private var photoBusy = false
 
     private var location: CarSnapshot.Location? { store.snapshot.location }
 
-    /// 真实服务只显示车辆实际坐标；Mock 预览没有坐标时用上海演示点，并明确标注“演示位置”。
     private var realCoordinate: CLLocationCoordinate2D? {
         guard let loc = location,
               CarCoordinate.isValid(latitude: loc.lat, longitude: loc.lng),
@@ -258,15 +265,42 @@ struct ParkingSheet: View {
         return CLLocationCoordinate2D(latitude: lat, longitude: lng)
     }
 
+    /// 地图展示/导航坐标：按用户选择的校准模式从云端原值换算（演示点不转换）。
+    private var mapCoordinate: CLLocationCoordinate2D? {
+        guard let raw = realCoordinate else { return nil }
+        switch locationCalibration {
+        case "wgs84ToGcj02":
+            let c = CarCoordinateTransform.wgs84ToGcj02(latitude: raw.latitude, longitude: raw.longitude)
+            return CLLocationCoordinate2D(latitude: c.lat, longitude: c.lng)
+        case "gcj02ToWgs84":
+            let c = CarCoordinateTransform.gcj02ToWgs84(latitude: raw.latitude, longitude: raw.longitude)
+            return CLLocationCoordinate2D(latitude: c.lat, longitude: c.lng)
+        default:
+            return raw
+        }
+    }
+
     private var coordinate: CLLocationCoordinate2D? {
-        realCoordinate ?? (store.service.isMock ? CLLocationCoordinate2D(latitude: 31.2304, longitude: 121.4737) : nil)
+        mapCoordinate ?? (store.service.isMock ? CLLocationCoordinate2D(latitude: 31.2304, longitude: 121.4737) : nil)
     }
 
     private var isDemoCoordinate: Bool { realCoordinate == nil && coordinate != nil }
 
     private var coordinateKey: String {
-        guard let c = coordinate else { return "none" }
+        guard let c = coordinate else { return "none|\(locationCalibration)" }
+        return String(format: "%.5f,%.5f|%@", c.latitude, c.longitude, locationCalibration)
+    }
+
+    private var spotCoordinate: CLLocationCoordinate2D? { realCoordinate }
+
+    private var spotKey: String {
+        guard let c = spotCoordinate else { return "none" }
         return String(format: "%.5f,%.5f", c.latitude, c.longitude)
+    }
+
+    private var currentMemory: ParkingMemory? {
+        guard let c = spotCoordinate else { return nil }
+        return parkingMemory.memory(lat: c.latitude, lng: c.longitude)
     }
 
     var body: some View {
@@ -307,6 +341,90 @@ struct ParkingSheet: View {
                         .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(p.hairline, lineWidth: 1))
                 )
 
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("车位记录")
+                        .font(.car(12, weight: .semibold))
+                        .foregroundStyle(p.text)
+
+                    TextField("楼层 / 区域 / 车位号", text: $noteDraft)
+                        .font(.car(13, weight: .medium))
+                        .foregroundStyle(p.text)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 44)
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(p.surface2))
+                        .disabled(spotCoordinate == nil)
+                        .onChange(of: noteDraft) { _, value in
+                            guard let c = spotCoordinate else { return }
+                            parkingMemory.setNote(value, lat: c.latitude, lng: c.longitude)
+                        }
+
+                    if let preview = photoPreview {
+                        Image(uiImage: preview)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 150)
+                            .clipped()
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+                        HStack(spacing: 10) {
+                            PhotosPicker(selection: $photoItem, matching: .images, photoLibrary: .shared()) {
+                                Text("更换照片")
+                                    .font(.car(12, weight: .semibold))
+                                    .foregroundStyle(p.accent)
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                            }
+                            .buttonStyle(.plain)
+
+                            Button("删除照片") {
+                                guard let c = spotCoordinate else { return }
+                                parkingMemory.removePhoto(lat: c.latitude, lng: c.longitude)
+                                photoPreview = nil
+                                photoItem = nil
+                            }
+                            .font(.car(12, weight: .semibold))
+                            .foregroundStyle(p.text2)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .buttonStyle(.plain)
+                        }
+                    } else if photoBusy {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small).tint(p.text2)
+                            Text("处理照片中…")
+                                .font(.car(12, weight: .medium))
+                                .foregroundStyle(p.text3)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    } else {
+                        PhotosPicker(selection: $photoItem, matching: .images, photoLibrary: .shared()) {
+                            HStack(spacing: 6) {
+                                CarIcon("icon_pin", size: 14)
+                                Text("添加车位照片")
+                            }
+                            .font(.car(13, weight: .semibold))
+                            .foregroundStyle(p.text)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(spotCoordinate == nil)
+                    }
+
+                    Text("备注和照片仅保存在本机，不上传、不写入导出或报告。")
+                        .font(.car(11))
+                        .foregroundStyle(p.text3)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .fill(p.surface)
+                        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(p.hairline, lineWidth: 1))
+                )
+                .onChange(of: photoItem) { _, item in
+                    handlePhotoSelection(item)
+                }
+
                 HStack(spacing: 10) {
                     Button {
                         refreshLocation()
@@ -325,11 +443,23 @@ struct ParkingSheet: View {
                     .disabled(refreshing)
 
                     Button {
-                        openNavigation()
+                        openNavigation(walking: false)
                     } label: {
                         HStack(spacing: 6) {
                             CarIcon("icon_arrow_right", size: 14)
-                            Text("导航到车辆")
+                            Text("驾车导航")
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                    }
+                    .buttonStyle(CarSecondaryButtonStyle())
+                    .disabled(coordinate == nil)
+
+                    Button {
+                        openNavigation(walking: true)
+                    } label: {
+                        HStack(spacing: 6) {
+                            CarIcon("icon_route", size: 14)
+                            Text("步行导航")
                         }
                         .frame(maxWidth: .infinity, minHeight: 48)
                     }
@@ -349,20 +479,61 @@ struct ParkingSheet: View {
                 }
                 .buttonStyle(CarPrimaryButtonStyle())
 
-                Text("点「导航到车辆」会打开 Apple 地图并规划到车辆位置的行车路线；地图与坐标以车辆上报为准，不编造位置。")
+                Text("点「驾车导航」或「步行导航」会打开 Apple 地图并规划到车辆位置的路线；地图与坐标以车辆上报为准，不编造位置。")
                     .font(.car(11)).foregroundStyle(p.text3)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 2)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        Text("位置校准")
+                            .font(.car(12, weight: .semibold))
+                            .foregroundStyle(p.text)
+                        Spacer()
+                        Picker("位置校准", selection: $locationCalibration) {
+                            Text("不校正（云端原值）").tag("none")
+                            Text("WGS-84 → GCJ-02").tag("wgs84ToGcj02")
+                            Text("GCJ-02 → WGS-84").tag("gcj02ToWgs84")
+                        }
+                        .pickerStyle(.menu)
+                        .tint(p.accent)
+                        .font(.car(12, weight: .medium))
+                    }
+
+                    Text("地图标注和 Apple 地图导航偏移几百米时，可逐个尝试两种校正；车辆上报原值不变。")
+                        .font(.car(11))
+                        .foregroundStyle(p.text3)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    Text("云端坐标格式码：\(location?.coordSysFmt.map(String.init) ?? "未知")")
+                        .font(.car(11, weight: .medium))
+                        .foregroundStyle(p.text2)
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .fill(p.surface)
+                        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(p.hairline, lineWidth: 1))
+                )
             }
             .padding(18)
         }
         .onAppear {
             updateCamera()
             updateResolvedPlaceName()
+            loadParkingMemory()
+        }
+        .task {
+            guard !refreshing, !store.isLoadingSnapshot else { return }
+            refreshLocation()
         }
         .onChange(of: coordinateKey) { _, _ in
             updateCamera()
             updateResolvedPlaceName()
+        }
+        .onChange(of: spotKey) { _, _ in
+            loadParkingMemory()
         }
         .onDisappear {
             refreshTask?.cancel()
@@ -427,7 +598,7 @@ struct ParkingSheet: View {
         }
     }
 
-    /// 仅真实车辆坐标时逆地理显示地址名；演示坐标不请求，失败时静默保持 nil。
+    /// 仅真实车辆坐标时逆地理显示地址名；演示坐标不请求，失败时静默保留 nil。
     private func updateResolvedPlaceName() {
         geocodeTask?.cancel()
         geocodeTask = nil
@@ -453,7 +624,7 @@ struct ParkingSheet: View {
                     resolvedPlaceName = parts.joined()
                 }
             } catch {
-                // 逆地理失败或取消时保持「未知/演示位置」
+                // 逆地理失败或取消时保持“未知/演示位置”
             }
         }
     }
@@ -481,18 +652,43 @@ struct ParkingSheet: View {
         }
     }
 
-    private func openNavigation() {
+    private func loadParkingMemory() {
+        noteDraft = currentMemory?.note ?? ""
+        photoPreview = currentMemory.flatMap { parkingMemory.photoImage(for: $0) }
+        photoBusy = false
+        photoItem = nil
+    }
+
+    private func handlePhotoSelection(_ item: PhotosPickerItem?) {
+        guard let item, let c = spotCoordinate else { return }
+        photoBusy = true
+        Task { @MainActor in
+            defer { photoBusy = false }
+            guard let data = try? await item.loadTransferable(type: Data.self), !Task.isCancelled else { return }
+            let ok = parkingMemory.savePhoto(data: data, lat: c.latitude, lng: c.longitude)
+            if ok {
+                photoPreview = currentMemory.flatMap { parkingMemory.photoImage(for: $0) }
+            } else {
+                store.showToast("照片保存失败，请重试")
+            }
+            photoItem = nil
+        }
+    }
+
+    private func openNavigation(walking: Bool = false) {
         if isDemoCoordinate {
             store.showToast("当前是演示位置，真实坐标上报后再导航")
             return
         }
-        guard let coord = realCoordinate, CLLocationCoordinate2DIsValid(coord) else {
+        guard let raw = realCoordinate, CLLocationCoordinate2DIsValid(raw),
+              let coord = coordinate, CLLocationCoordinate2DIsValid(coord) else {
             store.showToast("车辆位置坐标无效，暂时无法导航")
             return
         }
         let item = MKMapItem(placemark: MKPlacemark(coordinate: coord))
         item.name = location?.title ?? "车辆位置"
-        _ = item.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeDriving])
+        let mode = walking ? MKLaunchOptionsDirectionsModeWalking : MKLaunchOptionsDirectionsModeDriving
+        _ = item.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: mode])
     }
 
     private func timeText(_ date: Date) -> String {
@@ -502,7 +698,8 @@ struct ParkingSheet: View {
     }
 
     private var coordinateText: String {
-        guard let c = coordinate else { return "未知" }
+        guard let c = realCoordinate ?? (store.service.isMock ? coordinate : nil) else { return "未知" }
+        // 显示云端原值（演示点保持原样）
         return String(format: "%.4f, %.4f", c.latitude, c.longitude)
     }
 
