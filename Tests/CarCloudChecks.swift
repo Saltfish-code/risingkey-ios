@@ -813,8 +813,8 @@ struct CarCloudChecks {
             let bj = CarCoordinateTransform.wgs84ToGcj02(latitude: 39.9087, longitude: 116.3975)
             let dLat = abs(bj.lat - 39.9087)
             let dLng = abs(bj.lng - 116.3975)
-            check(dLat > 0.002 && dLat < 0.008, "beijing lat offset in range")
-            check(dLng > 0.002 && dLng < 0.008, "beijing lng offset in range")
+            check(dLat > 0.001 && dLat < 0.003, "beijing lat offset in range")
+            check(dLng > 0.004 && dLng < 0.008, "beijing lng offset in range")
 
             let paris = CarCoordinateTransform.wgs84ToGcj02(latitude: 48.8566, longitude: 2.3522)
             check(abs(paris.lat - 48.8566) < 0.0000001, "overseas lat unchanged")
