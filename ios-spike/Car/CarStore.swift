@@ -132,6 +132,22 @@ final class CarStore: ObservableObject {
 
     // MARK: - 数据刷新
 
+    /// 0.101: 前台车控页轮询车况的间隔（秒）。
+    static let activeSnapshotRefreshInterval: TimeInterval = 15
+
+    /// 0.101: 前台期间循环拉取车况，不弹 spinner；任务取消即退出。
+    func runActiveSnapshotRefresh(intervalNanoseconds: UInt64? = nil) async {
+        let interval = intervalNanoseconds ?? UInt64(Self.activeSnapshotRefreshInterval * 1_000_000_000)
+        while !Task.isCancelled {
+            await refreshSnapshot()
+            do {
+                try await Task.sleep(nanoseconds: interval)
+            } catch {
+                break
+            }
+        }
+    }
+
     func refreshSnapshot(showSpinner: Bool = false) async {
         let token = refreshGate.begin(vehicleKey: vehicleKey, showSpinner: showSpinner)
         isLoadingSnapshot = refreshGate.isLoading

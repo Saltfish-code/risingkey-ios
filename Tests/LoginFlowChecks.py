@@ -931,8 +931,8 @@ class LoginFlowChecks(unittest.TestCase):
         passive_checks = (base / "Tests/PassiveChecks.swift").read_text()
         self.assertIn("third failure still retries after 30s", passive_checks)
         project = (base / "project.yml").read_text()
-        self.assertIn('CFBundleShortVersionString: "0.100"', project)
-        self.assertIn('CFBundleVersion: "110"', project)
+        self.assertIn('CFBundleShortVersionString: "0.101"', project)
+        self.assertIn('CFBundleVersion: "111"', project)
         self.assertIn("ios-spike/PassivePolicy.swift Tests/PassiveChecks.swift", project)
         # 0.87: connected-RSSI rearm + known-peripheral pending connect for locked screen + hex personalizedData + raw diag tail fix
         self.assertIn("private var rearm = RearmPolicy(farThreshold: -80, nearThreshold: -70, gapReset: 6.0)", SOURCE)
@@ -2066,6 +2066,32 @@ class LoginFlowChecks(unittest.TestCase):
         self.assertIn("0.100: foreground without quiet does nothing", passive_checks)
         self.assertIn('field.noteProtocol("passiveQuietRebuild", detail: "beforeQuiet")', pq_body)
         self.assertIn('append("常驻无感：活跃窗口结束，补一次受控重建后进入后台静默")', pq_body)
+        # 0.101: 前台车控页每 15 秒自动刷新车况，回到前台立即刷新
+        base = Path(__file__).resolve().parents[1]
+        car_store = (base / "ios-spike/Car/CarStore.swift").read_text()
+        car_root = (base / "ios-spike/CarUI/CarRootView.swift").read_text()
+        car_store_checks = (base / "Tests/CarStoreChecks.swift").read_text()
+        self.assertIn("static let activeSnapshotRefreshInterval: TimeInterval = 15", car_store)
+        self.assertIn("func runActiveSnapshotRefresh(intervalNanoseconds: UInt64? = nil) async", car_store)
+        loop_start = car_store.index("func runActiveSnapshotRefresh(intervalNanoseconds: UInt64? = nil) async {")
+        loop_end = car_store.index("func refreshSnapshot(showSpinner: Bool = false) async {", loop_start)
+        loop_body = car_store[loop_start:loop_end]
+        self.assertIn("let interval = intervalNanoseconds ?? UInt64(Self.activeSnapshotRefreshInterval * 1_000_000_000)", loop_body)
+        self.assertIn("while !Task.isCancelled {", loop_body)
+        self.assertIn("await refreshSnapshot()", loop_body)
+        self.assertIn("try await Task.sleep(nanoseconds: interval)", loop_body)
+        self.assertIn("catch { break }", " ".join(loop_body.split()))
+        self.assertIn("@Environment(\\.scenePhase) private var scenePhase", car_root)
+        self.assertIn(".task(id: scenePhase) {", car_root)
+        self.assertIn("guard scenePhase == .active else { return }", car_root)
+        self.assertIn("await store.runActiveSnapshotRefresh()", car_root)
+        self.assertLess(car_root.index(".task {"), car_root.index(".task(id: scenePhase) {"))
+        self.assertLess(car_root.index("await store.refreshAll()"), car_root.index(".task(id: scenePhase) {"))
+        self.assertIn('"0.101 initial snapshot online"', car_store_checks)
+        self.assertIn('"0.101 active refresh loop fetches snapshot"', car_store_checks)
+        self.assertIn('"0.101 active refresh loop updates to offline snapshot"', car_store_checks)
+        self.assertIn("var fetchSnapshotCount = 0", car_store_checks)
+        self.assertIn("fetchSnapshotCount += 1", car_store_checks)
 
 
 if __name__ == "__main__":

@@ -24,6 +24,7 @@ final class FakeCarService: CarServicing {
     var submitDelayNanoseconds: UInt64 = 0
 
     var fetchSnapshotPlan: [(delayNanoseconds: UInt64, result: Result<CarSnapshot, Error>)] = []
+    var fetchSnapshotCount = 0
 
     var sceneExecuteDelayNanoseconds: UInt64 = 0
     var sceneCloseDelayNanoseconds: UInt64 = 0
@@ -45,6 +46,7 @@ final class FakeCarService: CarServicing {
     var closedSceneIds: [Int64] = []
 
     func fetchSnapshot() async throws -> CarSnapshot {
+        fetchSnapshotCount += 1
         if !fetchSnapshotPlan.isEmpty {
             let plan = fetchSnapshotPlan.removeFirst()
             if plan.delayNanoseconds > 0 {
@@ -1140,6 +1142,31 @@ struct CarStoreChecks {
             check(store.lastError == "网络连接失败", "snapshot refresh failure recorded")
             check(store.snapshot.charging == nil, "refresh failure keeps charging unknown")
             check(store.snapshot.chargingStateLabel == "充电状态未知", "refresh failure keeps charging label unknown")
+        }
+
+        // MARK: 0.101 前台自动刷新车况
+        do {
+            let fake = FakeCarService()
+            fake.isMock = true
+            var onlineSnap = CarSnapshot()
+            onlineSnap.vehicle.online = true
+            var offlineSnap = CarSnapshot()
+            offlineSnap.vehicle.online = false
+            fake.snapshot = offlineSnap
+            fake.fetchSnapshotPlan = [(delayNanoseconds: 0, result: .success(onlineSnap))]
+            let store = CarStore(service: fake, keyBridge: FakeKeyBridge(), clientId: "test", vehicleKey: "VIN-A")
+
+            await store.refreshSnapshot(showSpinner: false)
+            check(store.snapshot.vehicle.online == true, "0.101 initial snapshot online")
+
+            let before = fake.fetchSnapshotCount
+            let task = Task { await store.runActiveSnapshotRefresh(intervalNanoseconds: 20_000_000) }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            task.cancel()
+            await task.value
+
+            check(fake.fetchSnapshotCount > before, "0.101 active refresh loop fetches snapshot")
+            check(store.snapshot.vehicle.online == false, "0.101 active refresh loop updates to offline snapshot")
         }
 
         print("CarStore 检查通过 \(count) 项")

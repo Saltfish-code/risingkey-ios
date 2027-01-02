@@ -36,6 +36,7 @@ struct CarRootView: View {
     @EnvironmentObject private var store: CarStore
     @EnvironmentObject private var appearance: AppearanceStore
     @EnvironmentObject private var account: AccountStore
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var tab: CarTab = .control
     @State private var sheet: CarSheet?
@@ -135,6 +136,10 @@ struct CarRootView: View {
         }
         .task {
             await store.refreshAll()
+        }
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            await store.runActiveSnapshotRefresh()
         }
         .onAppear {
             appearance.refreshSystemScheme()
