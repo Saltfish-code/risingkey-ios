@@ -1,0 +1,98 @@
+import Foundation
+
+/// 0.102 已实车确认的充电/放电云端指令：路径、application 字段与展示文案集中在一处。
+/// 预约充电固定时段 00:00–07:59；放电截止编号 1..7 对应 20%..80%。
+enum CarChargeCommand: Equatable {
+    case start, stop, capOpen, capClose
+    case limit80, limit90, limit100
+    case current16A, currentMax
+    case reserveOn, reserveOff
+    case dischargeStart, dischargeStop
+
+    var path: String {
+        switch self {
+        case .start, .stop:
+            return "car/charge/chrgng"
+        case .capOpen, .capClose:
+            return "car/charge/chargeCap"
+        case .limit80, .limit90, .limit100:
+            return "car/charge/onChargeEndElectric"
+        case .current16A, .currentMax:
+            return "car/charge/chargeElectricCurrent"
+        case .reserveOn, .reserveOff:
+            return "car/charge/pepareChargeSetting"
+        case .dischargeStart, .dischargeStop:
+            return "car/charge/discharge"
+        }
+    }
+
+    var application: [String: CarJSON] {
+        switch self {
+        case .start:
+            return ["chargeStatus": .int(1)]
+        case .stop:
+            return ["chargeStatus": .int(2)]
+        case .capOpen:
+            return ["chargeCapStatus": .int(1)]
+        case .capClose:
+            return ["chargeCapStatus": .int(2)]
+        case .limit80:
+            return ["chargeEndElectric": .int(5)]
+        case .limit90:
+            return ["chargeEndElectric": .int(6)]
+        case .limit100:
+            return ["chargeEndElectric": .int(7)]
+        case .current16A:
+            return ["electricCurrent": .int(3)]
+        case .currentMax:
+            return ["electricCurrent": .int(4)]
+        case .reserveOn:
+            return ["startTime": .string("00:00"), "endTime": .string("07:59"),
+                    "prepareStatus": .int(1), "isEndCharge": .int(0), "actionType": .int(1)]
+        case .reserveOff:
+            return ["startTime": .string("00:00"), "endTime": .string("07:59"),
+                    "prepareStatus": .int(0), "isEndCharge": .int(0), "actionType": .int(1)]
+        case .dischargeStart:
+            return ["dischargeStatus": .int(1)]
+        case .dischargeStop:
+            return ["dischargeStatus": .int(2)]
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .start: return "开始充电"
+        case .stop: return "停止充电"
+        case .capOpen: return "打开充电口盖"
+        case .capClose: return "关闭充电口盖"
+        case .limit80: return "充电上限 80%"
+        case .limit90: return "充电上限 90%"
+        case .limit100: return "充电上限 100%"
+        case .current16A: return "充电电流 16A"
+        case .currentMax: return "充电电流 MAX"
+        case .reserveOn: return "预约充电 00:00–07:59 开启"
+        case .reserveOff: return "预约充电关闭"
+        case .dischargeStart: return "开始放电"
+        case .dischargeStop: return "停止放电"
+        }
+    }
+
+    /// 与指令一一对应的唯一合约键，用于回执/日志/确认档位。
+    var contractType: String {
+        switch self {
+        case .start: return "charge.start"
+        case .stop: return "charge.stop"
+        case .capOpen: return "charge.capOpen"
+        case .capClose: return "charge.capClose"
+        case .limit80: return "charge.limit80"
+        case .limit90: return "charge.limit90"
+        case .limit100: return "charge.limit100"
+        case .current16A: return "charge.current16A"
+        case .currentMax: return "charge.currentMax"
+        case .reserveOn: return "charge.reserveOn"
+        case .reserveOff: return "charge.reserveOff"
+        case .dischargeStart: return "charge.dischargeStart"
+        case .dischargeStop: return "charge.dischargeStop"
+        }
+    }
+}

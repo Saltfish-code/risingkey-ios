@@ -49,7 +49,7 @@ final class CarRealHostModel: ObservableObject {
         let service = CloudCarService(client: session.client, vin: session.vin)
         let newStore = CarStore(service: service,
                                 keyBridge: PresenceVehicleKeyBridge(model: model),
-                                resolver: CloudCommandResolver(store: UserDefaultsCommandProfileStore()),
+                                resolver: CloudCommandResolver(store: UserDefaultsCommandProfileStore(), allowsBuiltInDefaults: true),
                                 clientId: session.clientId,
                                 vehicleKey: session.vin)
         probeRunner.configure(client: session.client, vin: session.vin, clientId: session.clientId)

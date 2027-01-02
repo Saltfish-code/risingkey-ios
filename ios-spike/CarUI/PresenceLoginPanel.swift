@@ -57,6 +57,8 @@ struct PresenceLoginPanel: View {
                         }
                 }
             }
+            .environment(\.carPalette, p)
+            .preferredColorScheme(p.isDark ? .dark : .light)
         }
         .onChange(of: model.stage) { _, newValue in
             if newValue == .ready || newValue == .idle {

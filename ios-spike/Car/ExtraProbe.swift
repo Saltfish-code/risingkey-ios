@@ -22,6 +22,8 @@ struct ExtraProbeAction: Identifiable, Equatable {
 
 enum ExtraProbeCatalog {
     private static let chargeSafety = "仅在车辆停稳、周围安全、实体钥匙在手时发送；确认插枪/充电口状态符合预期。该操作会实际改变充电状态或充电口。"
+    private static let reserveSafety = "预约充电会在设定时段自动开始充电。仅在车辆停稳、充电枪连接正常、周围安全时发送。"
+    private static let dischargeSafety = "放电会实际改变动力电池状态（对外放电/放电截止电量）。仅在车辆停稳、周围安全、你确认需要联调时发送。"
     private static let wakeupSafety = "会唤醒车辆并消耗电量。仅在车辆停稳、周围安全、实体钥匙在手时发送。"
     private static let readSafety = "只读查询，但仍会访问云端接口。仅在车辆安全、你确认要联调时发送。"
 
@@ -83,7 +85,41 @@ enum ExtraProbeCatalog {
         ExtraProbeAction(id: "chargeCurrentMax", title: "充电电流 MAX",
                          detail: "POST car/charge/chargeElectricCurrent application.electricCurrent=4（MAX）",
                          safetyNote: chargeSafety, kind: .charge, path: "car/charge/chargeElectricCurrent",
-                         application: ["electricCurrent": .int(4)], requiresSafetyConfirm: true)
+                         application: ["electricCurrent": .int(4)], requiresSafetyConfirm: true),
+        ExtraProbeAction(id: "chargeReserveOn", title: "预约充电 00:00–07:59 开启",
+                         detail: "POST car/charge/pepareChargeSetting application {startTime:00:00,endTime:07:59,prepareStatus:1,isEndCharge:0,actionType:1}",
+                         safetyNote: reserveSafety, kind: .charge, path: "car/charge/pepareChargeSetting",
+                         application: ["startTime": .string("00:00"), "endTime": .string("07:59"),
+                                       "prepareStatus": .int(1), "isEndCharge": .int(0), "actionType": .int(1)],
+                         requiresSafetyConfirm: true),
+        ExtraProbeAction(id: "chargeReserveSet", title: "预约充电 00:00–07:59 设置",
+                         detail: "POST car/charge/pepareChargeSetting application {startTime:00:00,endTime:07:59,prepareStatus:1,isEndCharge:0,actionType:2}",
+                         safetyNote: reserveSafety, kind: .charge, path: "car/charge/pepareChargeSetting",
+                         application: ["startTime": .string("00:00"), "endTime": .string("07:59"),
+                                       "prepareStatus": .int(1), "isEndCharge": .int(0), "actionType": .int(2)],
+                         requiresSafetyConfirm: true),
+        ExtraProbeAction(id: "chargeReserveOff", title: "预约充电关闭",
+                         detail: "POST car/charge/pepareChargeSetting application {startTime:00:00,endTime:07:59,prepareStatus:0,isEndCharge:0,actionType:1}",
+                         safetyNote: reserveSafety, kind: .charge, path: "car/charge/pepareChargeSetting",
+                         application: ["startTime": .string("00:00"), "endTime": .string("07:59"),
+                                       "prepareStatus": .int(0), "isEndCharge": .int(0), "actionType": .int(1)],
+                         requiresSafetyConfirm: true),
+        ExtraProbeAction(id: "dischargeStart", title: "开始放电",
+                         detail: "POST car/charge/discharge application.dischargeStatus=1",
+                         safetyNote: dischargeSafety, kind: .charge, path: "car/charge/discharge",
+                         application: ["dischargeStatus": .int(1)], requiresSafetyConfirm: true),
+        ExtraProbeAction(id: "dischargeStop", title: "停止放电",
+                         detail: "POST car/charge/discharge application.dischargeStatus=2",
+                         safetyNote: dischargeSafety, kind: .charge, path: "car/charge/discharge",
+                         application: ["dischargeStatus": .int(2)], requiresSafetyConfirm: true),
+        ExtraProbeAction(id: "dischargeCutoff20", title: "放电截止 20%",
+                         detail: "POST car/charge/cutoffQuantitySetting application.dischargeEndElectric=1（20%）",
+                         safetyNote: dischargeSafety, kind: .charge, path: "car/charge/cutoffQuantitySetting",
+                         application: ["dischargeEndElectric": .int(1)], requiresSafetyConfirm: true),
+        ExtraProbeAction(id: "dischargeCutoff80", title: "放电截止 80%",
+                         detail: "POST car/charge/cutoffQuantitySetting application.dischargeEndElectric=7（80%）",
+                         safetyNote: dischargeSafety, kind: .charge, path: "car/charge/cutoffQuantitySetting",
+                         application: ["dischargeEndElectric": .int(7)], requiresSafetyConfirm: true)
     ]
 
     static let all: [ExtraProbeAction] = readOnlyActions + wakeupActions + chargingActions
@@ -185,17 +221,30 @@ final class ExtraProbeRunner: ObservableObject {
                     lastMessage = "受理响应缺少 eventId"
                     return append(record)
                 }
+                // state=-1 准备执行 / state=1 执行中属于处理中，要继续轮询到终态。
+                var lastSummary: CommandResultSummary?
                 for _ in 0..<10 {
                     try? await Task.sleep(nanoseconds: 1_000_000_000)
                     do {
                         let resultData = try await client.chargeCommandResult(vin: vin, eventId: eventId)
                         if let summary = CommandResultParser.summarize(data: resultData, clientId: vin, eventId: eventId) {
                             record.resultSummary = summary.displaySummary
-                            if summary.hasControlResult { break }
+                            lastSummary = summary
+                            if summary.hasControlResult && !summary.isPendingControlResult { break }
                         }
                     } catch {
                         record.note = appendNote(record.note, "回执查询失败，结果未知")
                         break
+                    }
+                }
+                if let summary = lastSummary {
+                    if summary.hasControlResult && !summary.isPendingControlResult {
+                        if summary.controlState != 0 {
+                            let message = summary.failureMessage.map { "车辆未执行：\($0)" } ?? "车辆未执行该指令"
+                            record.note = appendNote(record.note, message)
+                        }
+                    } else if summary.isPendingControlResult {
+                        record.note = appendNote(record.note, "仍在执行中")
                     }
                 }
                 if record.resultSummary == nil {

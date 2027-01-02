@@ -24,6 +24,10 @@ struct CarSnapshot: Codable, Equatable {
         var chargeStatusCode: Int?
         /// `abs(bmsPackVol * bmsPackCrnt) / 1000`，仅用于展示。
         var chargePowerKw: Double?
+        /// 0.102：预约充电开关与起止时间（`HH:mm`），来自 `imcuCharge` 的预约字段。
+        var reserveEnabled: Bool? = nil
+        var reserveStart: String? = nil
+        var reserveEnd: String? = nil
 
         var chargeStatusText: String {
             guard let code = chargeStatusCode else { return "未知" }

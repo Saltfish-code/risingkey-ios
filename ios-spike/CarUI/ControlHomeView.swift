@@ -60,6 +60,12 @@ struct ControlHomeView: View {
         CarClimateMemory.lastTarget(fallback: snapshot.climate?.targetC)
     }
     private var locked: Bool? { snapshot.security?.locked }
+    /// 顶栏刷新：本页刚点过刷新，或 store 正在带 spinner 刷新时都视为同步中。
+    private var isSyncing: Bool { syncing || store.isLoadingSnapshot }
+    /// 是否正在显示遮罩弹窗；根视图据此隐藏横幅、回执浮层和 Dock，避免压在遮罩上面。
+    private var dialogVisible: Bool {
+        showTrunkConfirm || (showAlertDialog && !alerts.isEmpty) || pendingEnableScene != nil
+    }
 
     private struct HomeAlert: Identifiable {
         let id: String
@@ -145,6 +151,7 @@ struct ControlHomeView: View {
                 enableSceneConfirmOverlay(scene)
             }
         }
+        .carModalActive(dialogVisible)
         .onChange(of: alertIDs) { _, ids in
             if !ids.isEmpty { showAlertDialog = true }
         }
@@ -163,20 +170,40 @@ struct ControlHomeView: View {
     }
 
     private var offlineStrip: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "wifi.slash").font(.system(size: 12, weight: .semibold))
-            Text("车辆离线，显示最近缓存").font(.car(12, weight: .semibold))
-            Spacer(minLength: 4)
-            Button {
-                Task { await store.wakeUp() }
-            } label: {
-                Text("唤醒").font(.car(12, weight: .bold)).foregroundStyle(p.accent)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Image(systemName: "wifi.slash").font(.system(size: 12, weight: .semibold))
+                Text("车辆离线，显示最近缓存").font(.car(12, weight: .semibold))
+                Spacer(minLength: 4)
+                Button {
+                    guard !store.isWaking else { return }
+                    Task { await store.wakeUp() }
+                } label: {
+                    HStack(spacing: 6) {
+                        if store.isWaking {
+                            ProgressView().controlSize(.small).tint(p.accent)
+                            Text("唤醒中…").font(.car(12, weight: .bold)).foregroundStyle(p.accent)
+                        } else {
+                            Text("唤醒").font(.car(12, weight: .bold)).foregroundStyle(p.accent)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(store.isWaking)
+                .accessibilityLabel(store.isWaking ? "正在唤醒车辆" : "唤醒车辆")
             }
-            .buttonStyle(.plain)
+            if let status = store.wakeStatusText, !status.isEmpty {
+                Text(status)
+                    .font(.car(11, weight: .medium))
+                    .foregroundStyle(p.amber)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .foregroundStyle(p.amber)
         .padding(.horizontal, 12)
-        .frame(minHeight: 34)
+        .padding(.vertical, 7)
+        .frame(minHeight: 34, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(p.amberSoft))
     }
 
@@ -192,21 +219,29 @@ struct ControlHomeView: View {
                         .lineLimit(1)
                     CarOnlineDot(online: snapshot.vehicle.online)
                     Button {
-                        guard !syncing else { return }
+                        guard !isSyncing else { return }
                         syncing = true
                         Task {
                             await store.refreshSnapshot(showSpinner: true)
                             syncing = false
+                            store.showToast(store.lastError ?? "已刷新")
                         }
                     } label: {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(p.text2)
-                            .frame(width: 32, height: 32)
-                            .contentShape(Rectangle())
+                        if isSyncing {
+                            ProgressView()
+                                .controlSize(.small)
+                                .frame(width: 32, height: 32)
+                        } else {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(p.text2)
+                                .frame(width: 32, height: 32)
+                                .contentShape(Rectangle())
+                        }
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(syncing ? "正在同步" : store.lastSyncText)
+                    .disabled(isSyncing)
+                    .accessibilityLabel(isSyncing ? "正在同步" : store.lastSyncText)
                     if !alerts.isEmpty {
                         Button {
                             showAlertDialog = true

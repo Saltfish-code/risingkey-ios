@@ -54,12 +54,14 @@ struct TravelRootView: View {
                 closeConfirmOverlay(scene)
             }
         }
+        .carModalActive(closeConfirmScene != nil)
         .sheet(item: $editorTarget, onDismiss: { editorTarget = nil }) { target in
             TimeEditorSheet(target: target) { period, delete in
                 await saveTime(period: period, delete: delete, sceneId: selectedSceneId)
             }
             .environmentObject(store)
             .environment(\.carPalette, p)
+            .preferredColorScheme(p.isDark ? .dark : .light)
             .presentationDetents([.large])
             .presentationBackground(p.sheet)
         }
@@ -67,6 +69,7 @@ struct TravelRootView: View {
             ExecLogSheet()
                 .environmentObject(store)
                 .environment(\.carPalette, p)
+                .preferredColorScheme(p.isDark ? .dark : .light)
                 .presentationDetents([.medium, .large])
                 .presentationBackground(p.sheet)
         }

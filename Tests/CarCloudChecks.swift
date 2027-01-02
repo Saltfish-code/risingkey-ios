@@ -261,6 +261,103 @@ struct CarCloudChecks {
         check(CarJSON.parse(#"{"eventId":"  "}"#)?.objectValue?["eventId"]?.receiptEventIdText == nil, "parsed blank eventId")
         check(CarJSON.parse(#"{"eventId":null}"#)?.objectValue?["eventId"]?.receiptEventIdText == nil, "parsed null eventId")
 
+        // MARK: 0.102 回执分类：verifiedCloud 与 pending/失败判断
+
+        let verified = CommandResultClassifier.verifiedCloud()
+        check(verified.successStates == [0], "verified success state 0")
+        check(verified.failureStates == [4], "verified failure state 4")
+        check(verified.pendingControlStates == [-1, 1], "verified pending states -1/1")
+
+        let okReceipt = CarJSON.parse(#"{"clientId":"c","eventId":"e","status":{"controlResult":{"state":0,"message":"ok"}}}"#) ?? .null
+        if let summary = CommandResultParser.summarize(data: okReceipt, clientId: "c", eventId: "e") {
+            check(CommandResultClassifier().classify(summary) == .unknown(detail: summary.displaySummary), "default classifier state 0 stays unknown")
+            check(verified.classify(summary) == .confirmed(detail: summary.displaySummary), "verified state 0 confirmed")
+            check(!summary.isPendingControlResult, "state 0 not pending")
+            check(!summary.isFailureControlResult, "state 0 not failure")
+            check(summary.failureMessage == "ok", "state 0 failureMessage falls back to message")
+        } else {
+            check(false, "state 0 receipt summary")
+        }
+
+        let minusOneReceipt = CarJSON.parse(#"{"clientId":"c","eventId":"e","status":{"controlResult":{"state":-1,"message":"准备执行"}}}"#) ?? .null
+        if let summary = CommandResultParser.summarize(data: minusOneReceipt, clientId: "c", eventId: "e") {
+            check(summary.isPendingControlResult, "state -1 pending property")
+            check(!summary.isFailureControlResult, "state -1 not failure")
+            check(verified.classify(summary) == .pending, "verified state -1 pending")
+            check(CommandResultClassifier().classify(summary) == .pending, "default state -1 pending")
+        } else {
+            check(false, "state -1 receipt summary")
+        }
+
+        let executingReceipt = CarJSON.parse(#"{"clientId":"c","eventId":"e","status":{"controlResult":{"state":1,"message":"执行中"}}}"#) ?? .null
+        if let summary = CommandResultParser.summarize(data: executingReceipt, clientId: "c", eventId: "e") {
+            check(summary.isPendingControlResult, "state 1 pending property")
+            check(!summary.isFailureControlResult, "state 1 not failure")
+            check(verified.classify(summary) == .pending, "verified state 1 pending")
+            check(CommandResultClassifier().classify(summary) == .pending, "default state 1 pending")
+        } else {
+            check(false, "state 1 receipt summary")
+        }
+
+        let executingTextReceipt = CarJSON.parse(#"{"clientId":"c","eventId":"e","status":{"controlResult":{"message":"执行中"}}}"#) ?? .null
+        if let summary = CommandResultParser.summarize(data: executingTextReceipt, clientId: "c", eventId: "e") {
+            check(!summary.isPendingControlResult, "state nil not pending by property")
+            check(!summary.isFailureControlResult, "state nil not failure")
+            check(verified.classify(summary) == .pending, "no state still pending via original logic")
+        } else {
+            check(false, "state nil receipt summary")
+        }
+
+        let failedBothReceipt = CarJSON.parse(#"{"clientId":"c","eventId":"e","status":{"controlResult":{"state":4,"message":"车辆未下电","extendMessage":"车辆未下电，不支持远程操作"}}}"#) ?? .null
+        if let summary = CommandResultParser.summarize(data: failedBothReceipt, clientId: "c", eventId: "e") {
+            check(!summary.isPendingControlResult, "state 4 not pending")
+            check(summary.isFailureControlResult, "state 4 failure property")
+            check(summary.failureMessage == "车辆未下电，不支持远程操作", "failureMessage prefers extendMessage")
+            if case .failed(let error) = verified.classify(summary) {
+                check(error.code == "COMMAND_REJECTED", "state 4 error code")
+                check(error.message.contains("车辆未下电"), "state 4 error message contains reason")
+                check(!error.retryable, "state 4 not retryable")
+            } else {
+                check(false, "verified state 4 failed")
+            }
+            if case .unknown = CommandResultClassifier().classify(summary) { check(true) } else { check(false, "default state 4 stays unknown") }
+        } else {
+            check(false, "state 4 receipt summary")
+        }
+
+        let failedMessageReceipt = CarJSON.parse(#"{"clientId":"c","eventId":"e","status":{"controlResult":{"state":4,"message":"车辆未下电"}}}"#) ?? .null
+        if let summary = CommandResultParser.summarize(data: failedMessageReceipt, clientId: "c", eventId: "e") {
+            check(summary.failureMessage == "车辆未下电", "failureMessage falls back to message")
+            if case .failed(let error) = verified.classify(summary) {
+                check(error.message.contains("车辆未下电"), "state 4 message-only error text")
+            } else {
+                check(false, "state 4 message-only failed")
+            }
+        } else {
+            check(false, "state 4 message-only summary")
+        }
+
+        let emptyStatusReceipt = CarJSON.parse(#"{"clientId":"c","eventId":"e","status":{}}"#) ?? .null
+        if let summary = CommandResultParser.summarize(data: emptyStatusReceipt, clientId: "c", eventId: "e") {
+            check(!summary.hasControlResult, "empty status has no controlResult")
+            check(!summary.isPendingControlResult, "no controlResult not pending property")
+            check(!summary.isFailureControlResult, "no controlResult not failure property")
+            check(summary.failureMessage == nil, "no controlResult no failure message")
+            check(verified.classify(summary) == .pending, "verified no controlResult pending")
+        } else {
+            check(false, "empty status summary")
+        }
+
+        let unmappedStateReceipt = CarJSON.parse(#"{"clientId":"c","eventId":"e","status":{"controlResult":{"state":9}}}"#) ?? .null
+        if let summary = CommandResultParser.summarize(data: unmappedStateReceipt, clientId: "c", eventId: "e") {
+            check(!summary.isPendingControlResult, "state 9 not pending")
+            check(summary.isFailureControlResult, "state 9 failure property")
+            check(summary.failureMessage == nil, "state 9 no failure message")
+            if case .unknown = verified.classify(summary) { check(true) } else { check(false, "unmapped state 9 stays unknown") }
+        } else {
+            check(false, "state 9 summary")
+        }
+
         // MARK: 车况映射
 
         let snapshotJSON = CarJSON.parse("""

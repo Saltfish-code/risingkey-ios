@@ -58,6 +58,7 @@ enum CarSnapshotMapper {
         }
         // 充电功率：充放电方向、单位与状态尚未真车确认前不映射，避免把放电/未插枪显示成充电功率。
         battery.chargePowerKw = nil
+        mapChargeReserve(charge: charge, into: &battery)
         snapshot.battery = battery
 
         // 门锁、尾门、车窗（VehicleStatus.isLocked：0/1 未锁，2/3/4 已锁）
@@ -144,6 +145,47 @@ enum CarSnapshotMapper {
 
     private static func number(_ value: CarJSON?) -> Double? {
         value?.doubleValue
+    }
+
+    /// 0.102 预约充电：`imcuReserCtrlDspCmd` 0→关 1→开，其它视为未知；
+    /// 开始时间取 `imcuReserStHourDspCmd` + 分钟字段，结束时间取 `imcuReserSpHourDspCmd` + 分钟字段。
+    /// 时间字段名存在大小写/缩写变体，按候选键名依次读取。全 0 视为未设置；仅在明确开启时使用官方默认 22:00 / 06:00。
+    private static func mapChargeReserve(charge: [String: CarJSON], into battery: inout CarSnapshot.Battery) {
+        if let raw = charge.ci("imcuReserCtrlDspCmd")?.intValue {
+            switch Int(raw) {
+            case 0: battery.reserveEnabled = false
+            case 1: battery.reserveEnabled = true
+            default: battery.reserveEnabled = nil
+            }
+        }
+        let startHour = charge.ci("imcuReserStHourDspCmd")?.intValue
+        let startMinute = firstInt(in: charge, keys: ["imcuReserStMinuteDspCmd", "imcuReserStMinDspCmd", "imcuReserStMinute"])
+        let endHour = charge.ci("imcuReserSpHourDspCmd")?.intValue
+        let endMinute = firstInt(in: charge, keys: ["imcuReserSpMinuteDspCmd", "imcuReserSpMinDspCmd", "imcuReserSpMinute"])
+        let startIsZero = (startHour ?? 0) == 0 && (startMinute ?? 0) == 0
+        let endIsZero = (endHour ?? 0) == 0 && (endMinute ?? 0) == 0
+        if !startIsZero, let start = clockTime(hour: startHour, minute: startMinute) {
+            battery.reserveStart = start
+        }
+        if !endIsZero, let end = clockTime(hour: endHour, minute: endMinute) {
+            battery.reserveEnd = end
+        }
+        if battery.reserveEnabled == true {
+            if battery.reserveStart == nil { battery.reserveStart = "22:00" }
+            if battery.reserveEnd == nil { battery.reserveEnd = "06:00" }
+        }
+    }
+
+    private static func firstInt(in dict: [String: CarJSON], keys: [String]) -> Int64? {
+        for key in keys {
+            if let value = dict.ci(key)?.intValue { return value }
+        }
+        return nil
+    }
+
+    private static func clockTime(hour: Int64?, minute: Int64?) -> String? {
+        guard let hour, let minute, (0...23).contains(hour), (0...59).contains(minute) else { return nil }
+        return String(format: "%02d:%02d", Int(hour), Int(minute))
     }
 
     /// 充电上限状态码解码（官方 4.3.2/反编译 A）：6->90%，7->100%，其它合法整数默认 80%。

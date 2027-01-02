@@ -94,6 +94,8 @@ final class ProbeRunner: ObservableObject {
                 return append(record)
             }
             // 轮询回执最多 10 次，每次间隔 1 秒；只记录脱敏摘要。
+            // state=-1 准备执行 / state=1 执行中属于处理中，要继续轮询到终态。
+            var lastSummary: CommandResultSummary?
             for _ in 0..<10 {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
                 do {
@@ -103,11 +105,28 @@ final class ProbeRunner: ObservableObject {
                     record.pollSnapshots = snapshots
                     if let summary = CommandResultParser.summarize(data: resultData, clientId: clientId, eventId: eventId) {
                         record.resultSummary = summary.displaySummary
-                        if summary.hasControlResult { break }
+                        lastSummary = summary
+                        if summary.hasControlResult && !summary.isPendingControlResult { break }
                     }
                 } catch {
                     record.note = "回执查询失败，结果未知"
                     break
+                }
+            }
+            if let summary = lastSummary {
+                if summary.hasControlResult && !summary.isPendingControlResult {
+                    if summary.controlState != 0 {
+                        record.verdict = .failed
+                        let failureNote = summary.failureMessage.map { "车辆未执行：\($0)" } ?? "车辆未执行该指令"
+                        record.note = record.note.isEmpty ? failureNote : "\(record.note)；\(failureNote)"
+                    }
+                } else if summary.isPendingControlResult {
+                    let pendingNote = "仍在执行中"
+                    if record.note.isEmpty {
+                        record.note = pendingNote
+                    } else if !record.note.contains(pendingNote) {
+                        record.note = "\(record.note)；\(pendingNote)"
+                    }
                 }
             }
             if record.resultSummary == nil { record.note = "未取得 controlResult 回执" }

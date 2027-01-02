@@ -38,6 +38,18 @@ enum CloudCommandTable {
         case .frontDefrost: return nil
         }
     }
+    /// 0.102：没有真机确认档位时默认可用的候选索引。仅列出字段/候选已实车或官方确认的指令；
+    /// 未启用的指令（前风挡除雾、遮阳帘）返回 nil。返回 0 表示 `candidates(for:)` 的首选。
+    static func builtInVerifiedCandidateIndex(for command: CarCommand) -> Int? {
+        guard let valid = command.validated() else { return nil }
+        switch valid {
+        case .lock, .climatePower, .climateTarget, .rearDefrost, .seatHeat, .seatVent, .windows, .trunkOpen, .seek:
+            return 0
+        case .frontDefrost, .sunShade:
+            return nil
+        }
+    }
+
     /// 候选列表顺序是「已确认的槽位优先，其余备选在后」。0.98 起按官方 4.3.2 反编译 A 证据
     /// 把已证实字段提升为首选；未证实候选仍保留在后（只能追加，不能删除）。
     static func candidates(for command: CarCommand) -> [CloudCommandCandidate] {
@@ -275,24 +287,33 @@ struct ResolvedCloudCommand: Equatable {
     let application: [String: CarJSON]
 }
 
-/// 把已确认档位解析成云端请求。未确认时返回 nil，界面据此禁用真实发送。
+/// 把已确认档位解析成云端请求。默认未确认时返回 nil，界面据此禁用真实发送；
+/// `allowsBuiltInDefaults` 为 true 时，没有档位（或档位不匹配）的已确认指令回退到内置首选候选。
 struct CloudCommandResolver {
     private let store: CommandProfileStoring
+    private let allowsBuiltInDefaults: Bool
 
-    init(store: CommandProfileStoring) {
+    init(store: CommandProfileStoring, allowsBuiltInDefaults: Bool = false) {
         self.store = store
+        self.allowsBuiltInDefaults = allowsBuiltInDefaults
     }
 
-    /// 返回已确认的云端指令；没有确认档位返回 nil。
+    /// 返回可用的云端指令；探测确认的档位优先，其次按配置回退内置候选，否则返回 nil。
     func resolve(_ command: CarCommand) -> ResolvedCloudCommand? {
         guard let valid = command.validated(),
-              let commandType = CloudCommandTable.commandType(for: valid),
-              let profile = store.profile(forContractType: valid.contractType),
-              profile.commandType == commandType else { return nil }
+              let commandType = CloudCommandTable.commandType(for: valid) else { return nil }
         let candidates = CloudCommandTable.candidates(for: valid)
-        guard profile.candidateIndex >= 0, profile.candidateIndex < candidates.count else { return nil }
+        if let profile = store.profile(forContractType: valid.contractType),
+           profile.commandType == commandType,
+           profile.candidateIndex >= 0, profile.candidateIndex < candidates.count {
+            return ResolvedCloudCommand(contractType: valid.contractType, commandType: commandType,
+                                        label: valid.label, application: candidates[profile.candidateIndex].application)
+        }
+        guard allowsBuiltInDefaults,
+              let index = CloudCommandTable.builtInVerifiedCandidateIndex(for: valid),
+              candidates.indices.contains(index) else { return nil }
         return ResolvedCloudCommand(contractType: valid.contractType, commandType: commandType,
-                                    label: valid.label, application: candidates[profile.candidateIndex].application)
+                                    label: valid.label, application: candidates[index].application)
     }
 
     /// 探测页面使用：不受已确认档位限制，返回指定候选。

@@ -6,7 +6,7 @@ final class CloudCarService: CarServicing {
     let isMock = false
     private let client: CarCloudClient
     private let vin: String
-    private var classifier = CommandResultClassifier()
+    private var classifier = CommandResultClassifier.verifiedCloud()
     private var sceneCache: [Int64: TravelScene] = [:]
 
     init(client: CarCloudClient, vin: String) {
@@ -86,6 +86,33 @@ final class CloudCarService: CarServicing {
         let data = try await client.vehicleCommandResult(clientId: clientId, eventId: eventId)
         if case .null = data { return .pending }
         guard let summary = CommandResultParser.summarize(data: data, clientId: clientId, eventId: eventId) else {
+            return .unknown(detail: "回执格式异常")
+        }
+        return classifier.classify(summary)
+    }
+
+    // MARK: - 充电 / 放电指令（0.102）
+
+    func submitChargeCommand(_ command: CarChargeCommand) async throws -> CloudSubmitResult {
+        let request = ChargeCommandRequest(path: command.path,
+                                           application: command.application,
+                                           clientId: vin,
+                                           timestampMs: Int64(Date().timeIntervalSince1970 * 1000))
+        let data = try await client.submitChargeCommand(path: request.path,
+                                                        application: request.application,
+                                                        vin: vin,
+                                                        timestampMs: request.timestampMs)
+        guard let object = data.objectValue,
+              let eventId = object["eventId"]?.receiptEventIdText, !eventId.isEmpty else {
+            throw CarCloudError.malformed("eventId")
+        }
+        return CloudSubmitResult(commandId: eventId, eventId: eventId, channel: .cloud)
+    }
+
+    func pollChargeCommand(commandId: String, eventId: String) async throws -> CommandRunPolicy.Outcome {
+        let data = try await client.chargeCommandResult(vin: vin, eventId: eventId)
+        if case .null = data { return .pending }
+        guard let summary = CommandResultParser.summarize(data: data, clientId: vin, eventId: eventId) else {
             return .unknown(detail: "回执格式异常")
         }
         return classifier.classify(summary)

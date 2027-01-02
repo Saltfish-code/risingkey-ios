@@ -13,6 +13,9 @@ final class CarStore: ObservableObject {
     @Published private(set) var reviewReceipt: CarCommandReceipt?
     @Published private(set) var activeSceneJob: TravelScene?
     @Published private(set) var isLoadingSnapshot = false
+    /// 0.102：正在唤醒车辆（手动或指令前自动唤醒），界面据此显示唤醒状态。
+    @Published private(set) var isWaking = false
+    @Published private(set) var wakeStatusText: String?
     @Published private(set) var syncingSceneId: Int64?
     @Published private(set) var sceneActionSceneId: Int64?
     @Published private(set) var isSavingScene = false
@@ -36,6 +39,7 @@ final class CarStore: ObservableObject {
     private var refreshGate = CarRefreshGate()
     private var sceneOperationID: UUID?
     private var toastTask: Task<Void, Never>?
+    private var lastRecordedSnapshotSignature: String?
 
     init(service: CarServicing, keyBridge: VehicleKeyBridge, resolver: CloudCommandResolver? = nil,
          clientId: String = "risingkey-ios", vehicleKey: String = "default",
@@ -165,6 +169,7 @@ final class CarStore: ObservableObject {
             if snapshot.key == nil { snapshot.key = CarSnapshot.Key() }
             if snapshot.key?.passiveArmed == nil { snapshot.key?.passiveArmed = keyBridge.state.passiveArmed }
             if snapshot.key?.sensitivity == nil { snapshot.key?.sensitivity = keyBridge.state.sensitivity.rawValue }
+            recordSnapshotIfChanged(snapshot)
         } catch let error as CarCloudError {
             guard refreshGate.isCurrent(token), !Task.isCancelled else { return }
             lastError = error.userMessage
@@ -172,6 +177,75 @@ final class CarStore: ObservableObject {
             guard refreshGate.isCurrent(token), !Task.isCancelled else { return }
             lastError = "车辆状态读取失败"
         }
+    }
+
+    private static func snapshotText(_ value: Bool?) -> String { value.map { $0 ? "true" : "false" } ?? "-" }
+    private static func snapshotText(_ value: Int?) -> String { value.map(String.init) ?? "-" }
+    private static func snapshotText(_ value: Double?) -> String {
+        guard let value, value.isFinite else { return "-" }
+        return String(format: "%.1f", value)
+    }
+
+    /// 0.102 诊断记录：快照关键字段签名，相同签名不重复记录；只含状态，不含 VIN/账号/令牌。
+    private static func snapshotSignature(_ s: CarSnapshot) -> String {
+        var parts: [String] = [
+            snapshotText(s.vehicle.online),
+            snapshotText(s.security?.locked),
+            snapshotText(s.battery?.soc),
+            snapshotText(s.climate?.power),
+            snapshotText(s.security?.trunkOpen),
+            snapshotText(s.battery?.chargeStatusCode),
+            snapshotText(s.battery?.chargeLimitPct),
+            snapshotText(s.battery?.reserveEnabled),
+            s.battery?.reserveStart ?? "-",
+            s.battery?.reserveEnd ?? "-",
+            snapshotText(s.climate?.driverHeat),
+            snapshotText(s.climate?.passengerHeat),
+            snapshotText(s.climate?.driverVent),
+            snapshotText(s.climate?.passengerVent)
+        ]
+        if let location = s.location, CarCoordinate.isValid(latitude: location.lat, longitude: location.lng),
+           let lat = location.lat, let lng = location.lng {
+            parts.append(String(format: "%.6f", lat))
+            parts.append(String(format: "%.6f", lng))
+            parts.append(location.updatedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "-")
+        } else {
+            parts.append("no-location")
+        }
+        return parts.joined(separator: "|")
+    }
+
+    private func recordSnapshotIfChanged(_ s: CarSnapshot) {
+        let signature = Self.snapshotSignature(s)
+        guard signature != lastRecordedSnapshotSignature else { return }
+        lastRecordedSnapshotSignature = signature
+        func text(_ value: Bool?) -> String { value.map { $0 ? "true" : "false" } ?? "--" }
+        func text(_ value: Int?) -> String { value.map(String.init) ?? "--" }
+        var details: [String: String] = [
+            "online": text(s.vehicle.online),
+            "lock": text(s.security?.locked),
+            "soc": s.battery?.soc.map { String(format: "%.0f", $0) } ?? "--",
+            "ac": text(s.climate?.power),
+            "trunk": text(s.security?.trunkOpen),
+            "chargeStatus": text(s.battery?.chargeStatusCode),
+            "chargeLimit": s.battery?.chargeLimitPct.map { String(format: "%.0f", $0) } ?? "--",
+            "reserveEnabled": text(s.battery?.reserveEnabled),
+            "reserveStart": s.battery?.reserveStart ?? "--",
+            "reserveEnd": s.battery?.reserveEnd ?? "--",
+            "driverHeat": text(s.climate?.driverHeat),
+            "passengerHeat": text(s.climate?.passengerHeat),
+            "driverVent": text(s.climate?.driverVent),
+            "passengerVent": text(s.climate?.passengerVent)
+        ]
+        if let location = s.location, CarCoordinate.isValid(latitude: location.lat, longitude: location.lng),
+           let lat = location.lat, let lng = location.lng {
+            details["lat"] = String(format: "%.6f", lat)
+            details["lng"] = String(format: "%.6f", lng)
+            if let updatedAt = location.updatedAt {
+                details["locationEventAt"] = String(Int(updatedAt.timeIntervalSince1970))
+            }
+        }
+        AutoEventRecorder.shared.record(category: "vehicle", event: "snapshot", details: details)
     }
 
     func refreshAll() async {
@@ -193,20 +267,72 @@ final class CarStore: ObservableObject {
         await refreshTrips()
     }
 
+    /// 手动唤醒入口；已在唤醒中时忽略重复点击。
     func wakeUp() async {
+        guard !isWaking else { return }
+        _ = await wakeVehicleAndWait()
+    }
+
+    /// 0.102：发送唤醒并轮询车况，最多等 60 秒（每 2.5 秒刷新一次），确认在线返回 true。
+    @discardableResult
+    private func wakeVehicleAndWait() async -> Bool {
+        if isWaking {
+            // 已有唤醒在进行（例如用户手动点过），等待它结束再按当前在线状态返回。
+            let waitDeadline = Self.monotonicNow() + 62
+            while isWaking && !Task.isCancelled && Self.monotonicNow() < waitDeadline {
+                try? await Task.sleep(nanoseconds: 300_000_000)
+            }
+            return snapshot.vehicle.online == true
+        }
+        isWaking = true
+        wakeStatusText = "正在唤醒车辆…"
+        let startedAt = Self.monotonicNow()
+        AutoEventRecorder.shared.record(category: "wake", event: "start")
+        defer {
+            isWaking = false
+            wakeStatusText = nil
+        }
         do {
             try await service.wakeUp()
-            showToast("已发送唤醒请求，正在刷新车况")
-            for _ in 0..<5 {
-                try? await Task.sleep(nanoseconds: 1_500_000_000)
-                await refreshSnapshot()
-                if snapshot.vehicle.online == true { break }
-            }
+            showToast("已发送唤醒请求，正在唤醒车辆…")
         } catch let error as CarCloudError {
+            AutoEventRecorder.shared.record(category: "wake", event: "failed", details: ["error": error.userMessage])
             lastError = error.userMessage
             showToast(error.userMessage)
+            return false
         } catch {
+            AutoEventRecorder.shared.record(category: "wake", event: "failed", details: ["error": "唤醒失败"])
+            lastError = "唤醒失败"
             showToast("唤醒失败")
+            return false
+        }
+        let deadline = startedAt + 60
+        while Self.monotonicNow() < deadline {
+            if Task.isCancelled { return false }
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            if Task.isCancelled { return false }
+            await refreshSnapshot()
+            if Task.isCancelled { return false }
+            if snapshot.vehicle.online == true {
+                let elapsed = String(format: "%.1f", Self.monotonicNow() - startedAt)
+                AutoEventRecorder.shared.record(category: "wake", event: "online", details: ["elapsed": elapsed])
+                showToast("车辆已在线")
+                return true
+            }
+        }
+        AutoEventRecorder.shared.record(category: "wake", event: "timeout", details: ["elapsed": "60"])
+        lastError = "唤醒超时，请稍后重试"
+        showToast("唤醒超时，请稍后重试")
+        return false
+    }
+
+    /// 自动唤醒失败/超时后不提交原指令，按“明确未提交”结束本轮指令门禁。
+    private func failForWakeTimeout() {
+        let err = CarCommandError(code: "WAKE_TIMEOUT", message: "唤醒超时，请稍后重试", retryable: true)
+        if let receipt = policy.submissionFailed(err, certain: true, now: Self.monotonicNow()) {
+            complete(receipt)
+        } else {
+            finishCommand(nil)
         }
     }
 
@@ -348,20 +474,35 @@ final class CarStore: ObservableObject {
                 return
             }
             guard let self else { return }
+            // 0.102 三通道回退：蓝牙上锁失败且云端可解析时改走云端，不展示蓝牙失败回执。
+            if case .lock = command,
+               receipt.status == .failed,
+               receipt.error?.code == CarCommandError.bleUnavailable.code,
+               let resolver = self.resolver,
+               let resolved = resolver.resolve(command) {
+                let admission = self.startCloud(command, resolved: resolved)
+                if !admission.isAccepted {
+                    // 云端也未受理（例如冷却中）：结束本轮指令，避免 commandTask 卡住。
+                    self.finishCommand(nil)
+                }
+                return
+            }
             self.complete(receipt)
         }
         return task
     }
 
-    private func startCloud(_ command: CarCommand, resolved: ResolvedCloudCommand) -> CarCommandAdmission {
+    /// 进入云端指令门禁。返回 nil 表示已进入 submitting，可继续提交；否则是拒绝结果（已 toast）。
+    private func beginCloudCommand(contractType: String, label: String, highRisk: Bool) -> CarCommandAdmission? {
         let intent = CommandRunPolicy.Intent(requestKey: UUID().uuidString,
-                                             contractType: resolved.contractType,
-                                             label: resolved.label,
-                                             highRisk: command.requiresConfirmation,
+                                             contractType: contractType,
+                                             label: label,
+                                             highRisk: highRisk,
                                              channel: .cloud)
         switch policy.begin(intent, now: Self.monotonicNow()) {
         case .submit:
-            break
+            publishPolicyState()
+            return nil
         case .busy:
             return reject("上一条指令还在执行，请稍候再试")
         case .needsReview:
@@ -372,16 +513,35 @@ final class CarStore: ObservableObject {
         case .duplicate:
             return reject("重复指令已忽略")
         }
-        publishPolicyState()
+    }
+
+    private func startCloud(_ command: CarCommand, resolved: ResolvedCloudCommand) -> CarCommandAdmission {
+        if let refusal = beginCloudCommand(contractType: resolved.contractType, label: resolved.label,
+                                           highRisk: command.requiresConfirmation) {
+            return refusal
+        }
+        AutoEventRecorder.shared.record(category: "command", event: "intent", details: [
+            "contractType": resolved.contractType,
+            "label": resolved.label,
+            "channel": "cloud",
+            "application": CarJSON.object(resolved.application).scalarSummary
+        ])
         let service = self.service
         let clientId = self.clientId
         commandTask = Task { @MainActor [weak self] in
             guard let self else { return }
+            if self.snapshot.vehicle.online == false {
+                let online = await self.wakeVehicleAndWait()
+                if !online {
+                    self.failForWakeTimeout()
+                    return
+                }
+            }
             let submission: CloudSubmitResult
             do {
                 submission = try await service.submitCloudCommand(resolved, clientId: clientId)
             } catch {
-                self.handleSubmitFailure(error, resolved: resolved)
+                self.handleSubmitFailure(error)
                 return
             }
             guard let pending = self.policy.submitted(commandId: submission.commandId,
@@ -422,7 +582,82 @@ final class CarStore: ObservableObject {
         return .accepted
     }
 
-    private func handleSubmitFailure(_ error: Error, resolved: ResolvedCloudCommand) {
+    /// 0.102 充电/预约控制入口：与 `send` 共用单指令门禁、冷却与轮询，但走充电服务接口。
+    @discardableResult
+    func sendCharge(_ command: CarChargeCommand) -> CarCommandAdmission {
+        guard commandTask == nil, sequenceTask == nil else {
+            return reject("上一条指令还在执行，请稍候再试")
+        }
+        guard !policy.needsReview else {
+            publishPolicyState()
+            return reject("上一条指令结果未确认，请先现场核实")
+        }
+        lastTerminalReceipt = nil
+        if let refusal = beginCloudCommand(contractType: command.contractType, label: command.label, highRisk: false) {
+            return refusal
+        }
+        AutoEventRecorder.shared.record(category: "command", event: "intent", details: [
+            "contractType": command.contractType,
+            "label": command.label,
+            "channel": "cloud",
+            "path": command.path,
+            "application": CarJSON.object(command.application).scalarSummary
+        ])
+        let service = self.service
+        commandTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            if self.snapshot.vehicle.online == false {
+                let online = await self.wakeVehicleAndWait()
+                if !online {
+                    self.failForWakeTimeout()
+                    return
+                }
+            }
+            let submission: CloudSubmitResult
+            do {
+                submission = try await service.submitChargeCommand(command)
+            } catch {
+                self.handleSubmitFailure(error)
+                return
+            }
+            guard let pending = self.policy.submitted(commandId: submission.commandId,
+                                                       channel: submission.channel,
+                                                       now: Self.monotonicNow()) else {
+                self.finishCommand(nil)
+                return
+            }
+            self.activeReceipt = pending
+            self.publishPolicyState()
+
+            while !Task.isCancelled {
+                if self.policy.pollTick(now: Self.monotonicNow()) == .timedOut {
+                    self.complete(self.policy.lastReceipt)
+                    return
+                }
+                let interval = self.policy.limits.pollInterval
+                try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
+                if Task.isCancelled { return }
+                do {
+                    let outcome = try await service.pollChargeCommand(commandId: submission.commandId,
+                                                                      eventId: submission.eventId)
+                    if let receipt = self.policy.apply(outcome, now: Self.monotonicNow()) {
+                        self.complete(receipt)
+                        return
+                    }
+                } catch let error as CarCloudError where error.isTokenExpired {
+                    if let receipt = self.policy.apply(.unknown(detail: "登录已过期"), now: Self.monotonicNow()) {
+                        self.complete(receipt)
+                        return
+                    }
+                } catch {
+                    // 查询回执失败不猜结果，继续轮询到超时转人工复核。
+                }
+            }
+        }
+        return .accepted
+    }
+
+    private func handleSubmitFailure(_ error: Error) {
         let cloud = error as? CarCloudError
         let certain: Bool
         let mapped: CarCommandError
@@ -491,6 +726,20 @@ final class CarStore: ObservableObject {
 
     private func complete(_ receipt: CarCommandReceipt?, refresh: Bool = true) {
         if let receipt {
+            var recordDetails: [String: String] = [
+                "status": receipt.status.rawValue,
+                "channel": receipt.channel.rawValue,
+                "commandType": receipt.commandType,
+                "receiptIdTail": String(receipt.id.suffix(6))
+            ]
+            if let error = receipt.error {
+                recordDetails["errorCode"] = error.code
+                recordDetails["errorMessage"] = error.message
+            }
+            if let detail = receipt.detail {
+                recordDetails["detail"] = detail
+            }
+            AutoEventRecorder.shared.record(category: "command", event: "result", details: recordDetails)
             lastTerminalReceipt = receipt
             if receipt.status == .timeout || receipt.status == .needsReview {
                 reviewReceipt = receipt

@@ -1,26 +1,30 @@
 import SwiftUI
 
-/// 充电模块：展示现有快照里的充电状态；预约充电与充电控制暂为本地界面演示。
-/// 接口层目前没有充电启停、限值与预约充电指令，按钮不会向车辆下发任何请求。
+/// 充电模块：展示快照里的充电状态；充电启停、上限、电流、充电口盖与预约充电都走云端指令，车辆离线时由云端先唤醒。
 struct ChargingSheet: View {
     @EnvironmentObject private var store: CarStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.carPalette) private var p
 
-    @State private var scheduleEnabled = false
-    @State private var scheduleTime: Date = Calendar.current.date(bySettingHour: 23, minute: 0, second: 0, of: Date()) ?? Date()
-    @State private var chargeLimit: Double = 90
-    @State private var didLoadLimit = false
-    @State private var didEditLimit = false
-
     private var snapshot: CarSnapshot { store.snapshot }
     private var charging: Bool? { snapshot.charging }
 
-    private var limitDraftBinding: Binding<Double> {
+    /// 预约充电开关直接读写车端快照，不在本地保留草稿。
+    private var reserveBinding: Binding<Bool> {
         Binding(
-            get: { chargeLimit },
-            set: { chargeLimit = $0; didEditLimit = true }
+            get: { snapshot.battery?.reserveEnabled ?? false },
+            set: { newValue in
+                _ = store.sendCharge(newValue ? .reserveOn : .reserveOff)
+            }
         )
+    }
+
+    /// 车端已上报预约开始/结束时间就显示车端值，否则显示官方预设时段。
+    private var reserveTimeText: String {
+        let start = snapshot.battery?.reserveStart?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let end = snapshot.battery?.reserveEnd?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let start, !start.isEmpty, let end, !end.isEmpty { return "\(start)–\(end)" }
+        return "00:00–07:59"
     }
 
     var body: some View {
@@ -30,7 +34,7 @@ struct ChargingSheet: View {
                 statusCard
                 scheduleCard
                 controlCard
-                Text("预约充电与充电控制目前是界面演示：接口层尚未提供充电启停、充电限值与预约充电指令，这里的操作不会下发到车辆。")
+                Text("充电指令走云端，车辆离线时会先自动唤醒；回执与状态会自动刷新。")
                     .font(.car(11))
                     .foregroundStyle(p.text3)
                     .fixedSize(horizontal: false, vertical: true)
@@ -38,17 +42,6 @@ struct ChargingSheet: View {
                     .padding(.top, 2)
             }
             .padding(18)
-        }
-        .onAppear {
-            guard !didLoadLimit else { return }
-            didLoadLimit = true
-            if let limit = snapshot.battery?.chargeLimitPct {
-                chargeLimit = min(100, max(50, limit))
-            }
-        }
-        .onChange(of: snapshot.battery?.chargeLimitPct) { _, limit in
-            guard !didEditLimit, let limit else { return }
-            chargeLimit = min(100, max(50, limit))
         }
     }
 
@@ -172,26 +165,26 @@ struct ChargingSheet: View {
                     Text("预约充电")
                         .font(.car(15, weight: .bold))
                         .foregroundStyle(p.text)
-                    Text("到设定时间后自动开始充电")
+                    Text("预设时段 00:00–07:59")
                         .font(.car(12))
                         .foregroundStyle(p.text3)
                 }
                 Spacer()
-                Toggle("", isOn: $scheduleEnabled).labelsHidden().tint(p.mint)
+                Toggle("", isOn: reserveBinding)
+                    .labelsHidden()
+                    .tint(p.mint)
+                    .disabled(store.isCommandBusy)
+                    .accessibilityLabel("预约充电")
             }
-            if scheduleEnabled {
-                Divider().overlay(p.hairline).padding(.vertical, 14)
-                HStack {
-                    Text("开始时间")
-                        .font(.car(14, weight: .semibold))
-                        .foregroundStyle(p.text2)
-                    Spacer()
-                    DatePicker("开始时间", selection: $scheduleTime, displayedComponents: .hourAndMinute)
-                        .labelsHidden()
-                        .font(.car(15, weight: .semibold))
-                        .foregroundStyle(p.text)
-                        .environment(\.locale, Locale(identifier: "zh_CN"))
-                }
+            Divider().overlay(p.hairline).padding(.vertical, 14)
+            HStack(alignment: .firstTextBaseline) {
+                Text("车端预约时段")
+                    .font(.car(14, weight: .semibold))
+                    .foregroundStyle(p.text2)
+                Spacer()
+                Text(reserveTimeText)
+                    .font(.carNumber(15, weight: .bold))
+                    .foregroundStyle(p.text)
             }
         }
         .padding(16)
@@ -213,44 +206,78 @@ struct ChargingSheet: View {
                 Text("充电上限")
                     .font(.car(14, weight: .medium))
                     .foregroundStyle(p.text2)
-                Text("演示草稿")
-                    .font(.car(10, weight: .semibold))
-                    .foregroundStyle(p.text3)
                 Spacer()
-                Text(String(format: "%.0f%%", chargeLimit))
-                    .font(.carNumber(16, weight: .bold))
-                    .foregroundStyle(p.text)
+                Text(snapshot.battery?.chargeLimitText ?? "上限未知")
+                    .font(.car(12, weight: .semibold))
+                    .foregroundStyle(p.text3)
             }
             .padding(.top, 14)
-            .padding(.bottom, 10)
+            .padding(.bottom, 8)
 
-            Slider(value: limitDraftBinding, in: 50...100, step: 5)
-                .tint(p.accent)
-                .accessibilityLabel("充电上限")
-
-            HStack {
-                Text("50%")
-                Spacer()
-                Text("100%")
+            HStack(spacing: 8) {
+                ForEach([80, 90, 100], id: \.self) { pct in
+                    optionButton("\(pct)%", selected: isLimitSelected(pct)) {
+                        _ = store.sendCharge(limitCommand(pct))
+                    }
+                    .accessibilityLabel("充电上限 \(pct)%")
+                }
             }
-            .font(.car(11, weight: .semibold))
-            .foregroundStyle(p.text3)
-            .padding(.top, 6)
+            .padding(.bottom, 14)
+
+            Text("充电电流")
+                .font(.car(14, weight: .medium))
+                .foregroundStyle(p.text2)
+                .padding(.bottom, 8)
+
+            HStack(spacing: 8) {
+                optionButton("16A", selected: false) {
+                    _ = store.sendCharge(.current16A)
+                }
+                .accessibilityLabel("充电电流 16A")
+                optionButton("MAX", selected: false) {
+                    _ = store.sendCharge(.currentMax)
+                }
+                .accessibilityLabel("充电电流最大")
+            }
+            .padding(.bottom, 14)
+
+            Text("充电口盖")
+                .font(.car(14, weight: .medium))
+                .foregroundStyle(p.text2)
+                .padding(.bottom, 8)
+
+            HStack(spacing: 8) {
+                optionButton("打开", selected: false) {
+                    _ = store.sendCharge(.capOpen)
+                }
+                .accessibilityLabel("打开充电口盖")
+                optionButton("关闭", selected: false) {
+                    _ = store.sendCharge(.capClose)
+                }
+                .accessibilityLabel("关闭充电口盖")
+            }
             .padding(.bottom, 14)
 
             Button {
-                store.showToast(charging == true ? "停止充电接口待接入，当前仅展示" : (charging == false ? "开始充电接口待接入，当前仅展示" : "充电控制接口待接入，当前仅展示"))
+                _ = store.sendCharge(charging == true ? .stop : .start)
             } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: charging == true ? "stop.fill" : (charging == false ? "bolt.fill" : "questionmark.circle"))
-                        .font(.system(size: 15, weight: .bold))
-                    Text(charging == true ? "停止充电" : (charging == false ? "开始充电" : "充电控制"))
+                    if store.isCommandBusy {
+                        ProgressView().controlSize(.small).tint(p.accentInk)
+                        Text("指令执行中…")
+                    } else {
+                        Image(systemName: charging == true ? "stop.fill" : "bolt.fill")
+                            .font(.system(size: 15, weight: .bold))
+                        Text(charging == true ? "停止充电" : "开始充电")
+                    }
                 }
                 .frame(maxWidth: .infinity, minHeight: 48)
             }
             .buttonStyle(CarPrimaryButtonStyle())
+            .disabled(store.isCommandBusy)
+            .opacity(store.isCommandBusy ? 0.7 : 1)
 
-            Text("当前车辆状态：\(snapshot.chargingStateLabel)")
+            Text(chargingNote)
                 .font(.car(12))
                 .foregroundStyle(p.text3)
                 .frame(maxWidth: .infinity)
@@ -263,5 +290,47 @@ struct ChargingSheet: View {
                 .fill(p.surface)
                 .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(p.hairline, lineWidth: 1))
         )
+    }
+
+    private var chargingNote: String {
+        if charging == nil {
+            return "充电状态未知，点按将按开始充电下发 · 当前：\(snapshot.chargingStateLabel)"
+        }
+        return "当前车辆状态：\(snapshot.chargingStateLabel)"
+    }
+
+    private func isLimitSelected(_ pct: Int) -> Bool {
+        guard let limit = snapshot.battery?.chargeLimitPct, limit.isFinite else { return false }
+        return abs(limit - Double(pct)) < 1
+    }
+
+    private func limitCommand(_ pct: Int) -> CarChargeCommand {
+        switch pct {
+        case 80: return .limit80
+        case 100: return .limit100
+        default: return .limit90
+        }
+    }
+
+    /// 充电上限 / 电流 / 口盖共用的小选项按钮；只高亮车端快照确认过的选项。
+    private func optionButton(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.car(13, weight: selected ? .bold : .semibold))
+                .foregroundStyle(selected ? p.accentInk : p.text)
+                .frame(maxWidth: .infinity, minHeight: 40)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(selected ? p.accent : p.surface2)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(selected ? Color.clear : p.hairline, lineWidth: 1)
+                )
+        }
+        .buttonStyle(PressableButtonStyle())
+        .disabled(store.isCommandBusy)
+        .opacity(store.isCommandBusy ? 0.6 : 1)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

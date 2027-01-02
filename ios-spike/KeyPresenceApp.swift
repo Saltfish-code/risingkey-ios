@@ -1211,6 +1211,8 @@ final class PresenceModel: ObservableObject {
 
     /// 0.97（E43）：记录事件在后台串行队列批量/异步落盘，不阻塞主线程；快照含事件与重试任务。
     private func recordRuntime(_ kind: String, detail: String = "", plannedDelay: TimeInterval? = nil) {
+        AutoEventRecorder.shared.record(category: "key", event: kind,
+                                        details: detail.isEmpty ? [:] : ["detail": String(detail.prefix(300))])
         let now = Date().timeIntervalSince1970
         runtimeLog.record(kind, detail: detail, plannedDelay: plannedDelay, at: now)
         let snapshot = runtimeLog.snapshot

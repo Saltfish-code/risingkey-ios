@@ -11,6 +11,8 @@ struct SmartClimateRootView: View {
     @State private var tab: SmartPageTab = .climate
     @State private var selectedSceneId: Int64?
     @State private var didInit = false
+    /// 页面内自绘遮罩弹窗显示时，让横幅、回执浮层暂时隐去，避免压在遮罩上面。
+    @State private var modalActive = false
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -34,15 +36,22 @@ struct SmartClimateRootView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            VStack(spacing: 8) {
-                CarReviewBanner()
-                CarReceiptOverlay()
-            }
-            .animation(.easeOut(duration: 0.2), value: store.activeReceipt)
         }
         .overlay(alignment: .bottom) {
             CarToastLayer(bottomPadding: 18)
                 .animation(.easeOut(duration: 0.2), value: store.toast)
+        }
+        .onPreferenceChange(CarModalActiveKey.self) { active in
+            modalActive = active
+        }
+        .safeAreaInset(edge: .top, spacing: 6) {
+            if !modalActive {
+                VStack(spacing: 8) {
+                    CarReviewBanner()
+                    CarReceiptOverlay()
+                }
+                .animation(.easeOut(duration: 0.2), value: store.activeReceipt)
+            }
         }
         .onAppear {
             guard !didInit else { return }
@@ -189,11 +198,9 @@ struct ClimatePageView: View {
     @State private var targetDraft: Double?
     /// 连续点温度 +/- 时先更新界面，停止点击约 0.45 秒后再合并成一次下发，避免每个点击都弹一次回执。
     @State private var pendingTargetTask: Task<Void, Never>?
-    /// 前风挡除雾：官方示意图有入口，但云端指令类型待真车确认；纯前端阶段只做本地演示。
-    @State private var frontDefrostDemo: Bool?
-
+    /// 前风挡除雾：官方示意图有入口，但云端指令类型待真车确认，只读取车端状态，不做本地演示切换。
     private var climate: CarSnapshot.Climate? { store.snapshot.climate }
-    private var frontDefrostOn: Bool { frontDefrostDemo ?? (climate?.frontDefrost ?? false) }
+    private var frontDefrostOn: Bool { climate?.frontDefrost == true }
 
     private var displayTarget: Double {
         if let targetDraft { return targetDraft }
@@ -213,7 +220,7 @@ struct ClimatePageView: View {
                 quickActions
                     .padding(.top, 14)
 
-                Text("点按座舱图上的按钮：座椅加热 / 通风 0→1→2→3 循环，加热与通风互斥；前风挡除雾为本地演示，云端指令类型待真车确认。")
+                Text("点按座舱图上的按钮：座椅加热 / 通风 0→1→2→3 循环，加热与通风互斥；前风挡除雾请使用车机或实体按键，云端指令暂未接入。")
                     .font(.car(10.5, weight: .medium))
                     .foregroundStyle(p.text2)
                     .multilineTextAlignment(.center)
@@ -266,9 +273,7 @@ struct ClimatePageView: View {
 
                 hotspot(x: 0.499, y: 0.273, w: w, h: h, icon: "windshield.front.and.wiper",
                         active: frontDefrostOn, tint: p.warm, bars: nil, label: "前风挡除雾") {
-                    let next = !frontDefrostOn
-                    frontDefrostDemo = next
-                    store.showToast("前风挡除雾\(next ? "已开启" : "已关闭")（演示；云端指令类型待真车确认）")
+                    store.showToast("前风挡除雾请使用车机或实体按键（云端指令暂未接入）")
                 }
                 hotspot(x: 0.291, y: 0.565, w: w, h: h, icon: "flame.fill",
                         active: (climate?.driverHeat ?? 0) > 0, tint: p.warm,

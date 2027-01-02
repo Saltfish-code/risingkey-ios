@@ -104,6 +104,15 @@ final class MockCarService: CarServicing {
         return count == 0 ? .pending : .confirmed(detail: "预览确认")
     }
 
+    func submitChargeCommand(_ command: CarChargeCommand) async throws -> CloudSubmitResult {
+        let id = "mock-charge-\(UUID().uuidString)"
+        return CloudSubmitResult(commandId: id, eventId: id, channel: .cloud)
+    }
+
+    func pollChargeCommand(commandId: String, eventId: String) async throws -> CommandRunPolicy.Outcome {
+        .confirmed(detail: "预览替身，未发送云端")
+    }
+
     // MARK: - 模拟状态效果
 
     private func applyMockEffect(_ contractType: String, application: [String: CarJSON]) {

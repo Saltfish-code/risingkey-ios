@@ -33,12 +33,15 @@ struct DebugDataView: View {
     @State private var sharedLabel: String?
     @State private var showNewRoundConfirm = false
     @State private var guideExpanded = true
+    @State private var showAutoLog = false
+    @ObservedObject private var autoRecorder = AutoEventRecorder.shared
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 12) {
                     topBar
+                    autoLogEntryCard
                     goalCard
                     guideCard
                     statusCard
@@ -78,6 +81,13 @@ struct DebugDataView: View {
             ExtraProbeSheet(snapshotProvider: { center.currentSnapshotLine() })
                 .environmentObject(center.extraProbeRunner)
                 .environment(\.carPalette, p)
+                .presentationDetents([.large])
+                .presentationBackground(p.sheet)
+        }
+        .sheet(isPresented: $showAutoLog) {
+            AutoEventLogView()
+                .environment(\.carPalette, p)
+                .preferredColorScheme(p.isDark ? .dark : .light)
                 .presentationDetents([.large])
                 .presentationBackground(p.sheet)
         }
@@ -121,6 +131,38 @@ struct DebugDataView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("关闭")
         }
+    }
+
+    // MARK: - 自动记录入口（0.102）
+
+    private var autoLogEntryCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "record.circle")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(p.accent)
+                Text("自动记录与导出")
+                    .font(.car(14, weight: .bold))
+                    .foregroundStyle(p.text)
+            }
+            Text("\(autoRecorder.summaryText) · 只记录事件/数据变化，满了自动覆盖最旧记录")
+                .font(.car(12, weight: .medium))
+                .foregroundStyle(p.text2)
+                .fixedSize(horizontal: false, vertical: true)
+            Button {
+                showAutoLog = true
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "list.bullet.rectangle")
+                        .font(.system(size: 12, weight: .semibold))
+                    Text("打开自动记录").font(.car(13, weight: .semibold))
+                }
+                .frame(maxWidth: .infinity, minHeight: 40)
+            }
+            .buttonStyle(CarSecondaryButtonStyle())
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .carCard(padding: 14, radius: 20)
     }
 
     // MARK: - 首屏目标入口与轮次

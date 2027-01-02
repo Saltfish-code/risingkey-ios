@@ -44,6 +44,8 @@ struct CarRootView: View {
     @State private var smartTab: SmartPageTab = .climate
     @State private var smartSceneId: Int64?
     @State private var vehicleSegment: VehicleSegment = .status
+    /// 页面内有自绘遮罩弹窗时，暂时隐藏复核横幅、回执浮层与 Dock，避免压在遮罩上面。
+    @State private var modalActive = false
     @StateObject private var probeRunner: ProbeRunner
     private let onExit: (() -> Void)?
 
@@ -89,23 +91,32 @@ struct CarRootView: View {
                 Color.clear.frame(height: 84)
             }
 
-            VStack(spacing: 8) {
-                CarReviewBanner()
-                CarReceiptOverlay()
+            if !modalActive {
+                VStack {
+                    Spacer()
+                    CarDock(tab: $tab)
+                        .padding(.bottom, 18)
+                }
+                .ignoresSafeArea(.container, edges: .bottom)
+                .ignoresSafeArea(.keyboard)
             }
-            .animation(.easeOut(duration: 0.2), value: store.activeReceipt)
-
-            VStack {
-                Spacer()
-                CarDock(tab: $tab)
-                    .padding(.bottom, 18)
-            }
-            .ignoresSafeArea(.container, edges: .bottom)
-            .ignoresSafeArea(.keyboard)
         }
         .overlay(alignment: .bottom) {
             CarToastLayer(bottomPadding: 86)
                 .animation(.easeOut(duration: 0.2), value: store.toast)
+        }
+        .onPreferenceChange(CarModalActiveKey.self) { active in
+            modalActive = active
+        }
+        // 复核横幅与回执浮层放进顶部安全区插入视图：出现时把内容向下推，不再盖住页面。
+        .safeAreaInset(edge: .top, spacing: 6) {
+            if !modalActive {
+                VStack(spacing: 8) {
+                    CarReviewBanner()
+                    CarReceiptOverlay()
+                }
+                .animation(.easeOut(duration: 0.2), value: store.activeReceipt)
+            }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             if onExit != nil || store.service.isMock {
@@ -184,7 +195,7 @@ struct CarSheetContent: View {
     let item: CarSheet
 
     var body: some View {
-        ZStack(alignment: .top) {
+        ZStack {
             Group {
                 switch item {
                 case .windows:
@@ -208,16 +219,18 @@ struct CarSheetContent: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-
+        }
+        .overlay(alignment: .bottom) {
+            CarToastLayer(bottomPadding: 18)
+                .animation(.easeOut(duration: 0.2), value: store.toast)
+        }
+        // 横幅与回执浮层放在顶部安全区插入视图，弹层内容不会被遮住。
+        .safeAreaInset(edge: .top, spacing: 6) {
             VStack(spacing: 8) {
                 CarReviewBanner()
                 CarReceiptOverlay()
             }
             .animation(.easeOut(duration: 0.2), value: store.activeReceipt)
-        }
-        .overlay(alignment: .bottom) {
-            CarToastLayer(bottomPadding: 18)
-                .animation(.easeOut(duration: 0.2), value: store.toast)
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             if store.service.isMock {

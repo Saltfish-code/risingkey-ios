@@ -226,20 +226,36 @@ struct CarOnlineDot: View {
 
 struct CarToastView: View {
     let text: String
-    @Environment(\.carPalette) private var p
 
     var body: some View {
+        // 胶囊底色固定深色，文字与描边也固定用浅色，保证深色 / 浅色主题下都有足够对比。
         Text(text)
             .font(.car(13, weight: .semibold))
-            .foregroundStyle(p.text)
+            .foregroundStyle(Color.white)
             .multilineTextAlignment(.center)
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
-            .background(Capsule().fill(p.isDark ? Color(hex: 0x1B2330) : Color(hex: 0x10151E)))
-            .overlay(Capsule().stroke(p.line2, lineWidth: 1))
+            .background(Capsule().fill(Color(hex: 0x1B2330)))
+            .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 1))
             .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
             .padding(.horizontal, 24)
             .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+}
+
+/// 页面内自绘黑遮罩弹窗（后备箱确认、车况提醒、场景关闭确认等）是否正在显示。
+/// 根视图据此暂时隐藏复核横幅、回执浮层与 Dock，避免它们画在遮罩上面。
+struct CarModalActiveKey: PreferenceKey {
+    static var defaultValue: Bool { false }
+    static func reduce(value: inout Bool, nextValue: () -> Bool) {
+        value = value || nextValue()
+    }
+}
+
+extension View {
+    /// 声明当前页面有自绘遮罩弹窗，供根视图避让。
+    func carModalActive(_ active: Bool) -> some View {
+        preference(key: CarModalActiveKey.self, value: active)
     }
 }
 
@@ -454,12 +470,13 @@ struct CarReviewBanner: View {
                 .padding(.horizontal, 12)
                 .frame(minHeight: 48)
                 .background(
+                    // 不透明卡片底：横幅浮在页面内容上方，半透明底会让下面的文字透出来。
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(p.amberSoft)
+                        .fill(p.sheet)
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(p.amber.opacity(0.35), lineWidth: 1)
+                        .stroke(p.amber.opacity(0.55), lineWidth: 1)
                 )
             }
             .buttonStyle(.plain)

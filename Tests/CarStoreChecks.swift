@@ -23,6 +23,10 @@ final class FakeCarService: CarServicing {
     var pollDelayNanoseconds: UInt64 = 0
     var submitDelayNanoseconds: UInt64 = 0
 
+    var chargeSubmitCount = 0
+    var chargeSubmittedContractTypes: [String] = []
+    var chargePollOutcomes: [String: [CommandRunPolicy.Outcome]] = [:]
+
     var fetchSnapshotPlan: [(delayNanoseconds: UInt64, result: Result<CarSnapshot, Error>)] = []
     var fetchSnapshotCount = 0
 
@@ -138,6 +142,22 @@ final class FakeCarService: CarServicing {
         }
         let outcome = queue.removeFirst()
         pollOutcomes[commandId] = queue
+        return outcome
+    }
+
+    func submitChargeCommand(_ command: CarChargeCommand) async throws -> CloudSubmitResult {
+        chargeSubmitCount += 1
+        chargeSubmittedContractTypes.append(command.contractType)
+        let id = "chg-\(chargeSubmitCount)"
+        return CloudSubmitResult(commandId: id, eventId: "evt-\(chargeSubmitCount)", channel: .cloud)
+    }
+
+    func pollChargeCommand(commandId: String, eventId: String) async throws -> CommandRunPolicy.Outcome {
+        guard var queue = chargePollOutcomes[commandId], !queue.isEmpty else {
+            return .pending
+        }
+        let outcome = queue.removeFirst()
+        chargePollOutcomes[commandId] = queue
         return outcome
     }
 }
@@ -1167,6 +1187,51 @@ struct CarStoreChecks {
 
             check(fake.fetchSnapshotCount > before, "0.101 active refresh loop fetches snapshot")
             check(store.snapshot.vehicle.online == false, "0.101 active refresh loop updates to offline snapshot")
+        }
+
+        // MARK: 0.102 内置已确认候选默认启用（探测档位优先）
+        do {
+            final class EmptyProfiles: CommandProfileStoring {
+                func profile(forContractType type: String) -> ConfirmedCommandProfile? { nil }
+                func save(_ profile: ConfirmedCommandProfile) { }
+                func removeAll() { }
+            }
+            let empty = EmptyProfiles()
+            check(CloudCommandResolver(store: empty).resolve(.climatePower(on: true)) == nil, "0.102 default resolver still requires profile")
+            let builtIn = CloudCommandResolver(store: empty, allowsBuiltInDefaults: true)
+            check(builtIn.resolve(.climatePower(on: true)) != nil, "0.102 built-in default resolves verified command")
+            check(builtIn.resolve(.lock(locked: true)) != nil, "0.102 built-in default resolves lock")
+            check(builtIn.resolve(.sunShade(open: true)) == nil, "0.102 sunShade stays disabled without profile")
+            check(builtIn.resolve(.frontDefrost(on: true)) == nil, "0.102 frontDefrost stays disabled")
+            check(CloudCommandTable.builtInVerifiedCandidateIndex(for: .sunShade(open: true)) == nil, "0.102 sunShade not built-in verified")
+            check(CloudCommandTable.builtInVerifiedCandidateIndex(for: .frontDefrost(on: true)) == nil, "0.102 frontDefrost not built-in verified")
+            let mine = EmptyProfiles()
+            mine.save(ConfirmedCommandProfile(contractType: "climate.setPower", commandType: "acSwitch",
+                                              candidateIndex: 1, confirmedAt: Date(), note: "test"))
+            let overridden = CloudCommandResolver(store: mine, allowsBuiltInDefaults: true).resolve(.climatePower(on: true))
+            check(overridden?.application == CloudCommandTable.candidates(for: .climatePower(on: true))[1].application, "0.102 confirmed profile overrides built-in")
+        }
+
+        // MARK: 0.102 充电指令走独立服务并共用指令门禁
+        do {
+            let fake = FakeCarService()
+            fake.isMock = true
+            fake.chargePollOutcomes["chg-1"] = [.pending, .confirmed(detail: "ok")]
+            let limits = CommandRunPolicy.Limits(pollInterval: 0.02, pollTimeout: 1.0, cooldown: 0.05, highRiskCooldown: 0.05)
+            let store = CarStore(service: fake, keyBridge: FakeKeyBridge(), clientId: "test", policy: CommandRunPolicy(limits: limits))
+
+            let adm = store.sendCharge(.start)
+            check(adm.isAccepted, "0.102 charge command accepted")
+            check(store.isCommandBusy == true, "0.102 busy while charge command runs")
+            let busy = store.sendCharge(.stop)
+            check(!busy.isAccepted, "0.102 second charge command rejected while busy")
+            let done = await waitUntil { store.lastOperation?.status == .confirmed && !store.isCommandBusy }
+            check(done, "0.102 charge command confirmed")
+            check(fake.chargeSubmitCount == 1, "0.102 charge submitted once")
+            check(fake.submitCount == 0, "0.102 charge command did not use standard command submit")
+            check(fake.chargeSubmittedContractTypes == [CarChargeCommand.start.contractType], "0.102 charge contract type passed")
+            check(store.lastOperation?.label == CarChargeCommand.start.label, "0.102 charge label kept")
+            check(store.needsReview == false, "0.102 no review after confirmed charge")
         }
 
         print("CarStore 检查通过 \(count) 项")
